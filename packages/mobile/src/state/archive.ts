@@ -14,6 +14,7 @@ import {
   readSync,
   realpathSync,
   rmSync,
+  unlinkSync,
   type Stats,
 } from 'node:fs';
 import path from 'node:path';
@@ -135,7 +136,11 @@ function removeTreeSafe(targetAbs: string): void {
     rmSync(targetAbs, { recursive: true, force: true });
     return;
   }
-  rmSync(targetAbs, { force: true });
+  try {
+    unlinkSync(targetAbs);
+  } catch (cause) {
+    if (!isEnoent(cause)) throw cause;
+  }
 }
 
 async function readStreamToBuffer(stream: ReadableStream<Uint8Array>, maxBytes: number, label: string): Promise<Buffer> {
