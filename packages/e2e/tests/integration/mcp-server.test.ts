@@ -392,12 +392,15 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     }
     expect(existsSync(path.join(project.dir, '..', 'outside.png'))).toBe(false);
     // On Windows, `.e2e` also has an 8.3 short name such as `E2E~1`, which starts with no dot.
+    // `%~sI` is the whole short path; its last segment is the short name.
     const e2eShort = process.platform === 'win32' && existsSync(path.join(project.dir, '.e2e'))
-      ? execFileSync('cmd.exe', ['/d', '/c', 'for %I in (.e2e) do @echo %~sI'], { cwd: project.dir, encoding: 'utf8' }).trim()
+      ? path.basename(execFileSync('cmd.exe', ['/d', '/c', 'for %I in (.e2e) do @echo %~sI'], { cwd: project.dir, encoding: 'utf8' }).trim())
       : '';
-    if (e2eShort !== '' && e2eShort !== '.e2e') {
+    if (e2eShort !== '' && !e2eShort.startsWith('.')) {
       const refused = await call('screenshot', { path: `${e2eShort}/shot.png` });
+      expect(refused.isError, refused.text).toBe(true);
       expect(refused.text).toContain('POLICY_DENIED');
+      expect(refused.text).toContain('hidden');
       expect(existsSync(path.join(project.dir, '.e2e', 'shot.png'))).toBe(false);
     }
 
