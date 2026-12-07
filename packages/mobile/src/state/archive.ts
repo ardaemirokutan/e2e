@@ -6,6 +6,8 @@
 import {
   chmodSync,
   closeSync,
+  constants as fsConstants,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -224,25 +226,40 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
           skipDiskPaths.add(rel);
           skipDiskPaths.add(`${rel}-wal`);
           skipDiskPaths.add(`${rel}-shm`);
-          continue;
         }
+        continue;
       }
-      if (freshStat.nlink > 1) {
-        const inodeKey = `${String(freshStat.dev)}:${String(freshStat.ino)}`;
+      const linkStat = lstatOrUndefined(abs);
+      if (linkStat !== undefined && !linkStat.isSymbolicLink() && linkStat.isFile() && linkStat.nlink > 1) {
+        const inodeKey = `${String(linkStat.dev)}:${String(linkStat.ino)}`;
         if (seenHardLinkInodes.has(inodeKey)) {
-          accountedBytes += freshStat.size;
-          if (accountedBytes > maxUncompressed) {
-            throw new EngineError('ENGINE_FAILURE', 'app data container exceeds the session state limit', { retryable: false });
+          let fd: number | undefined;
+          let data: Buffer;
+          let openStat: Stats;
+          try {
+            fd = openSync(abs, fsConstants.O_RDONLY | (fsConstants.O_NOFOLLOW ?? 0));
+            openStat = fstatSync(fd);
+            if (!openStat.isFile()) continue;
+            accountedBytes += openStat.size;
+            if (accountedBytes > maxUncompressed) {
+              throw new EngineError('ENGINE_FAILURE', 'app data container exceeds the session state limit', { retryable: false });
+            }
+            data = readFileSync(fd);
+          } catch (cause) {
+            if (cause instanceof EngineError) throw cause;
+            continue;
+          } finally {
+            if (fd !== undefined) closeSync(fd);
           }
           syntheticEntries.push(
             new WriteEntry(
               {
                 path: rel,
                 type: 'File',
-                mode: freshStat.mode & 0o777,
-                mtime: freshStat.mtime,
+                mode: openStat.mode & 0o777,
+                mtime: openStat.mtime,
               },
-              readFileSync(abs),
+              data,
             ),
           );
           skipDiskPaths.add(rel);
