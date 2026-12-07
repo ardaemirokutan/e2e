@@ -847,6 +847,37 @@ export class SecretLedger {
   }
 
   /**
+   * Where text read from partway into a stream stops being in reach of an
+   * occurrence that began before it: `budget` characters in, read forward
+   * the way `holdFrom` reads back. With a value that holds a line feed, the
+   * indentation of a string `util.inspect` continued costs at most
+   * `INSPECT_INDENT_HELD` as `maxFormLength` counts it, so a deeper run moves
+   * the point on, and spaces the text opens with cost nothing, since how
+   * deep their run began is unseen. Past the end of `text`, what budget is
+   * left still counts.
+   */
+  reachFrom(text: string, budget: number): number {
+    if (!this.compile().continuesStrings) return budget;
+    let index = 0;
+    let left = budget;
+    while (index < text.length && left > 0) {
+      if (text[index] !== ' ') {
+        index += 1;
+        left -= 1;
+        continue;
+      }
+      let end = index + 1;
+      while (end < text.length && text[end] === ' ') end += 1;
+      const continues = index === 0 || CONTINUED_STRING.test(text.slice(Math.max(0, index - CONTINUED_STRING_LENGTH), index));
+      const cost = index === 0 ? 0 : continues ? Math.min(end - index, INSPECT_INDENT_HELD) : end - index;
+      if (cost > left) return index + left;
+      index = end;
+      left -= cost;
+    }
+    return index + left;
+  }
+
+  /**
    * Where `text` must be held back while more may follow: the index from
    * which a later piece could complete an occurrence or a marker, chosen so
    * that each side redacts on its own to what the whole text does.

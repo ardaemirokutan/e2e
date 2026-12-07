@@ -227,6 +227,13 @@ export interface DescribedAction {
   readonly summary: string;
   /** Where a drag was dropped or a swipe ended, described like its target; only a drag or a swipe has one. */
   readonly destination?: TraceTargetDescriptor;
+  /**
+   * A container key the ledger as it is now redacts: a secret learned after
+   * the look was in it. Its twins were counted on the key as the look read
+   * it, and rows the secret told apart now read alike, so replay could take
+   * one row's control for another's: the action cannot replay.
+   */
+  readonly regrouped?: true;
 }
 
 /** How each node action reads, around the node it acted on: `tap button "Save"`, `scroll link "Terms" into view`. */
@@ -286,20 +293,13 @@ export function actionEvent(action: RecordableAction, fields: ActionEventFields)
  * capture (inside the action itself) masks what the capture still shows.
  */
 export function describeAction(action: RecordableAction, redaction: NodeRedaction): DescribedAction {
-  const target =
-    'node' in action
-      ? describePlaced(action.node, action, redaction)
-      : 'point' in action
-        ? describePlaced(action.under, action, redaction)
-        : 'from' in action
-          ? describePlaced(action.from.under, action.from, redaction)
-          : undefined;
-  const destination =
-    action.name === 'drag'
-      ? describePlaced(action.destination.node, action.destination, redaction)
-      : 'to' in action
-        ? describePlaced(action.to.under, action.to, redaction)
-        : undefined;
+  const [targetNode, targetPlace] =
+    'node' in action ? [action.node, action] : 'point' in action ? [action.under, action] : 'from' in action ? [action.from.under, action.from] : [];
+  const [destinationNode, destinationPlace] =
+    action.name === 'drag' ? [action.destination.node, action.destination] : 'to' in action ? [action.to.under, action.to] : [];
+  const target = targetPlace === undefined ? undefined : describePlaced(targetNode, targetPlace, redaction);
+  const destination = destinationPlace === undefined ? undefined : describePlaced(destinationNode, destinationPlace, redaction);
+  const regrouped = [targetPlace, destinationPlace].some((place) => place?.within !== undefined && redaction.redact(place.within) !== place.within);
   const where = describeForSummary(target);
   const safe = (value: string) => quote(redaction.redact(sanitizeText(value)));
   const prose = (() => {
@@ -366,6 +366,7 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
     target,
     summary: bound(prose, MAX_TRACE_SUMMARY_CHARS),
     ...(destination === undefined ? {} : { destination }),
+    ...(regrouped ? { regrouped } : {}),
   };
 }
 

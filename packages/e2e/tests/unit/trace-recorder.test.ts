@@ -65,6 +65,20 @@ describe('TraceRecorder', () => {
     expect(rowed.finalize(conclusion)?.truncated).toBeUndefined();
   });
 
+  it('poisons a trace whose container key holds a secret learned after the look, since the twins were counted without it', () => {
+    const token = 'tok_live_9f8e7d6c5b4a3210';
+    const icon = redacted({ ref: { id: 'i', revision: 'r1' }, role: 'button', name: 'Delete' });
+    const learned = makeRecorder({ secrets: new Map([['deployToken', token]]) });
+    learned.record({ name: 'tap', node: icon, within: `Deploy key ${token}` });
+    const trace = learned.finalize(conclusion);
+    expect(trace?.truncated).toBe(true);
+    expect(JSON.stringify(trace)).not.toContain(token);
+    // A key the look already redacted holds the marker, which redacts to itself.
+    const known = makeRecorder({ secrets: new Map([['deployToken', token]]) });
+    known.record({ name: 'tap', node: icon, within: 'Deploy key <secret:deployToken>' });
+    expect(known.finalize(conclusion)?.truncated).toBeUndefined();
+  });
+
   it('records durable descriptors and readable summaries', () => {
     const recorder = makeRecorder();
     recorder.record({ name: 'navigate', url: '/billing' });

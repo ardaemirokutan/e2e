@@ -60,6 +60,8 @@ describe('container keys', () => {
     const ledger = new SecretLedger([['deployToken', token]]);
     const described = describeAction({ name: 'tap', node: seen.get('d')!, within: within! }, ledger);
     expect(described.target?.within).toBe(`Deploy key ${'x'.repeat(61)} <secre…`);
+    // The twins were counted on the key as seen, so the recording that keeps this cannot replay (TraceRecorder).
+    expect(described.regrouped).toBe(true);
     expect(JSON.stringify(described)).not.toContain(token.slice(0, 6));
     // Replay reads the row with the secret known, and its key comes out the same.
     const live = row(ledger);

@@ -600,6 +600,28 @@ describe('ManagedProcess stall diagnostics', () => {
     }
   });
 
+  it('keeps a value util.inspect printed with deep indentation out of the quote when the read of the end starts inside it', async () => {
+    const keyLines = Array.from({ length: 6 }, (_, i) => `L${String(i)}${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}`);
+    // How util.inspect continues a long string, here far deeper than the 130 spaces maxFormLength counts per break.
+    const indent = ' '.repeat(3000);
+    const block = keyLines.map((line, i) => `'${line}${i < keyLines.length - 1 ? "\\n' +" : "'"}`).join(`\n${indent}`);
+    // The tail read starts 2800 spaces into the first indentation: the key's lines after it fit the quote, and the
+    // reach maxFormLength alone gives ends inside the indentation before its last line.
+    const offset = block.indexOf(indent) + 2800;
+    const empty = 1_048_576 + offset - block.length - 13;
+    // The rest of the output comes from a file: a command.env value would be redacted too.
+    fs.writeFileSync(path.join(dir, 'tail.txt'), `${block}\n${'\n'.repeat(empty)}fatal: done\n`);
+    const script = [
+      `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
+      `process.stdout.write(require('node:fs').readFileSync('tail.txt', 'utf8'))`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
+    for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
+  });
+
   it('reads a log past 2 MiB at its ends, and redacts a value the read of its end starts inside', async () => {
     // The key's first lines sit before the last MiB, where the tail read starts; the empty lines after it quote as nothing,
     // so its last lines would reach the quote if redaction started where the read does.

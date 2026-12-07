@@ -821,7 +821,7 @@ command: {
   its first and last 1 MiB.
   An empty or unreadable log produces `no output in <log>`.
   A shared log can include lines from other processes.
-  The quote replaces `command.env` and `inheritEnv` values of at least 4 characters with `<secret:NAME>` markers, including a value that spans lines.
+  The quote replaces `command.env` and `inheritEnv` values of at least 4 characters, and the run's configured secrets, with `<secret:NAME>` markers, including a value that spans lines.
   A command that fails to spawn reports the spawn error instead.
 - `reuseExisting`: when the readiness URL already answers before the command
   starts, the runner uses that process. It starts nothing and stops nothing.

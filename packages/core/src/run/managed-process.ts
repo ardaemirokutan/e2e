@@ -528,12 +528,12 @@ function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, 
  * Where text read from partway into the log can start to be redacted. The
  * line the read began inside is never quoted, so with no value that spans
  * lines the cut is right after its end. Otherwise an occurrence that
- * started before the read runs on at most `maxFormLength` characters, plus
- * whatever the read cut into that stripping no longer recognizes (part of
- * a terminal sequence, half a character): the cut is the earliest past that
- * which no occurrence runs across (`holdFrom` of a prefix holds whatever
- * follows it), wherever lines break. Undefined until there is enough text
- * to tell.
+ * started before the read runs on at most `maxFormLength` characters, past
+ * any deeper indentation of a continued string (`reachFrom`), plus whatever
+ * the read cut into that stripping no longer recognizes (part of a terminal
+ * sequence, half a character): the cut is the earliest past that which no
+ * occurrence runs across (`holdFrom` of a prefix holds whatever follows
+ * it), wherever lines break. Undefined until there is enough text to tell.
  */
 function alignedStart(ledger: SecretLedger, text: string): number | undefined {
   if (!ledger.spansLines) {
@@ -541,7 +541,7 @@ function alignedStart(ledger: SecretLedger, text: string): number | undefined {
     return firstLine === -1 ? undefined : firstLine + 1;
   }
   const reach = ledger.maxFormLength;
-  const least = reach + CUT_SEQUENCE_SLACK;
+  const least = ledger.reachFrom(text, reach + CUT_SEQUENCE_SLACK);
   for (let span = Math.max(reach - 1, 1); ; span *= 2) {
     const end = least + span;
     const cut = ledger.holdFrom(text.slice(0, end));

@@ -88,7 +88,9 @@ export class TraceRecorder {
       this.lastActionAt = Date.now();
       return;
     }
-    this.push(this.toRecorded(action, describeAction(action, { redact: this.redact, redactCut: this.redactCut })));
+    const described = describeAction(action, { redact: this.redact, redactCut: this.redactCut });
+    if (described.regrouped === true) this.truncated = true;
+    this.push(this.toRecorded(action, described));
     this.lastActionAt = Date.now();
   }
 
