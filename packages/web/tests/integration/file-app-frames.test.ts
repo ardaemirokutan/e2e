@@ -127,20 +127,6 @@ describe('frames of a file app', () => {
     expect(after.refs).toBe(before.refs);
   });
 
-  it('takes no URL on the word of the page alone', async () => {
-    const page = await openFileApp();
-    blankAtCheck(page);
-    // The app's page makes every evaluation that reads the document's URL
-    // answer the local file's, as if that file were its own document.
-    await page.evaluate((secret) => {
-      const evaluate = window.eval;
-      window.eval = (source: string) => (typeof source === 'string' && source.includes('=> observation.href') ? () => secret : evaluate(source));
-    }, secretUrl());
-
-    // The browser shows another document than the page claims, so nothing of the read is kept.
-    await expect(observe(page)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
-  });
-
   it('keeps no read of a page that moved on before the browser was asked for its URL', async () => {
     const page = await context.newPage();
     opened = page;

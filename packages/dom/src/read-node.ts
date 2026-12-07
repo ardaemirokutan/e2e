@@ -161,17 +161,8 @@ interface TreeReadOptions {
   readonly mode: Extract<SemanticMode, { kind: 'tree' }>;
 }
 
-/**
- * One walked document with the URL of the document the walk read. It has no
- * prototype, so a `then` the page puts on `Object.prototype` does not make it
- * a thenable Playwright would hand to the page.
- */
+/** One walked document and its `location.href`, taken in the same call as the walk. */
 interface DocumentObservation extends HandleObservation {
-  /**
-   * `location.href` of the document read, taken in the same call as the walk.
-   * A frame can navigate between a caller's check of its URL and the read, so
-   * this, not the frame's URL before the read, says whose content `nodes` is.
-   */
   href: string;
 }
 
@@ -183,5 +174,5 @@ interface DocumentObservation extends HandleObservation {
  */
 export const readDocumentSemanticsFunction = new Function(
   'options',
-  `return { __proto__: null, ...(${readSemanticsFunction.toString()})(document.documentElement, options), href: location.href };`,
+  `return { ...(${readSemanticsFunction.toString()})(document.documentElement, options), href: location.href };`,
 ) as (options: TreeReadOptions) => DocumentObservation;

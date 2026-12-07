@@ -60,12 +60,9 @@ export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
   /**
-   * The main document's URL without its fragment, when the browser showed
-   * the same URL after its read; unset for the main document itself. A
-   * frame at it shows content already observed: a blank frame the page
-   * filled with `document.open()` takes the URL of the page that wrote it.
-   * Every other URL a frame below the main document can name is on the site
-   * already.
+   * The URL the browser shows for the main document, without its fragment;
+   * unset when reading the main document itself. A frame the page filled
+   * with `document.open()` has this URL, and its content is the page's own.
    */
   readonly mainDocument?: string;
   /** Remaining node budget shared across every document of the observation. */
@@ -122,7 +119,7 @@ export async function captureDocument(
   host: DocumentHost,
   options: CaptureOptions,
 ): Promise<CapturedDocument> {
-  const { framePath, mainDocument, budget, signal } = options;
+  const { framePath, signal } = options;
   const cap = framePath.length === 0 ? DOCUMENT_CAPTURE_TIMEOUT_MS : FRAME_CAPTURE_TIMEOUT_MS;
   const deadline = Math.min(options.deadline, Date.now() + cap);
   const scope = new CaptureScope(deadline, signal);
@@ -139,7 +136,7 @@ export async function captureDocument(
     if (owned) staged.push([id, target]);
   };
   return scope.run(async () => {
-    const captured = await captureInto(deps, scope, stage, host, { framePath, mainDocument, budget, signal });
+    const captured = await captureInto(deps, scope, stage, host, options);
     scope.check();
     for (const [id, target] of staged) {
       deps.commit(id, target);
@@ -155,7 +152,7 @@ async function captureInto(
   scope: CaptureScope,
   stage: (id: string, target: ListedTarget) => void,
   host: DocumentHost,
-  { framePath, mainDocument, budget, signal }: Pick<CaptureOptions, 'framePath' | 'budget' | 'signal'> & { readonly mainDocument: string | undefined },
+  { framePath, mainDocument, budget, signal }: CaptureOptions,
 ): Promise<CapturedDocument> {
   const captured = await scope.read(() => host.evaluateHandle(readDocumentSemanticsFunction, {
     testIdAttribute: deps.testIdAttribute,
@@ -171,11 +168,8 @@ async function captureInto(
   // Property handles would keep earlier captures alive after their parent is disposed.
   // The metadata is JSON data. Sending one string avoids Playwright recursively
   // encoding every field of every node across the protocol.
-  // The document's URL decides what may be read, so it comes back as a
-  // primitive of its own rather than through a serializer the page can
-  // replace. It is still the answer of the document's own realm.
-  const [metadata, href] = await Promise.all([scope.read(() => captured.evaluate((observation) => {
-    const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated };
+  const metadata = await scope.read(() => captured.evaluate((observation) => {
+    const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated, href: observation.href };
     // Application serializers may transform valid metadata as well as throw.
     // Keep Playwright's structured transfer when the page changes JSON behavior.
     try {
@@ -189,31 +183,13 @@ async function captureInto(
       // A page can also replace the intrinsics used to detect its serializer.
     }
     return data;
-  })), scope.read(() => captured.evaluate((observation) => observation.href))]);
+  }));
   const decoded = typeof metadata === 'string'
     // oxlint-disable-next-line e2e/no-unchecked-json -- page-reported metadata, as unchecked as the structured branch; only the ids and nodes alignment below is checked
-    ? JSON.parse(metadata) as Omit<ReturnType<typeof readDocumentSemanticsFunction>, 'elements' | 'href'>
+    ? JSON.parse(metadata) as Omit<ReturnType<typeof readDocumentSemanticsFunction>, 'elements'>
     : metadata;
-  const { nodes, ids, truncated: walkTruncated } = decoded;
-  // The frame was admitted by the URL it showed before the read, and can
-  // navigate between that check and the read (a blank frame a file app
-  // points at another local file). The reader names the document it walked,
-  // in the same call, so the bound holds for what was read. A document on
-  // another file is a realm of its own the app's page cannot script, so its
-  // answer is its own.
-  if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
-  if (framePath.length > 0 && !admitsFrame(href, deps.site, mainDocument)) throw new OffSiteDocument();
-  // The page can navigate between the read and any later look at its URL,
-  // and can make its own realm answer any URL. The read stands only when
-  // the browser shows its document after it: at the same URL, or at
-  // `about:blank`, which Chromium keeps for a document the page wrote (whose
-  // own URL is the writer's). Only a URL the browser shows vouches for
-  // frames at it.
-  const shown = framePath.length === 0 ? withoutFragment(host.url()) : undefined;
-  if (shown !== undefined && shown !== withoutFragment(href) && shown !== 'about:blank') {
-    throw new EngineError('NODE_STALE', 'the page navigated while it was read', { retryable: true });
-  }
-  const main = framePath.length > 0 ? mainDocument : shown === withoutFragment(href) ? shown : undefined;
+  const { nodes, ids, truncated: walkTruncated, href } = decoded;
+  const main = checkReadDocument(href, host, deps.site, mainDocument);
   if (!Array.isArray(ids) || ids.length !== nodes.length) {
     throw new EngineError('ENGINE_FAILURE', 'observation ids do not align with its nodes', {
       retryable: false,
@@ -243,8 +219,7 @@ async function captureInto(
     // frames (ads, trackers, embeds) are not the agent's to read or act
     // on - and a stalled ad frame must not tax the capture. They stay
     // boundary nodes by design, so leaving them out is not truncation.
-    // This check spares the read of a frame already off the site; the read
-    // checks the document it walked again (`OffSiteDocument`).
+    // The read checks the document it found again (`checkReadDocument`).
     if (!admitsFrame(frame.url(), deps.site, main)) continue;
     // A frame whose navigation has not committed shows nothing yet.
     if (!(await scope.read(() => hasReadableDocument(frame, element)))) continue;
@@ -262,7 +237,7 @@ async function captureInto(
     }
     const child = await scope.read(() => captureDocument({ ...deps, commit: stage }, frame, {
       framePath: [...framePath, selector],
-      ...(main === undefined ? {} : { mainDocument: main }),
+      mainDocument: main,
       budget: remaining,
       deadline: scope.deadline,
       signal,
@@ -285,9 +260,30 @@ async function captureInto(
   return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated, href };
 }
 
+/**
+ * Checks the document a read walked, by its own `location.href`, and returns
+ * the main document's URL for the frames below it. A frame can navigate
+ * between the check on its URL and its read, so it is judged again by what
+ * was read. The main document must still be the one the browser shows, or
+ * the page navigated during the read; Chromium shows `about:blank` for a
+ * document the page wrote, whose own URL is the writer's.
+ */
+function checkReadDocument(href: unknown, host: DocumentHost, site: string | undefined, mainDocument: string | undefined): string {
+  if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
+  if (mainDocument !== undefined) {
+    if (!admitsFrame(href, site, mainDocument)) throw new OffSiteDocument();
+    return mainDocument;
+  }
+  const shown = withoutFragment(host.url());
+  if (shown !== withoutFragment(href) && shown !== 'about:blank') {
+    throw new EngineError('NODE_STALE', 'the page navigated while it was read', { retryable: true });
+  }
+  return shown;
+}
+
 /** True when a frame document is the app's own: on its site, or the main document again (see `CaptureOptions.mainDocument`). */
-function admitsFrame(url: string, site: string | undefined, mainDocument: string | undefined): boolean {
-  return isOnSiteFrame(url, site) || (mainDocument !== undefined && withoutFragment(url) === mainDocument);
+function admitsFrame(url: string, site: string | undefined, mainDocument: string): boolean {
+  return isOnSiteFrame(url, site) || withoutFragment(url) === mainDocument;
 }
 
 /** A URL without its fragment, which never changes the document it names. */
