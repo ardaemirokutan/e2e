@@ -171,4 +171,14 @@ describe('projectEntry', () => {
       });
     });
   });
+
+  it('refuses a path whose symlinks it could not resolve, so nothing is written through them', (ctx) => {
+    if (!symlinks) ctx.skip();
+    const chain = mkdtempSync(path.join(root, 'chain-'));
+    symlinkSync(path.join(path.dirname(root), 'escaped.png'), path.join(chain, 'link41'));
+    for (let hop = 40; hop >= 0; hop -= 1) symlinkSync(path.join(chain, `link${String(hop + 1)}`), path.join(chain, `link${String(hop)}`));
+    symlinkSync(path.join(chain, 'loop.png'), path.join(chain, 'loop.png'));
+    expect(projectEntry(root, path.join(chain, 'link0'))).toBe('outside');
+    expect(projectEntry(root, path.join(chain, 'loop.png'))).toBe('outside');
+  });
 });

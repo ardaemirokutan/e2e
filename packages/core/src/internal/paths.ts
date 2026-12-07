@@ -105,8 +105,24 @@ export function projectEntry(projectRoot: string, target: string): { readonly on
   const root = onDiskPath(projectRoot);
   const onDisk = onDiskPath(target);
   const relative = strictlyRelative(path.relative(root, onDisk));
-  if (relative === undefined) return 'outside';
+  // A link left in the result means resolution gave up (a loop, or a chain
+  // past MAX_LINK_HOPS), so where a write through it lands was never checked.
+  if (relative === undefined || keepsLink(root, relative)) return 'outside';
   return relative.split(path.sep).some((segment) => segment.startsWith('.')) ? 'hidden' : { onDisk, relative };
+}
+
+/** Whether an existing entry along `relative`, below `root`, is still a symlink. */
+function keepsLink(root: string, relative: string): boolean {
+  let current = root;
+  for (const segment of relative.split(path.sep)) {
+    current = path.join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 /** Lexical containment for paths whose existing parents the caller has resolved. */
