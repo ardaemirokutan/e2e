@@ -521,9 +521,48 @@ describe('reading recorded provenance', () => {
     ['identityDigest', 'not-a-digest'],
     ['identityDigest', ['a'.repeat(64)]],
     ['identityDigest', 42],
+    ['callIndex', -1],
+    ['callIndex', 1.5],
   ])('refuses an entry whose %s is %j', (field, digest) => {
     const entry = JSON.parse(JSON.stringify(buildTraceEntry({ ...trace('recorded flow'), recordedFor: STEP })));
     entry.payload.recordedFor[field] = digest;
     expect(readTraceEntry(entry)).toBeUndefined();
+  });
+});
+
+describe('reading optional trace fields', () => {
+  const stored = (payload: Record<string, unknown>, action: Record<string, unknown> = {}) => {
+    const entry = JSON.parse(JSON.stringify(buildTraceEntry(trace('recorded flow'))));
+    Object.assign(entry.payload, payload);
+    Object.assign(entry.payload.actions[0], action);
+    return entry;
+  };
+  const scroll = { name: 'scroll', summary: 'scroll down', direction: 'down' };
+  const tool = { name: 'tool', summary: 'call a tool' };
+
+  it('reads each field back when its value is one the runner writes', () => {
+    expect(readTraceEntry(stored({ truncated: true, endWaitMs: 250 }))?.payload).toMatchObject({ truncated: true, endWaitMs: 250 });
+    expect(readTraceEntry(stored({}, { ...scroll, times: 2 }))?.payload.actions[0]).toMatchObject({ times: 2 });
+    expect(readTraceEntry(stored({}, { ...tool, derived: 'date' }))?.payload.actions[0]).toMatchObject({ derived: 'date' });
+  });
+
+  it.each([
+    ['truncated', 'yes'],
+    ['truncated', 1],
+    ['endWaitMs', -1],
+    ['endWaitMs', 1.5],
+    ['endWaitMs', Number.MAX_SAFE_INTEGER],
+  ])('refuses an entry whose %s is %j', (field, value) => {
+    expect(readTraceEntry(stored({ [field]: value }))).toBeUndefined();
+  });
+
+  it.each([
+    ['scroll times', { ...scroll, times: 1 }],
+    ['scroll times', { ...scroll, times: 2.5 }],
+    ['scroll times', { ...scroll, times: '2' }],
+    ['tool derived', { ...tool, derived: 'unknown' }],
+    ['tool derived', { ...tool, derived: 7 }],
+  ])('refuses an entry whose %s is out of range: %j', (_field, action) => {
+    expect(readTraceEntry(stored({}, action))).toBeUndefined();
   });
 });
