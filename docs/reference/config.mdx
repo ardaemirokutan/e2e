@@ -817,7 +817,8 @@ command: {
   since the command started. A log of up to 40 lines inside 8 KiB is quoted
   whole. Otherwise the quote keeps up to 20 lines from each end, with
   `[startup output omitted]` between them, and for a log past 8 KiB those
-  lines come from its first and last 4 KiB.
+  lines come from its first and last 4 KiB. A log past 2 MiB is read only at
+  its first and last 1 MiB.
   An empty or unreadable log produces `no output in <log>`.
   A shared log can include lines from other processes.
   The quote replaces `command.env` and `inheritEnv` values of at least 4 characters with `<secret:NAME>` markers, including a value that spans lines.
