@@ -882,7 +882,7 @@ app: { url: pathToFileURL('dist/index.html').href },
   [Navigation](/reference/security#navigation).
 - A file has no site and no origin, and the `environment` defaults to
   `'test'`. Observations read a frame only while its document is blank,
-  `srcdoc`, or the app's own file (a frame the page wrote has its URL); a
+  `srcdoc`, or the file the page is on (a frame the page wrote has its URL); a
   frame that loads another file stays out, even when it moves there while
   the page is being read.
 - The agent works from the tree alone: it is sent no screenshot.
