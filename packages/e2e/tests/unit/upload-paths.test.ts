@@ -5,7 +5,7 @@
  * wrong, and every refusal and the final allow is recorded on the step.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -180,5 +180,16 @@ describe('projectEntry', () => {
     symlinkSync(path.join(chain, 'loop.png'), path.join(chain, 'loop.png'));
     expect(projectEntry(root, path.join(chain, 'link0'))).toBe('outside');
     expect(projectEntry(root, path.join(chain, 'loop.png'))).toBe('outside');
+  });
+
+  it('refuses a path below a directory it cannot search, since what is there cannot be checked', (ctx) => {
+    if (process.platform === 'win32' || process.getuid?.() === 0) ctx.skip();
+    const locked = mkdtempSync(path.join(root, 'locked-'));
+    chmodSync(locked, 0o600);
+    try {
+      expect(projectEntry(root, path.join(locked, 'shot.png'))).toBe('outside');
+    } finally {
+      chmodSync(locked, 0o700);
+    }
   });
 });

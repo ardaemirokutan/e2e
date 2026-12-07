@@ -111,15 +111,19 @@ export function projectEntry(projectRoot: string, target: string): { readonly on
   return relative.split(path.sep).some((segment) => segment.startsWith('.')) ? 'hidden' : { onDisk, relative };
 }
 
-/** Whether an existing entry along `relative`, below `root`, is still a symlink. */
+/**
+ * Whether an existing entry along `relative`, below `root`, is still a
+ * symlink, or cannot be inspected: only a missing entry ends the walk.
+ */
 function keepsLink(root: string, relative: string): boolean {
   let current = root;
   for (const segment of relative.split(path.sep)) {
     current = path.join(current, segment);
     try {
       if (lstatSync(current).isSymbolicLink()) return true;
-    } catch {
-      return false;
+    } catch (cause) {
+      const code = (cause as NodeJS.ErrnoException).code;
+      return code !== 'ENOENT' && code !== 'ENOTDIR';
     }
   }
   return false;
