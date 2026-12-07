@@ -719,6 +719,17 @@ kept as `video/<file>`, or returns `{ url, mediaType }` for a recording the
 service keeps, which the report links. A `record` that fails fails the
 attempt's launch. A `stop` that fails is tried one more time when the
 attempt ends.
+
+**`state`** is optional (`DeviceStateProvider`: `{ capture, restore, clear }`).
+When present, the engine declares the `state` capability on the provider's
+leased devices, enabling `test.setup`, `session.save()`, `{ session }`, and
+`@e2e-dev/core` `saveState()` / `newSession({ state })`. Like `record`, these
+hooks run in the worker process with only the travelled `DeviceLease` fields,
+plus a `DeviceStateContext` carrying `platform`, `appId`, `runId`, `targetName`,
+`env`, `timeoutMs`, `signal`, and `onMutate`. Call `context.onMutate?.()`
+before mutating device state so the engine calls `clear()` before reusing the
+device if an attempt fails; leaving `state` out omits the capability on that
+provider's leases.
 </Accordion>
 
 <Accordion title="Example: a provider for a session API">

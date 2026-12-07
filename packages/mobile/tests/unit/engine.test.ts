@@ -118,6 +118,33 @@ describe('manifest', () => {
     expect(pinned.state).toBeUndefined();
   });
 
+  it('declares state capability only when a DeviceProvider implements state', () => {
+    const stateless = harness({
+      device: {
+        name: 'cloud',
+        acquire: async () => ({ id: 'lease-1', daemon: { baseUrl: 'http://127.0.0.1:4310' } }),
+        release: async () => undefined,
+      },
+    }).engine;
+    expect(stateless.capabilities.has('state')).toBe(false);
+    expect(stateless.state).toBeUndefined();
+
+    const stateful = harness({
+      device: {
+        name: 'cloud-stateful',
+        acquire: async () => ({ id: 'lease-2', daemon: { baseUrl: 'http://127.0.0.1:4310' } }),
+        release: async () => undefined,
+        state: {
+          capture: async () => ({ format: 'cloud', version: 1, data: {} }),
+          restore: async () => undefined,
+          clear: async () => undefined,
+        },
+      },
+    }).engine;
+    expect(stateful.capabilities.has('state')).toBe(true);
+    expect(stateful.state).toBeDefined();
+  });
+
   it('default-exports the factory, which is what an MCP session that names the package calls', async () => {
     const entry = await import('../../src/index.ts');
     expect(entry.default).toBe(entry.mobile);

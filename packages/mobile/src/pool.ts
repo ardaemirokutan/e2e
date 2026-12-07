@@ -24,7 +24,7 @@ import {
 import { bindingsVariable, decodeBindings, deviceLabel, deviceSelection, encodeBindings, pinnedApp, readsAsDeviceId, type DeviceSelection, type DeviceSource, type SlotBinding } from './bindings.ts';
 import { deviceHolder, isNoSession, isRunnerFailure, isShortLivedClaim, message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions, MobilePlatform, ClientFactory } from './options.ts';
-import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider } from './provider.ts';
+import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider, type StatefulDeviceProvider } from './provider.ts';
 
 /**
  * The request `boot` takes for a selection. One that names no device asks
@@ -297,6 +297,15 @@ export class DevicePool {
   }
 
   /**
+   * The device provider when its service supports session state capture,
+   * restore, and cleanup on its leased devices. `undefined` for a local pool,
+   * or a provider without `state`.
+   */
+  get stateProvider(): StatefulDeviceProvider | undefined {
+    return this.source instanceof LeasedDevices ? this.source.stateProvider : undefined;
+  }
+
+  /**
    * Workers the engine serves per target, one per device: known up front for
    * a configured pool, and `undefined` for a discovered or leased one until
    * `prepare` reports it, which lets the run plan with its own cap meanwhile.
@@ -311,6 +320,14 @@ export class DevicePool {
    */
   get selectsDevice(): boolean {
     return !(this.source instanceof LeasedDevices);
+  }
+
+  /**
+   * Whether the pool can capture and restore app session state: true when
+   * configured with a `DeviceProvider` that implements `state`.
+   */
+  get supportsState(): boolean {
+    return this.stateProvider !== undefined;
   }
 
   /**

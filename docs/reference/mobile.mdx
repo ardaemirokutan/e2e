@@ -405,7 +405,7 @@ timeout; the next attempt waits for them to finish.
 | `session` | `back`, `restart`, `reset`, and `openLink`, behind `app.open(path)` on a target with `app.linkBase`. No `open`: `app.open()` with no path is served with `restart`, the fresh launch of the pinned app; the agent's `navigate` verb is unavailable, and `device.openLink(url)` opens a deep link or web link. |
 | `artifacts` | Redacted screenshots under `screenshots/NNN-<label>.png`; a screenshot that cannot be redacted fails instead of being written. Video, when the attempt's [video mode](/reference/config#video) records, as `video/video.mp4`, or a device provider's own recording. |
 | `location` | `<bundle id> / <screen title>`, the replay cache's anchor. The title is the navigation bar's on iOS and the toolbar's on Android. |
-| `state` | Not declared. `test.setup` and `session:` are unavailable. |
+| `state` | Opt-in for any `DeviceProvider` implementing `state` (`DeviceStateProvider`: `capture`, `restore`, `clear`). Needs a reverse-DNS `app.bundleId`. State saved or restored in an attempt is cleared when that attempt ends so credentials do not leak into later sessionless tests. Omitted when no `state` provider is configured. |
 
 ### Device
 
@@ -1522,7 +1522,7 @@ export interface DeviceSelection {
 
 `MobileEngine`, `MobileOptions`, `MobilePlatform`, `DevicePermission`, `LaunchPermissions`,
 `PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
-`DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
+`DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`, `DeviceStateContext`, `DeviceStateProvider`,
 `Device`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
 `FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileContext`,
 `MobileScreen`, and `MobileKeyboard` are exported from

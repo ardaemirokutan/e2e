@@ -10,7 +10,7 @@ export type { MobileEngine } from './engine.ts';
 export { mobile as default } from './engine.ts';
 export type { DevicePermission, LaunchPermissions, MobileOptions, MobilePlatform, PermissionState } from './options.ts';
 export type { DeviceClientConfig, DeviceConnection, DeviceDaemon } from './bindings.ts';
-export type { DeviceLease, DeviceProvider, DeviceReleaseContext, DeviceRequest } from './provider.ts';
+export type { DeviceLease, DeviceProvider, DeviceReleaseContext, DeviceRequest, DeviceStateContext, DeviceStateProvider } from './provider.ts';
 export type { FoldPose, InstallAppOptions, InstalledApp, OpenAppOptions } from './surface.ts';
 export type { ViewportSize } from '@e2e-dev/core/engine';
 export type { BiometricSensor, Device, DeviceOrientation, DeviceSession, DeviceSessionClient, ForegroundApp } from './device.ts';

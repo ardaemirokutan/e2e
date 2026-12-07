@@ -78,6 +78,14 @@ export function buildEngine<Platform extends MobilePlatform>(surface: AgentDevic
       startVideo: (operation) => surface.startVideo(operation),
       stopVideo: (operation) => surface.stopVideo(operation),
     },
+    ...(surface.pool.supportsState
+      ? {
+          state: {
+            capture: (operation) => surface.captureState(operation),
+            restore: (state, operation) => surface.restoreState(state, operation),
+          },
+        }
+      : {}),
     fixtures: {
       device: (context) => createDeviceFixture(surface, context),
     },
