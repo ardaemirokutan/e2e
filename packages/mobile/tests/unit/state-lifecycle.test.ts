@@ -199,4 +199,72 @@ describe('DeviceProvider.state seam', () => {
     await startAttempt(hDisplay);
     await expect(hDisplay.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
+
+  it('drains timed-out restore before scrubbing late onMutate and blocks reuse if dispose cannot drain it', async () => {
+    const events: string[] = [];
+    let releaseLateRestore: (() => void) | undefined;
+    let restoreCall = 0;
+
+    const provider: DeviceProvider = {
+      name: 'slow-restore-farm',
+      acquire: async () => ({ id: 'lease-slow', daemon: { baseUrl: 'https://farm.example.test' } }),
+      release: async () => {},
+      state: {
+        capture: async () => ({ format: 'farm', version: 1, data: {} }),
+        restore: async (_lease, _state, context) => {
+          restoreCall += 1;
+          if (restoreCall === 1) {
+            await new Promise<void>((resolve) => {
+              releaseLateRestore = () => {
+                context.onMutate?.();
+                events.push('restore-late-mutate');
+                resolve();
+              };
+            });
+            return;
+          }
+          // Second restore never settles within dispose cleanup budget.
+          await new Promise<void>(() => undefined);
+        },
+        clear: async () => {
+          events.push('clear');
+        },
+      },
+    };
+
+    const h = harness({ platform: 'ios', device: provider, bundleId: 'com.example.cloud' });
+    const prepared = await h.prepare({ runId: 'run-slow', targetName: 'cloud', slots: 1, projectRoot: '/project', env: {}, headed: false, log: () => undefined, signal: new AbortController().signal });
+    h.fake.respond('devices.boot', () => ({ platform: 'ios', target: 'mobile', device: 'iPhone', id: 'r-slow', kind: 'simulator', booted: true }));
+    let closedSessions = 0;
+    h.fake.respond('sessions.close', () => {
+      closedSessions += 1;
+      return { closed: true };
+    });
+    await boot(h, 'cloud', 0, prepared?.env ?? {});
+
+    // 1. Restore times out BEFORE calling onMutate; endAttempt waits for it to settle,
+    // observes the late onMutate, and runs clear() strictly after restore finishes.
+    await startAttempt(h, 'att-late');
+    await expect(h.engine.state!.restore({ format: 'farm', version: 1, data: {} }, operation(20))).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT',
+    });
+    const ending = endAttempt(h);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(events).toEqual([]);
+    releaseLateRestore?.();
+    await ending;
+    expect(events).toEqual(['restore-late-mutate', 'clear']);
+
+    // 2. Restore times out and never settles; dispose fails to drain and revokes session reuse.
+    await startAttempt(h, 'att-stuck');
+    await expect(h.engine.state!.restore({ format: 'farm', version: 1, data: {} }, operation(20))).rejects.toMatchObject({
+      code: 'OPERATION_TIMEOUT',
+    });
+    const reuse = new AbortController();
+    await expect(
+      h.engine.dispose!({ timeoutMs: 30, signal: new AbortController().signal, reuseSignal: reuse.signal }),
+    ).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+    expect(closedSessions).toBe(1);
+    expect(events).toEqual(['restore-late-mutate', 'clear']);
+  });
 });
