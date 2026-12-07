@@ -110,6 +110,20 @@ describe('expect.soft', () => {
     }
   });
 
+  it('carries none of the first failure\'s message into the stack, even a line of it that reads like a frame', () => {
+    const key = 'header\n  at token=sk_live_0123456789\nfooter';
+    const ledger = new SecretLedger([['token', key]]);
+    const live = attempt();
+    try {
+      live.soft.keep(new TestError('ASSERTION_FAILED', `expected "${key}" to be "x"`));
+      const stack = live.soft.close(ledger.redact)?.stack ?? '';
+      vexpect(stack.split('\n').slice(0, 3)).toEqual(['TestError: 1 soft assertion failed', '1. expected "<secret:token>" to be "x"', vexpect.stringMatching(/^\s+at .*expect-soft\.test\.ts/)]);
+      vexpect(stack).not.toContain('sk_live_0123456789');
+    } finally {
+      live.end();
+    }
+  });
+
   it('unwinds through the first failure, so the error points at the first expect.soft line', () => {
     const live = attempt();
     try {

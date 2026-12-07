@@ -41,11 +41,8 @@ export class SoftFailures {
       ...failures.map((failure, i) => `${i + 1}. ${redact(failure.message).split('\n').join('\n   ')}`),
     ];
     const error = new TestError('ASSERTION_FAILED', lines.join('\n'));
-    const stack = (first.cause instanceof Error ? first.cause.stack : undefined) ?? first.stack;
-    if (stack !== undefined) {
-      const frames = stack.split('\n').filter((line) => /^\s+at\s/.test(line));
-      error.stack = [`${error.name}: ${error.message}`, ...frames].join('\n');
-    }
+    const origin = first.cause instanceof Error && first.cause.stack !== undefined ? first.cause : first;
+    if (origin.stack !== undefined) error.stack = [`${error.name}: ${error.message}`, ...framesOf(origin, redact)].join('\n');
     return error;
   }
 }
@@ -92,4 +89,18 @@ export function soften<E extends object>(expectation: E): E {
       };
     },
   });
+}
+
+/**
+ * The frame lines of `error`'s stack, without the message it starts with:
+ * the header is cut off whole when the stack starts with it, as V8 and Bun
+ * write it, so no line of the message passes for a frame. A stack that
+ * starts some other way is redacted before its frame lines are picked, so a
+ * line of a value that spans lines is never kept apart from the rest.
+ */
+function framesOf(error: Error, redact: (text: string) => string): string[] {
+  const stack = error.stack ?? '';
+  const header = error.message === '' ? error.name : `${error.name}: ${error.message}`;
+  if (stack.startsWith(`${header}\n`)) return stack.slice(header.length + 1).split('\n');
+  return redact(stack).split('\n').filter((line) => /^\s+at\s/.test(line));
 }

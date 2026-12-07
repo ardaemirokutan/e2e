@@ -537,7 +537,9 @@ function alignedStart(ledger: SecretLedger, text: string): number | undefined {
   if (!ledger.spansLines) return firstLine + 1;
   const reach = ledger.maxFormLength;
   const least = firstLine + 1 + reach;
-  for (let end = least + reach - 1; ; end *= 2) {
+  // The prefix runs `span` past the least cut, so `holdFrom` cuts near it, and grows until a cut there is clear.
+  for (let span = Math.max(reach - 1, 1); ; span *= 2) {
+    const end = least + span;
     const cut = ledger.holdFrom(text.slice(0, end));
     if (cut >= least) return cut;
     if (end >= text.length) return undefined;

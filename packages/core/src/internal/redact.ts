@@ -841,7 +841,7 @@ export class SecretLedger {
     return this.compile().maxFormLength;
   }
 
-  /** Whether an occurrence can run across a line break; when none can, text cut at one redacts on each side as it would whole. */
+  /** Whether an occurrence of a value can run across a line break; when none can, no value is split by cutting text at one. */
   get spansLines(): boolean {
     return this.compile().spansLines;
   }
