@@ -13,7 +13,7 @@ import { statSync } from 'node:fs';
 import path from 'node:path';
 import { MAX_TRACE_UPLOAD_PATHS } from '../cache/trace.ts';
 import { TestError } from '../internal/errors.ts';
-import { isStrictlyInside, onDiskPath } from '../internal/paths.ts';
+import { projectEntry } from '../internal/paths.ts';
 import { AgentError } from './error.ts';
 import { SAMPLE_NAMES, SAMPLE_PREFIX, samplePath } from './sample-files.ts';
 
@@ -31,7 +31,7 @@ export interface AuthorizedUpload {
 /**
  * Authorizes the paths of one upload against the project root, recording
  * every refusal and the final allow as an `upload.path` policy decision.
- * The policy reads each path as the filesystem spells it (`onDiskPath`).
+ * The policy reads each path as the filesystem spells it (`projectEntry`).
  * Malformed input and a path that names no regular file are
  * `INVALID_ARGUMENT`, the ordinary failure a model reads and corrects; a
  * path the policy refuses is `POLICY_DENIED`.
@@ -47,15 +47,14 @@ export function authorizeUploadPaths(host: UploadPolicyHost, paths: unknown, pro
     host.recordPolicy('upload.path', 'denied', 'POLICY_DENIED');
     throw new AgentError('POLICY_DENIED', reason);
   };
-  const root = onDiskPath(projectRoot);
   const resolved = paths.map((entry) => {
     if (entry.startsWith(SAMPLE_PREFIX)) return sample(entry.slice(SAMPLE_PREFIX.length));
     const absolute = path.resolve(projectRoot, entry);
-    const onDisk = onDiskPath(absolute);
-    if (!isStrictlyInside(root, onDisk)) {
+    const found = projectEntry(projectRoot, absolute);
+    if (found === 'outside') {
       return deny(`${JSON.stringify(entry)} is outside the project root; only files inside the project can be uploaded`);
     }
-    if (path.relative(root, onDisk).split(path.sep).some((segment) => segment.startsWith('.'))) {
+    if (found === 'hidden') {
       return deny(`${JSON.stringify(entry)} is a hidden file or sits under a hidden directory; those are never uploaded`);
     }
     let file;

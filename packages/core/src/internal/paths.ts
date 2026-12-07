@@ -94,6 +94,21 @@ export function joinInside(directory: string, relative: string): string | undefi
   return relativeToProjectRoot(directory, path.resolve(joined)) === undefined ? undefined : joined;
 }
 
+/**
+ * Where `target`, a path a model named, lands below the project root, both
+ * read as the filesystem spells them (`onDiskPath`), so the names judged are
+ * the names on disk: `outside` when it leaves the root, `hidden` when a
+ * segment below the root starts with a dot. The upload and MCP screenshot
+ * policies share it.
+ */
+export function projectEntry(projectRoot: string, target: string): { readonly onDisk: string; readonly relative: string } | 'outside' | 'hidden' {
+  const root = onDiskPath(projectRoot);
+  const onDisk = onDiskPath(target);
+  const relative = strictlyRelative(path.relative(root, onDisk));
+  if (relative === undefined) return 'outside';
+  return relative.split(path.sep).some((segment) => segment.startsWith('.')) ? 'hidden' : { onDisk, relative };
+}
+
 /** Lexical containment for paths whose existing parents the caller has resolved. */
 export function isStrictlyInside(directory: string, target: string): boolean {
   return strictlyRelative(path.relative(directory, target)) !== undefined;

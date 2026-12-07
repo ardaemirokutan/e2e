@@ -10,6 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { authorizeUploadPaths } from '@e2e-dev/core/lib/agent/upload-paths';
+import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
 
 let root: string;
 let outside: string;
@@ -52,6 +53,27 @@ function authorize(paths: unknown): { code: string | undefined; recorded: string
   }
 }
 
+/**
+ * Runs `check` while `realpathSync.native` answers as NTFS does for 8.3
+ * short names: `ENV~1` is `.env` and `fixtures/HIDDEN~1` is
+ * `fixtures/.hidden`, so the test runs on every OS.
+ */
+function withShortNames(check: () => void): void {
+  const realNative = realpathSync.native.bind(realpathSync);
+  const canonicalRoot = realNative(root);
+  const aliases = new Map([
+    [path.join(root, 'ENV~1'), path.join(canonicalRoot, '.env')],
+    [path.join(root, 'fixtures', 'HIDDEN~1'), path.join(canonicalRoot, 'fixtures', '.hidden')],
+    [path.join(root, 'fixtures', 'HIDDEN~1', 'b.txt'), path.join(canonicalRoot, 'fixtures', '.hidden', 'b.txt')],
+  ]);
+  const spy = vi.spyOn(realpathSync, 'native').mockImplementation((target) => aliases.get(String(target)) ?? realNative(String(target)));
+  try {
+    check();
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 describe('authorizeUploadPaths', () => {
   it('resolves project-relative paths to regular files inside the root, keeps them as given, and records the allow', () => {
     const recorded: string[] = [];
@@ -87,26 +109,11 @@ describe('authorizeUploadPaths', () => {
   });
 
   it('checks dot segments on the names the filesystem gives, not the names as typed', () => {
-    const realNative = realpathSync.native.bind(realpathSync);
-    const canonicalRoot = realNative(root);
-    const envAlias = path.join(root, 'ENV~1');
-    const hiddenDirAlias = path.join(root, 'fixtures', 'HIDDEN~1');
-    const hiddenFileAlias = path.join(hiddenDirAlias, 'b.txt');
-
-    const spy = vi.spyOn(realpathSync, 'native').mockImplementation((target) => {
-      const value = String(target);
-      if (value === envAlias) return path.join(canonicalRoot, '.env');
-      if (value === hiddenDirAlias) return path.join(canonicalRoot, 'fixtures', '.hidden');
-      if (value === hiddenFileAlias) return path.join(canonicalRoot, 'fixtures', '.hidden', 'b.txt');
-      return realNative(value);
-    });
-    try {
+    withShortNames(() => {
       expect(authorize(['ENV~1'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
       expect(authorize(['fixtures/HIDDEN~1/b.txt'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
       expect(authorize(['fixtures/HIDDEN~1/missing.txt'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
-    } finally {
-      spy.mockRestore();
-    }
+    });
   });
 
   it('reports a missing file or a directory as a wrong argument, not a policy refusal, recording nothing', () => {
@@ -148,5 +155,20 @@ describe('authorizeUploadPaths', () => {
 
   it('checks every path before any is accepted', () => {
     expect(authorize(['fixtures/a.txt', '.env'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+  });
+});
+
+describe('projectEntry', () => {
+  it('judges a path the upload and screenshot policies share by its on-disk names', () => {
+    withShortNames(() => {
+      expect(projectEntry(root, path.join(root, 'ENV~1'))).toBe('hidden');
+      expect(projectEntry(root, path.join(root, 'fixtures', 'HIDDEN~1', 'shot.png'))).toBe('hidden');
+      expect(projectEntry(root, path.join(root, '..', 'outside.png'))).toBe('outside');
+      expect(projectEntry(root, root)).toBe('outside');
+      expect(projectEntry(root, path.join(root, 'fixtures', 'shots', 'new.png'))).toEqual({
+        onDisk: path.join(realpathSync.native(root), 'fixtures', 'shots', 'new.png'),
+        relative: path.join('fixtures', 'shots', 'new.png'),
+      });
+    });
   });
 });
