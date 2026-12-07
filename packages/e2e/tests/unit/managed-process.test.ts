@@ -567,13 +567,16 @@ describe('ManagedProcess stall diagnostics', () => {
     expect(failure.message.split('\n').slice(2)).toEqual(['  [startup output omitted]', '  <secret:KEY>', '  fatal: done']);
   });
 
-  it('quotes the last lines of a log past 2 MiB when the read of its end starts inside a long line', async () => {
+  it.each([
+    ['a value on one line', 'hunter2-hunter2'],
+    ['a value that spans lines', '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----'],
+  ])('quotes the last lines of a log past 2 MiB when the read of its end starts inside a long line, with %s to redact', async (_, token) => {
     const script = [
       `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
       `process.stdout.write('x'.repeat(1_100_000) + '\\nError: ECONNREFUSED\\nfatal: server exited')`,
       'setInterval(() => {}, 1000)',
     ].join('; ');
-    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'hunter2-hunter2' } }), dir, { waitForExit: true });
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: token } }), dir, { waitForExit: true });
     const failure = await failureOf(app, 'fatal: server exited');
     expect(failure.message.split('\n').slice(-3)).toEqual(['  [startup output omitted]', '  Error: ECONNREFUSED', '  fatal: server exited']);
   });

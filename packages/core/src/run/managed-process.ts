@@ -31,6 +31,8 @@ const OUTPUT_WINDOW_LINES = 20;
 const OUTPUT_WINDOW_BYTES = 4_096;
 /** How much of each end of a long log the quote reads; a log within twice this is read whole. */
 const OUTPUT_SCAN_BYTES = 1_048_576;
+/** Room for a terminal sequence a read starts inside, which stripping no longer recognizes, so it stays as text. */
+const CUT_SEQUENCE_SLACK = 1_024;
 /** How much of the log one read takes in as the quote streams through it. */
 const READ_CHUNK_BYTES = 65_536;
 /** Every line break a log may hold, `\r\n` first so it counts once. */
@@ -523,21 +525,23 @@ function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, 
 }
 
 /**
- * Where text read from partway into the log can start to be redacted: past
- * its first line, which the read began inside and the quote drops. When a
- * value can span lines, an occurrence that started before the read can run
- * on up to `maxFormLength` characters past that line, so the cut is the
- * earliest one beyond that no occurrence runs across (`holdFrom` of a
- * prefix holds whatever follows it). Undefined until there is enough text
+ * Where text read from partway into the log can start to be redacted. The
+ * line the read began inside is never quoted, so with no value that spans
+ * lines the cut is right after its end. Otherwise an occurrence that
+ * started before the read runs on at most `maxFormLength` characters, plus
+ * whatever the read cut into that stripping no longer recognizes (part of
+ * a terminal sequence, half a character): the cut is the earliest past that
+ * which no occurrence runs across (`holdFrom` of a prefix holds whatever
+ * follows it), wherever lines break. Undefined until there is enough text
  * to tell.
  */
 function alignedStart(ledger: SecretLedger, text: string): number | undefined {
-  const firstLine = text.indexOf('\n');
-  if (firstLine === -1) return undefined;
-  if (!ledger.spansLines) return firstLine + 1;
+  if (!ledger.spansLines) {
+    const firstLine = text.indexOf('\n');
+    return firstLine === -1 ? undefined : firstLine + 1;
+  }
   const reach = ledger.maxFormLength;
-  const least = firstLine + 1 + reach;
-  // The prefix runs `span` past the least cut, so `holdFrom` cuts near it, and grows until a cut there is clear.
+  const least = reach + CUT_SEQUENCE_SLACK;
   for (let span = Math.max(reach - 1, 1); ; span *= 2) {
     const end = least + span;
     const cut = ledger.holdFrom(text.slice(0, end));
