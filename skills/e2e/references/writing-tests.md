@@ -507,8 +507,9 @@ describe('dashboard', { session: 'admin' }, () => {
   saves a given name, and its body saves every name it declares
   (`SESSION_CONTRACT` otherwise).
 - A session holds cookies, local storage, and IndexedDB in browsers, or app
-  data (plus preferences and simulator keychain on iOS) on local mobile
-  simulators and emulators, for one run; server state is not part of it.
+  data (plus App Groups, preferences, and simulator keychain on iOS) on local
+  iOS simulators and local Android emulators/devices, for one run; server
+  state is not part of it.
 - Credentials live in the config, values in the environment:
 
 ```ts
@@ -534,7 +535,7 @@ Full reference: docs/authentication.mdx.
 
 Begin each test as close to its screen as the app allows:
 
-- Declare `session` for auth on web, local mobile simulators/emulators, and `DeviceProvider`s implementing `state` (physical iOS devices and hosted providers without `state` still sign in per test), open routes directly (`app.open('/projects/42/settings')`; on devices use `app.linkBase` or `device.openLink(...)`), and seed data via the app's API in a `test.extend` fixture (`browser.cookies(url)` returns only the cookies the browser sends to that URL; check create and delete statuses).
+- Declare `session` for auth on web, local iOS simulators, local Android emulators/devices, and `DeviceProvider`s implementing `state` (physical iOS devices and hosted providers without `state` still sign in per test), open routes directly (`app.open('/projects/42/settings')`; on devices use `app.linkBase` or `device.openLink(...)`), and seed data via the app's API in a `test.extend` fixture (`browser.cookies(url)` returns only the cookies the browser sends to that URL; check create and delete statuses).
 
 ```ts
 import { randomUUID } from 'node:crypto';

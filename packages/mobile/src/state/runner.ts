@@ -5,7 +5,8 @@
 
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, openSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, openSync, rmSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { EngineError, type OperationContext } from '@e2e-dev/core/engine';
 import type { MobilePlatform } from '../options.ts';
@@ -109,7 +110,7 @@ export const defaultStateCommandRunner: StateCommandRunner = {
         });
       }
       const maxBytes = options.maxBytes ?? MAX_STATE_UNCOMPRESSED_BYTES;
-      const backupSize = statSync(backupPath).size;
+      const backupSize = (await stat(backupPath)).size;
       if (backupSize > maxBytes) {
         throw new EngineError(
           'ENGINE_FAILURE',
@@ -117,7 +118,7 @@ export const defaultStateCommandRunner: StateCommandRunner = {
           { retryable: false },
         );
       }
-      const data = readFileSync(backupPath);
+      const data = await readFile(backupPath);
       if (!isValidSqliteDatabase(data)) {
         throw new EngineError('ENGINE_FAILURE', `sqlite3 backup for "${path.basename(dbPath)}" was not a valid SQLite database`, {
           retryable: false,

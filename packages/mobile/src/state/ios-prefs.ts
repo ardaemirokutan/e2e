@@ -3,7 +3,7 @@
  * cleanup for local iOS simulator containers and App Groups.
  */
 
-import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
+import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/engine';
 import { invalidState } from '../support.ts';
@@ -132,7 +132,7 @@ export async function exportIosContainerPreferences(
     const result = await runner.execBuffer('xcrun', ['simctl', 'spawn', udid, 'defaults', 'export', plistPath, '-'], options);
     if (result.exitCode !== 0) {
       const detail = result.stderr.trim();
-      if (!existsSync(plistPath) || /does not exist|not found/i.test(detail)) continue;
+      if (/does not exist|not found/i.test(detail)) continue;
       throw new EngineError(
         'ENGINE_FAILURE',
         `could not export iOS preferences "${name}" on simulator ${udid}${detail === '' ? '' : `: ${detail}`}`,

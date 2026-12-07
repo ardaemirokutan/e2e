@@ -13,6 +13,7 @@ import {
   gunzipFromBase64,
   isValidGroupId,
   isValidSqliteDatabase,
+  MAX_STATE_COMPRESSED_BYTES,
   MOBILE_STATE_FORMAT,
   MOBILE_STATE_VERSION,
 } from './codec.ts';
@@ -152,6 +153,22 @@ export async function captureIosState(
     ...(Object.keys(appGroupPreferences).length === 0 ? {} : { appGroupPreferences }),
     ...(keychainDbGz === undefined ? {} : { keychainDbGz }),
   };
+  const totalEncodedLength =
+    containerArchiveGz.length +
+    (keychainDbGz?.length ?? 0) +
+    Object.values(preferences ?? {}).reduce((sum, v) => sum + v.length, 0) +
+    Object.values(appGroups).reduce((sum, v) => sum + v.length, 0) +
+    Object.values(appGroupPreferences).reduce(
+      (sum, group) => sum + Object.values(group).reduce((inner, v) => inner + v.length, 0),
+      0,
+    );
+  if (totalEncodedLength > Math.ceil(MAX_STATE_COMPRESSED_BYTES / 3) * 4) {
+    throw new EngineError(
+      'ENGINE_FAILURE',
+      `iOS session state exceeds the ${Math.floor(MAX_STATE_COMPRESSED_BYTES / (1024 * 1024))} MiB compressed session state limit`,
+      { retryable: false },
+    );
+  }
   return { format: MOBILE_STATE_FORMAT, version: MOBILE_STATE_VERSION, data };
 }
 

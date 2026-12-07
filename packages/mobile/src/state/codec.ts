@@ -76,13 +76,19 @@ export async function gunzipFromBase64(
   maxUncompressedBytes = MAX_STATE_UNCOMPRESSED_BYTES,
   maxCompressedBytes = MAX_STATE_COMPRESSED_BYTES,
 ): Promise<Buffer> {
+  if (encoded.length > Math.ceil(maxCompressedBytes / 3) * 4) {
+    throw invalidState(`${label} exceeds the compressed session state limit`);
+  }
   const compressed = Buffer.from(encoded, 'base64');
   if (compressed.length > maxCompressedBytes) {
     throw invalidState(`${label} exceeds the compressed session state limit`);
   }
   try {
     return await gunzipAsync(compressed, { maxOutputLength: maxUncompressedBytes });
-  } catch {
+  } catch (cause) {
+    if (typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === 'ERR_BUFFER_TOO_LARGE') {
+      throw invalidState(`${label} exceeds the session state limit`);
+    }
     throw invalidState(`${label} could not be decompressed`);
   }
 }

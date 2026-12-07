@@ -92,8 +92,9 @@ In browsers, a session captures cookies, localStorage, and IndexedDB (not
 server or database state). On local mobile simulators and emulators, a session
 captures the app's persisted data: on iOS, the app container, App Groups,
 preferences, and simulator-wide keychain (use dedicated test simulators); on
-Android, `/data/data/<package>` (Android Keystore keys stay device-bound, so
-Keystore-encrypted apps need `workers: 1`). Mobile targets using sessions need
+Android, `/data/data/<package>` for debuggable builds or on rooted emulators
+(Android Keystore keys stay device-bound, so Keystore-encrypted apps need
+`workers: 1`). Mobile targets using sessions need
 a reverse-DNS `app.bundleId` already installed on each worker device, and state
 saved or restored in an attempt is cleared when that attempt ends. Restoring a
 session doesn't open a page or launch the app, so still call `app.open()` at

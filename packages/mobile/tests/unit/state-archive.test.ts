@@ -102,7 +102,7 @@ describe('archive validation and extraction', () => {
     await expect(packDirectory(dir, { maxUncompressedBytes: 1024 })).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
 
     const packed = await packDirectory(dir);
-    await expect(parseTarArchive(packed, { maxUncompressedBytes: 512 })).rejects.toThrow(/could not be decompressed/i);
+    await expect(parseTarArchive(packed, { maxUncompressedBytes: 512 })).rejects.toThrow(/session state limit/i);
 
     const dest = makeTempDir('e2e-limit-dest-');
     await unpackDirectory(dest, await parseTarArchive(packed));

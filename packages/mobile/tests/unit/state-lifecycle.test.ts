@@ -79,6 +79,7 @@ describe('mobile session state lifecycle', () => {
     }
     await endAttempt(h);
     expect(calls).toEqual([]);
+    expect(readFileSync(path.join(sim.dataDir, 'Documents', 'keep.txt'), 'utf8')).toBe('original');
 
     const hRemote = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', env: { AGENT_DEVICE_DAEMON_BASE_URL: 'https://daemon.example.test' }, runner });
     await expect(hRemote.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
