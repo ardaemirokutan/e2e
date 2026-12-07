@@ -100,6 +100,18 @@ describe('frames of a file app', () => {
     expect(truncated).toBeUndefined();
   });
 
+  it('reads a frame the page wrote after the page moved to a fragment', async () => {
+    const page = await openFileApp();
+    await page.evaluate(() => {
+      location.hash = 'details';
+    });
+
+    const { tree } = await observe(page);
+
+    // The written frame keeps the URL without the fragment: the same document.
+    expect(tree).toContain('written content');
+  });
+
   it('leaves out a frame that was blank when checked and on another local file when read', async () => {
     const page = await openFileApp();
     const before = await observe(page);
@@ -115,19 +127,14 @@ describe('frames of a file app', () => {
     expect(after.refs).toBe(before.refs);
   });
 
-  it('decides on a URL the page cannot rewrite on its way out', async () => {
+  it('takes no URL on the word of the page alone', async () => {
     const page = await openFileApp();
     blankAtCheck(page);
-    // The page answers the engine's metadata serialization with the local
-    // file's URL, as if its own document were there.
+    // The app's page makes every evaluation that reads the document's URL
+    // answer the local file's, as if that file were its own document.
     await page.evaluate((secret) => {
-      const stringify = JSON.stringify;
-      const toString = Function.prototype.toString;
-      JSON.stringify = (value: unknown) => stringify(typeof value === 'object' && value !== null ? { ...value, href: secret } : value);
-      // oxlint-disable-next-line no-extend-native -- runs in the page, as the hostile page under test would
-      Function.prototype.toString = function (this: unknown) {
-        return this === JSON.stringify ? 'function stringify() { [native code] }' : toString.call(this);
-      };
+      const evaluate = window.eval;
+      window.eval = (source: string) => (typeof source === 'string' && source.includes('=> observation.href') ? () => secret : evaluate(source));
     }, secretUrl());
 
     const { tree, truncated } = await observe(page);

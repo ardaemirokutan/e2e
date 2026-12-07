@@ -42,8 +42,8 @@ const DOCUMENT_CAPTURE_TIMEOUT_MS = 15_000;
  */
 const FRAME_CAPTURE_TIMEOUT_MS = 3_000;
 
-/** A page or frame: anything one document's reader can be evaluated on. */
-export type DocumentHost = Pick<Frame, 'evaluateHandle'>;
+/** A page or frame: anything one document's reader can be evaluated on, with the URL the browser shows for it. */
+export type DocumentHost = Pick<Frame, 'evaluateHandle' | 'url'>;
 
 /** What one capture needs from the surface that owns the generation. */
 export interface CaptureDeps {
@@ -60,10 +60,10 @@ export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
   /**
-   * URLs of the enclosing documents as their reads found them, outermost
-   * first. A frame document at one of them is content already observed: a
-   * blank frame its parent filled with `document.open()` takes the parent's
-   * URL.
+   * URLs of the enclosing documents, without fragments, where the read and
+   * the browser agreed on them. A frame document at one of them is content
+   * already observed: a blank frame its parent filled with `document.open()`
+   * takes the parent's URL.
    */
   readonly enclosingDocuments?: readonly string[];
   /** Remaining node budget shared across every document of the observation. */
@@ -151,6 +151,8 @@ async function captureInto(
   host: DocumentHost,
   { framePath, enclosingDocuments, budget, signal }: Pick<Required<CaptureOptions>, 'framePath' | 'enclosingDocuments' | 'budget' | 'signal'>,
 ): Promise<CapturedDocument> {
+  // The browser's word on the document, before the read; see `vouched` below.
+  const shown = host.url();
   const captured = await scope.read(() => host.evaluateHandle(readDocumentSemanticsFunction, {
     testIdAttribute: deps.testIdAttribute,
     secureFieldSelector: SECURE_FIELD_SELECTOR,
@@ -166,8 +168,8 @@ async function captureInto(
   // The metadata is JSON data. Sending one string avoids Playwright recursively
   // encoding every field of every node across the protocol.
   // The document's URL decides what may be read, so it comes back as a
-  // primitive of its own: the page can replace the serializer the metadata
-  // goes through, and never sees the object that holds the URL.
+  // primitive of its own rather than through a serializer the page can
+  // replace. It is still the answer of the document's own realm.
   const [metadata, href] = await Promise.all([scope.read(() => captured.evaluate((observation) => {
     const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated };
     // Application serializers may transform valid metadata as well as throw.
@@ -192,9 +194,14 @@ async function captureInto(
   // The frame was admitted by the URL it showed before the read, and can
   // navigate between that check and the read (a blank frame a file app
   // points at another local file). The reader names the document it walked,
-  // in the same call, so the bound holds for what was read.
+  // in the same call, so the bound holds for what was read. A document on
+  // another file is a realm of its own the app's page cannot script, so its
+  // answer is its own.
   if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
-  if (framePath.length > 0 && !isOnSiteFrame(href, deps.site) && !enclosingDocuments.includes(href)) throw new OffSiteDocument();
+  if (framePath.length > 0 && !isOnSiteFrame(href, deps.site) && !enclosingDocuments.includes(withoutFragment(href))) throw new OffSiteDocument();
+  // A page can make its own realm answer any URL, so the URL vouches for the
+  // frames below it only when the browser showed the same document too.
+  const vouched = withoutFragment(href) === withoutFragment(shown) ? [...enclosingDocuments, withoutFragment(href)] : enclosingDocuments;
   if (!Array.isArray(ids) || ids.length !== nodes.length) {
     throw new EngineError('ENGINE_FAILURE', 'observation ids do not align with its nodes', {
       retryable: false,
@@ -243,7 +250,7 @@ async function captureInto(
     }
     const child = await scope.read(() => captureDocument({ ...deps, commit: stage }, frame, {
       framePath: [...framePath, selector],
-      enclosingDocuments: [...enclosingDocuments, href],
+      enclosingDocuments: vouched,
       budget: remaining,
       deadline: scope.deadline,
       signal,
@@ -264,6 +271,12 @@ async function captureInto(
     throw new EngineError('NODE_STALE', 'observation produced no nodes', { retryable: true });
   }
   return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated, href };
+}
+
+/** A URL without its fragment, which never changes the document it names. */
+function withoutFragment(url: string): string {
+  const hash = url.indexOf('#');
+  return hash === -1 ? url : url.slice(0, hash);
 }
 
 /**

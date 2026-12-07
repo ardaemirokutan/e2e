@@ -64,10 +64,11 @@ export async function captureObservation(
       ]);
       snapshot = {
         // The page can navigate between the read and `page.url()`. A file
-        // app is bounded by the location, so a file names the document whose
-        // text was read; any other keeps the page's URL, which for an error
-        // page is the address that failed rather than the browser's own.
-        location: captured.href.startsWith('file:') ? captured.href : page.url(),
+        // app (no site) is bounded by the location, so a file names the
+        // document whose text was read; any other keeps the page's URL, which
+        // for an error page is the address that failed rather than the
+        // browser's own.
+        location: settings.site === undefined && captured.href.startsWith('file:') ? captured.href : page.url(),
         root: captured.tree,
         viewport: { width: viewport.width, height: viewport.height },
         ...(captured.truncated ? { truncated: true } : {}),

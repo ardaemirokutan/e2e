@@ -14,6 +14,7 @@ it('collects captured metadata while published element handles stay actionable',
     const metadata = await page.evaluateHandle(() => [] as WeakRef<object>[]);
     const evaluateHandle = page.evaluateHandle.bind(page);
     const host: DocumentHost = {
+      url: () => page.url(),
       evaluateHandle: (async (...args: Parameters<DocumentHost['evaluateHandle']>) => {
         const captured = await evaluateHandle(...args);
         await captured.evaluate((value, refs) => {
