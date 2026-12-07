@@ -72,7 +72,7 @@ import { DEVICE_PERMISSIONS, type AgentDeviceClient, type ClientFactory, type De
 import { maskPng } from './png.ts';
 import { above, clipTo, dragToEdge, EDGE_DIRECTION, regionSignature } from './scroll-to.ts';
 import { mobileDoctor } from './doctor.ts';
-import { deviceLabel, deviceSelection, pinnedApp, type DeviceDaemon, type DeviceSelection, type SlotBinding } from './bindings.ts';
+import { connectionWithRemoteDaemon, deviceLabel, deviceSelection, pinnedApp, resolveRemoteDaemon, type DeviceSelection, type SlotBinding } from './bindings.ts';
 import { assertAppId } from './links.ts';
 import { bootRequest, DevicePool } from './pool.ts';
 import {
@@ -712,9 +712,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const label = deviceLabel(binding);
     this.where = `session ${session}${label === undefined ? '' : ` on ${label}`}`;
     const remoteDaemon = resolveRemoteDaemon(binding, info.env);
-    const clientConnection =
-      remoteDaemon === undefined || binding?.daemon !== undefined ? binding : { ...binding, daemon: remoteDaemon };
-    this.client ??= this.createClient(session, clientConnection);
+    this.client ??= this.createClient(session, connectionWithRemoteDaemon(binding, remoteDaemon));
     const provider = this.pool.recorder;
     const stateProvider = this.pool.stateProvider;
     const lease = travelledLease(binding);
@@ -2261,28 +2259,6 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       masked: redacted.masked,
     };
   }
-}
-
-/**
- * Resolves the remote daemon transport once so the boot client and state
- * backend selection agree. Provider local daemons (`client.stateDir` without
- * `daemon`) intentionally stay isolated from ambient `AGENT_DEVICE_DAEMON_BASE_URL`.
- */
-function resolveRemoteDaemon(
-  binding: SlotBinding | undefined,
-  env: Readonly<Record<string, string | undefined>>,
-): DeviceDaemon | undefined {
-  if (binding?.daemon !== undefined) return binding.daemon;
-  if (binding?.client?.stateDir !== undefined) return undefined;
-  const envUrl = (env['AGENT_DEVICE_DAEMON_BASE_URL'] ?? '').trim();
-  if (envUrl !== '') {
-    const authToken = (env['AGENT_DEVICE_DAEMON_AUTH_TOKEN'] ?? '').trim();
-    return authToken === '' ? { baseUrl: envUrl } : { baseUrl: envUrl, authToken };
-  }
-  const processUrl = (process.env['AGENT_DEVICE_DAEMON_BASE_URL'] ?? '').trim();
-  if (processUrl === '') return undefined;
-  const authToken = (process.env['AGENT_DEVICE_DAEMON_AUTH_TOKEN'] ?? '').trim();
-  return authToken === '' ? { baseUrl: processUrl } : { baseUrl: processUrl, authToken };
 }
 
 /**

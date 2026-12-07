@@ -21,7 +21,7 @@ import {
   type EnginePrepareInfo,
   type EnginePrepareResult,
 } from '@e2e-dev/core/engine';
-import { bindingsVariable, decodeBindings, deviceLabel, deviceSelection, encodeBindings, pinnedApp, readsAsDeviceId, type DeviceSelection, type DeviceSource, type SlotBinding } from './bindings.ts';
+import { bindingsVariable, connectionWithRemoteDaemon, decodeBindings, deviceLabel, deviceSelection, encodeBindings, pinnedApp, readsAsDeviceId, resolveRemoteDaemon, type DeviceSelection, type DeviceSource, type SlotBinding } from './bindings.ts';
 import { deviceHolder, isNoSession, isRunnerFailure, isShortLivedClaim, message, runCommand } from './errors.ts';
 import type { AgentDeviceClient, MobileOptions, MobilePlatform, ClientFactory } from './options.ts';
 import { asDeviceProvider, LeasedDevices, type RecordingDeviceProvider, type StatefulDeviceProvider } from './provider.ts';
@@ -55,7 +55,7 @@ interface ListedDevice {
 }
 
 /** Lists the platform's devices, booted or not, in agent-device's inventory order. */
-type DeviceInventory = (owner: SessionOwner, signal: AbortSignal) => Promise<ListedDevice[]>;
+type DeviceInventory = (info: EnginePrepareInfo) => Promise<ListedDevice[]>;
 
 /**
  * The inventory of one platform, read through the slot 0 session of the
@@ -64,7 +64,12 @@ type DeviceInventory = (owner: SessionOwner, signal: AbortSignal) => Promise<Lis
  * Android AVD under its AVD name, which is no serial.
  */
 function deviceInventory(platform: MobilePlatform, createClient: ClientFactory, session: SessionNamer): DeviceInventory {
-  return (owner, signal) => listDevices(createClient(session(owner, 0)), platform, signal);
+  return (info) =>
+    listDevices(
+      createClient(session(info, 0), connectionWithRemoteDaemon(undefined, resolveRemoteDaemon(undefined, info.env))),
+      platform,
+      info.signal,
+    );
 }
 
 /** The devices of `platform` agent-device's inventory lists through `client`, in its order. */
@@ -168,7 +173,7 @@ class ConfiguredDevices implements DeviceSource {
 
   async bind(info: EnginePrepareInfo): Promise<readonly SlotBinding[]> {
     const devices = this.devices.slice(0, Math.min(info.slots, this.size));
-    return bindConfiguredDevices(devices, this.platform, () => this.inventory(info, info.signal));
+    return bindConfiguredDevices(devices, this.platform, () => this.inventory(info));
   }
 }
 
@@ -241,7 +246,7 @@ class BootedDevices implements DeviceSource {
 
   /** Every booted device of the platform, in agent-device's inventory order. */
   private async booted(info: EnginePrepareInfo): Promise<ListedDevice[]> {
-    return (await this.inventory(info, info.signal)).filter((device) => device.booted);
+    return (await this.inventory(info)).filter((device) => device.booted);
   }
 }
 
@@ -491,7 +496,7 @@ export class DevicePool {
     const where = deviceSelection(this.options.platform, binding);
     const session = this.slotSession(info, slot, binding);
     const at = `session ${session} on ${label}`;
-    const client = this.createClient(session, binding);
+    const client = this.createClient(session, connectionWithRemoteDaemon(binding, resolveRemoteDaemon(binding, info.env)));
     this.retain(info.targetName, session, client);
     info.log(`booting ${label} (${slot + 1} of ${bindings.length})`);
     const took: string[] = [];

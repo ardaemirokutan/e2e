@@ -33,25 +33,35 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
   expect(process.env.AGENT_DEVICE_DAEMON_BASE_URL).toBe('http://127.0.0.1:1');
 });
 
-it.each([false, true])('resolves remote daemon settings once for both client creation and local state gating, fromProcessEnv=%s', async (fromProcessEnv) => {
+it.each([false, true])('resolves remote daemon settings once for prepare, init, and local state gating, fromProcessEnv=%s', async (fromProcessEnv) => {
   if (fromProcessEnv) {
     vi.stubEnv('AGENT_DEVICE_DAEMON_BASE_URL', 'https://ambient.example');
     vi.stubEnv('AGENT_DEVICE_DAEMON_AUTH_TOKEN', 'ambient-token');
+  } else {
+    // An unrelated ambient token must never leak to a daemon URL supplied via `info.env`.
+    vi.stubEnv('AGENT_DEVICE_DAEMON_AUTH_TOKEN', 'ambient-secret-must-not-leak');
   }
   const env = fromProcessEnv
     ? {}
-    : { AGENT_DEVICE_DAEMON_BASE_URL: 'https://env.example', AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'env-token' };
+    : { AGENT_DEVICE_DAEMON_BASE_URL: 'https://env.example' };
+  const expectedConfig = {
+    session: 'e2e-android-0',
+    daemonBaseUrl: fromProcessEnv ? 'https://ambient.example' : 'https://env.example',
+    daemonAuthToken: fromProcessEnv ? 'ambient-token' : '',
+  };
   const engine = mobile({ platform: 'android', device: 'emulator-5554' });
+  await engine.prepare!({
+    runId: 'run', targetName: 'android', projectRoot: '/project', app: { bundleId: 'com.example.app' },
+    env, slots: 1, headed: false, log() {}, signal: new AbortController().signal,
+  });
+  expect(created).toHaveBeenCalledWith(expectedConfig);
+  created.mockClear();
   await engine.init!({
     runId: 'run', targetName: 'android', projectRoot: '/project', app: { bundleId: 'com.example.app' },
     env,
     headed: false, workerSlot: 0, log() {}, signal: new AbortController().signal,
   });
-  expect(created).toHaveBeenCalledWith({
-    session: 'e2e-android-0',
-    daemonBaseUrl: fromProcessEnv ? 'https://ambient.example' : 'https://env.example',
-    daemonAuthToken: fromProcessEnv ? 'ambient-token' : 'env-token',
-  });
+  expect(created).toHaveBeenCalledWith(expectedConfig);
   await engine.startAttempt!({
     attemptId: 'attempt-1', artifactsDir: '/tmp/artifacts',
     signal: new AbortController().signal,

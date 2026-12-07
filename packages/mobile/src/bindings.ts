@@ -228,3 +228,34 @@ function isDaemon(value: unknown): value is DeviceDaemon {
   const { baseUrl, authToken } = value as Record<keyof DeviceDaemon, unknown>;
   return typeof baseUrl === 'string' && isOptionalString(authToken);
 }
+
+/**
+ * Resolves the remote daemon transport once so pool preparation, worker init,
+ * and state backend selection agree. Provider local daemons (`client.stateDir`
+ * without `daemon`) intentionally stay isolated from ambient remote settings.
+ * When `env` supplies a daemon URL without a token, `authToken` is explicitly
+ * `''` so an ambient `process.env.AGENT_DEVICE_DAEMON_AUTH_TOKEN` is never
+ * sent to a URL it was not issued for.
+ */
+export function resolveRemoteDaemon(
+  binding: SlotBinding | undefined,
+  env: Readonly<Record<string, string | undefined>>,
+): DeviceDaemon | undefined {
+  if (binding?.daemon !== undefined) return binding.daemon;
+  if (binding?.client?.stateDir !== undefined) return undefined;
+  const envUrl = (env['AGENT_DEVICE_DAEMON_BASE_URL'] ?? '').trim();
+  if (envUrl !== '') {
+    return { baseUrl: envUrl, authToken: (env['AGENT_DEVICE_DAEMON_AUTH_TOKEN'] ?? '').trim() };
+  }
+  const processUrl = (process.env['AGENT_DEVICE_DAEMON_BASE_URL'] ?? '').trim();
+  if (processUrl === '') return undefined;
+  return { baseUrl: processUrl, authToken: (process.env['AGENT_DEVICE_DAEMON_AUTH_TOKEN'] ?? '').trim() };
+}
+
+/** Merges a resolved remote daemon onto `binding` when `binding` does not already name one. */
+export function connectionWithRemoteDaemon(
+  binding: SlotBinding | undefined,
+  remoteDaemon: DeviceDaemon | undefined,
+): DeviceConnection | undefined {
+  return remoteDaemon === undefined || binding?.daemon !== undefined ? binding : { ...binding, daemon: remoteDaemon };
+}
