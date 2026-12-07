@@ -11,7 +11,8 @@
  * corrupt the protocol.
  */
 
-import { existsSync, readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/client';
@@ -379,7 +380,7 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
     expect(saved.isError, saved.text).toBe(false);
     expect(saved.images).toBe(1);
     const file = /^Saved to (.+)$/m.exec(saved.text)?.[1];
-    expect(file).toMatch(/[\\/]shots[\\/]after-fill\.png$/);
+    expect(file).toBe(path.join(realpathSync.native(project.dir), 'shots', 'after-fill.png'));
     expect(readFileSync(file!).subarray(1, 4).toString()).toBe('PNG');
     const notPng = await call('screenshot', { path: 'shots/after-fill.jpg' });
     expect(notPng.isError).toBe(true);
@@ -390,6 +391,15 @@ describe('e2e mcp', { timeout: 120_000 }, () => {
       expect(refused.text, outside).toContain('POLICY_DENIED');
     }
     expect(existsSync(path.join(project.dir, '..', 'outside.png'))).toBe(false);
+    // On Windows, `.e2e` also has an 8.3 short name such as `E2E~1`, which starts with no dot.
+    const e2eShort = process.platform === 'win32' && existsSync(path.join(project.dir, '.e2e'))
+      ? execFileSync('cmd.exe', ['/d', '/c', 'for %I in (.e2e) do @echo %~sI'], { cwd: project.dir, encoding: 'utf8' }).trim()
+      : '';
+    if (e2eShort !== '' && e2eShort !== '.e2e') {
+      const refused = await call('screenshot', { path: `${e2eShort}/shot.png` });
+      expect(refused.text).toContain('POLICY_DENIED');
+      expect(existsSync(path.join(project.dir, '.e2e', 'shot.png'))).toBe(false);
+    }
 
     for (const url of ['javascript:alert(1)', 'file:///etc/passwd', 'view-source:file:///etc/passwd', 'VIEW-SOURCE:http://example.test/', 'about:srcdoc']) {
       const denied = await call('navigate', { url });
