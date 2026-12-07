@@ -29,11 +29,6 @@ export const SQLITE_BACKUP_PREFIX = '.e2e-sqlite-backup-';
 const SAFE_IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const SAFE_PLIST_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.plist$/;
 
-/** True when `value` is a safe reverse-DNS bundle id or Android package name. */
-export function isValidAppId(value: string): boolean {
-  return SAFE_IDENTIFIER.test(value) && value.includes('.') && !value.includes('..');
-}
-
 /** True when `value` is a safe iOS App Group identifier without path traversal segments. */
 export function isValidGroupId(value: string): boolean {
   return SAFE_IDENTIFIER.test(value) && !value.includes('..');

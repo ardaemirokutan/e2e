@@ -8,9 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { closeSync, existsSync, openSync, rmSync } from 'node:fs';
 import { readFile, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { EngineError, type OperationContext } from '@e2e-dev/core/engine';
+import { EngineError } from '@e2e-dev/core/engine';
 import type { MobilePlatform } from '../options.ts';
-import { cancelled } from '../support.ts';
 import { isValidSqliteDatabase, MAX_STATE_UNCOMPRESSED_BYTES, SQLITE_BACKUP_PREFIX } from './codec.ts';
 
 /** Result of one host subprocess command. */
@@ -232,49 +231,6 @@ function childEnv(env: Readonly<Record<string, string | undefined>>): NodeJS.Pro
 
 function abortReason(signal: AbortSignal): Error {
   return signal.reason instanceof Error ? signal.reason : new Error('aborted');
-}
-
-/** Runs an operation bounded by `operation.timeoutMs` and `operation.signal`, even if a hook ignores `signal`. */
-export async function withOperationBudget<T>(
-  operation: OperationContext,
-  label: string,
-  run: (signal: AbortSignal) => Promise<T>,
-): Promise<T> {
-  if (operation.signal.aborted) throw cancelled(`${label} cancelled`);
-  const controller = new AbortController();
-  let timedOut = false;
-  const onCallerAbort = (): void => controller.abort(operation.signal.reason);
-  operation.signal.addEventListener('abort', onCallerAbort, { once: true });
-  const timer = setTimeout(() => {
-    timedOut = true;
-    controller.abort(new Error('timeout'));
-  }, Math.max(1, operation.timeoutMs));
-  let onAbort: (() => void) | undefined;
-  const aborted = new Promise<never>((_resolve, reject) => {
-    onAbort = () => {
-      reject(
-        operation.signal.aborted
-          ? cancelled(`${label} cancelled`)
-          : new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs} ms`, { retryable: false }),
-      );
-    };
-    controller.signal.addEventListener('abort', onAbort, { once: true });
-  });
-  try {
-    const work = run(controller.signal);
-    void work.catch(() => undefined);
-    return await Promise.race([work, aborted]);
-  } catch (cause) {
-    if (operation.signal.aborted) throw cancelled(`${label} cancelled`);
-    if (timedOut) {
-      throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs} ms`, { retryable: false });
-    }
-    throw cause;
-  } finally {
-    if (onAbort !== undefined) controller.signal.removeEventListener('abort', onAbort);
-    clearTimeout(timer);
-    operation.signal.removeEventListener('abort', onCallerAbort);
-  }
 }
 
 /** Guidance appended when an app is not yet installed before a session restore runs. */

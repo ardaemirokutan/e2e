@@ -892,19 +892,20 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   restore).
 - Both saving (`session.save()`) and restoring (`{ session }`) clear the
   app's persisted state when the attempt ends (on local iOS simulators, this
-  also resets the simulator keychain; on local Android devices, cleanup clears
-  `/data/data/<package>` only, so clear app-specific external storage
-  separately if your app stores credentials there; a `DeviceProvider` with
-  `state` defines its own cleanup through `clear`), so signed-in credentials do
-  not carry into a later sessionless test on that worker.
+  also resets the simulator keychain; on local Android devices, capture and
+  cleanup cover `/data/data/<package>` only — not app-specific external
+  storage, `/data/user_de/0/<package>`, or Android `AccountManager` accounts,
+  so clear those separately if your app stores credentials there; a
+  `DeviceProvider` with `state` defines its own cleanup through `clear`), so
+  signed-in credentials do not carry into a later sessionless test on that
+  worker.
 - On Android, Android Keystore keys are device-bound and cannot be exported:
   apps using `expo-secure-store`, `EncryptedSharedPreferences`, or
   `react-native-keychain` only decrypt restored sessions on the same emulator
   (`workers: 1`), while unencrypted storage (`SharedPreferences`,
-  `AsyncStorage`, SQLite, MMKV, WebView) transfers across emulators. Because
-  Android captures `/data/data/<package>` while the app is running, wait for
-  sign-in writes (such as Room or SQLite WAL updates) to settle before calling
-  `session.save()`.
+  `AsyncStorage`, SQLite, MMKV, WebView) transfers across emulators. Android
+  capture stops the app (`am force-stop`) before archiving `/data/data/<package>`
+  so SQLite databases and their WAL files form a crash-consistent snapshot.
 - On an iPhone Duo, `--video` records the display that was lit when the
   recording started. After `device.fold` moves the app to the other display,
   the rest of the video is black.

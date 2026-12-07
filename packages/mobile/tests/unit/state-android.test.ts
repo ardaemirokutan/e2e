@@ -27,7 +27,11 @@ describe('Android state capture and restore', () => {
     const h = await bootStateHarness({ platform: 'android', bundleId: 'com.example.app', runner: mock.runner });
 
     const state = await h.engine.state!.capture(operation());
-    const captureCall = mock.calls.find((c) => c.includes('tar -cf -'));
+    const stopIdx = mock.calls.findIndex((c) => c.includes('am force-stop com.example.app'));
+    const captureIdx = mock.calls.findIndex((c) => c.includes('tar -cf -'));
+    expect(stopIdx).toBeGreaterThanOrEqual(0);
+    expect(captureIdx).toBeGreaterThan(stopIdx);
+    const captureCall = mock.calls[captureIdx]!;
     expect(captureCall).toContain('shell -T');
     expect(captureCall).toContain('./$e');
     expect(captureCall).toContain('--exclude="*-shm"');

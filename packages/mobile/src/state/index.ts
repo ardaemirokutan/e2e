@@ -13,17 +13,16 @@ import type { MobilePlatform } from '../options.ts';
 import { invalidState, unsupported } from '../support.ts';
 import { captureAndroidState, clearAndroidState, restoreAndroidState, type AndroidAppStateData } from './android.ts';
 import {
-  isValidAppId,
   isValidGroupId,
   isValidPlistName,
   MOBILE_STATE_FORMAT,
   MOBILE_STATE_VERSION,
 } from './codec.ts';
 import { captureIosState, clearIosState, restoreIosState, type IosAppStateData } from './ios.ts';
-import { defaultStateCommandRunner, type MobileStateContext } from './runner.ts';
+import { isValidAppId, type StateBackend } from './lifecycle.ts';
+import { defaultStateCommandRunner, type MobileStateContext, type StateCommandRunner } from './runner.ts';
 
-export { isValidAppId } from './codec.ts';
-export { withOperationBudget, type MobileStateContext, type StateCommandRunner } from './runner.ts';
+export type { StateCommandRunner } from './runner.ts';
 
 const appIdSchema = z.string().refine(isValidAppId, 'invalid appId');
 const groupIdSchema = z.string().refine(isValidGroupId, 'invalid groupId');
@@ -48,8 +47,44 @@ const androidStateDataSchema = z.strictObject({
 
 const mobileStateDataSchema = z.discriminatedUnion('platform', [iosStateDataSchema, androidStateDataSchema]);
 
+/** Wraps the built-in local iOS/Android backends into the unified `StateBackend` seam used by `MobileStateLifecycle`. */
+export function createLocalStateBackend(options: {
+  readonly platform: MobilePlatform;
+  readonly deviceId: string;
+  readonly deviceKind?: string | undefined;
+  readonly hasAppPath: boolean;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly runner?: StateCommandRunner | undefined;
+}): StateBackend {
+  const baseContext = (appId: string, hooks?: { readonly onMutate?: () => void; readonly onCaptureStart?: () => void }): MobileStateContext => ({
+    platform: options.platform,
+    deviceId: options.deviceId,
+    deviceKind: options.deviceKind,
+    appId,
+    hasAppPath: options.hasAppPath,
+    env: options.env,
+    ...(hooks?.onMutate === undefined ? {} : { onMutate: hooks.onMutate }),
+    ...(hooks?.onCaptureStart === undefined ? {} : { onCaptureStart: hooks.onCaptureStart }),
+    ...(options.runner === undefined ? {} : { runner: options.runner }),
+  });
+  return {
+    capture: (call) =>
+      captureMobileState(
+        baseContext(call.appId, call.onMutate === undefined ? undefined : { onCaptureStart: call.onMutate }),
+        call.signal,
+      ),
+    restore: (state, call) =>
+      restoreMobileState(
+        state,
+        baseContext(call.appId, call.onMutate === undefined ? undefined : { onMutate: call.onMutate }),
+        call.signal,
+      ),
+    clear: (call) => clearMobileState(baseContext(call.appId), call.signal),
+  };
+}
+
 /** Captures the persisted app state of a local iOS simulator or Android device. */
-export async function captureMobileState(context: MobileStateContext, signal: AbortSignal): Promise<EngineState> {
+async function captureMobileState(context: MobileStateContext, signal: AbortSignal): Promise<EngineState> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   return context.platform === 'ios'
@@ -58,7 +93,7 @@ export async function captureMobileState(context: MobileStateContext, signal: Ab
 }
 
 /** Replaces the persisted app state of a local iOS simulator or Android device from `state`. */
-export async function restoreMobileState(state: EngineState, context: MobileStateContext, signal: AbortSignal): Promise<void> {
+async function restoreMobileState(state: EngineState, context: MobileStateContext, signal: AbortSignal): Promise<void> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   const data = parseMobileAppState(state, context.platform, context.appId);
@@ -72,7 +107,7 @@ export async function restoreMobileState(state: EngineState, context: MobileStat
  * that captured or restored a session, so credentials cannot leak into a
  * subsequent sessionless attempt on the same worker.
  */
-export async function clearMobileState(context: MobileStateContext, signal: AbortSignal): Promise<void> {
+async function clearMobileState(context: MobileStateContext, signal: AbortSignal): Promise<void> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   return context.platform === 'ios'

@@ -152,6 +152,8 @@ export async function captureAndroidState(
   await assertAndroidInstalled(adb, context.deviceId, context.appId, runner, execOpts, false);
   const mode = await probeAndroidAccess(adb, context.deviceId, context.appId, runner, execOpts);
   context.onCaptureStart?.();
+  // Stop the app before tarring so SQLite databases and their -wal files form one crash-consistent snapshot.
+  await forceStopAndroidApp(adb, context.deviceId, context.appId, 'before session capture', runner, execOpts);
 
   const cmd = wrapAndroidCommand(mode, context.appId, ANDROID_CAPTURE_BODY);
   // Use `shell -T` (adb shell v2): binary-clean stdout, separate stderr, and real remote exit codes.
@@ -205,15 +207,7 @@ export async function restoreAndroidState(
 
   context.onMutate?.();
 
-  const stop = await runner.execText(adb, ['-s', context.deviceId, 'shell', 'am', 'force-stop', context.appId], execOpts);
-  if (stop.exitCode !== 0) {
-    const detail = stop.stderr.trim();
-    throw new EngineError(
-      'ENGINE_FAILURE',
-      `could not stop Android app "${context.appId}" on device ${context.deviceId} before session restore${detail === '' ? '' : `: ${detail}`}`,
-      { retryable: false },
-    );
-  }
+  await forceStopAndroidApp(adb, context.deviceId, context.appId, 'before session restore', runner, execOpts);
 
   let owner: string | undefined;
   if (mode !== 'run-as') {
@@ -295,15 +289,7 @@ export async function clearAndroidState(
     throw cause;
   }
   const mode = await probeAndroidAccess(adb, context.deviceId, context.appId, runner, execOpts);
-  const stop = await runner.execText(adb, ['-s', context.deviceId, 'shell', 'am', 'force-stop', context.appId], execOpts);
-  if (stop.exitCode !== 0) {
-    const detail = stop.stderr.trim();
-    throw new EngineError(
-      'ENGINE_FAILURE',
-      `could not stop Android app "${context.appId}" on device ${context.deviceId} during session cleanup${detail === '' ? '' : `: ${detail}`}`,
-      { retryable: false },
-    );
-  }
+  await forceStopAndroidApp(adb, context.deviceId, context.appId, 'during session cleanup', runner, execOpts);
   const clearCmd = wrapAndroidCommand(mode, context.appId, ANDROID_CLEAR_BODY);
   const cleared = await runner.execText(adb, ['-s', context.deviceId, 'shell', clearCmd], execOpts);
   if (cleared.exitCode !== 0) {
@@ -311,6 +297,25 @@ export async function clearAndroidState(
     throw new EngineError(
       'ENGINE_FAILURE',
       `could not clear restored Android app data for "${context.appId}" on device ${context.deviceId}${detail === '' ? '' : `: ${detail}`}`,
+      { retryable: false },
+    );
+  }
+}
+
+async function forceStopAndroidApp(
+  adb: string,
+  deviceId: string,
+  appId: string,
+  phase: string,
+  runner: StateCommandRunner,
+  options: CommandExecOptions,
+): Promise<void> {
+  const stop = await runner.execText(adb, ['-s', deviceId, 'shell', 'am', 'force-stop', appId], options);
+  if (stop.exitCode !== 0) {
+    const detail = stop.stderr.trim();
+    throw new EngineError(
+      'ENGINE_FAILURE',
+      `could not stop Android app "${appId}" on device ${deviceId} ${phase}${detail === '' ? '' : `: ${detail}`}`,
       { retryable: false },
     );
   }
