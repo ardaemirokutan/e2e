@@ -280,9 +280,12 @@ function observedLocation(href: string, shown: string, site: string | undefined)
   return href;
 }
 
-/** True when a frame document is the app's own: on its site, or the main document again (see `CaptureOptions.mainDocument`). */
+/**
+ * True when a frame document is the app's own: on its site, or, in a file app,
+ * which has no site, the main document again (see `CaptureOptions.mainDocument`).
+ */
 function admitsFrame(url: string, site: string | undefined, mainDocument: string): boolean {
-  return isOnSiteFrame(url, site) || documentOf(url) === mainDocument;
+  return isOnSiteFrame(url, site) || (site === undefined && documentOf(url) === mainDocument);
 }
 
 /**

@@ -265,4 +265,26 @@ describe('frames of a file app', () => {
     expect(await forged(page.mainFrame())).toBe(true);
     expect(location).toBe('https://app.test/');
   });
+
+  it('reads no frame at an off-site page\'s own URL on a target with a site', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.route('https://other.test/', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: '<p>other page</p><iframe title="framed" src="https://other.test/framed"></iframe>',
+    }));
+    await page.route('https://other.test/framed', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<p>framed page</p><script>${FORGE_HREF('https://other.test/')}</script>`,
+    }));
+    await page.goto('https://other.test/', { waitUntil: 'load' });
+    // The frame shows, and its read names, the off-site page's own URL.
+    const framed = page.frames()[1]!;
+    framed.url = () => 'https://other.test/';
+
+    const { tree } = await observe(page, 'app.test');
+
+    expect(tree).toContain('other page');
+    expect(tree).not.toContain('framed page');
+  });
 });
