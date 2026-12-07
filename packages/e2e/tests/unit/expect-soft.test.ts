@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { expect as e2eExpect } from '../../src/expect/index.ts';
 import { SoftFailures, soften } from '@e2e-dev/core/lib/expect/soft';
-import { TestError } from '@e2e-dev/core/lib/internal/errors';
+import { serializeError, TestError } from '@e2e-dev/core/lib/internal/errors';
 import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
@@ -99,7 +99,12 @@ describe('expect.soft', () => {
     const live = attempt();
     try {
       live.soft.keep(new TestError('ASSERTION_FAILED', `expected "${key}" to be "x"`));
-      vexpect(live.soft.close(ledger.redact)?.message).toBe('1 soft assertion failed\n1. expected "<secret:deployKey>" to be "x"');
+      const error = live.soft.close(ledger.redact);
+      vexpect(error?.message).toBe('1 soft assertion failed\n1. expected "<secret:deployKey>" to be "x"');
+      // The first failure's frames carry over without its message, whose lines past the first no whole value matches.
+      vexpect(error?.stack).toContain('expect-soft.test.ts');
+      const serialized = JSON.stringify(serializeError(error!, { projectRoot: process.cwd(), redact: ledger.redact }));
+      for (const line of key.split('\n')) vexpect(serialized).not.toContain(line);
     } finally {
       live.end();
     }

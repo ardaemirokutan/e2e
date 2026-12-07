@@ -841,6 +841,11 @@ export class SecretLedger {
     return this.compile().maxFormLength;
   }
 
+  /** Whether an occurrence can run across a line break; when none can, text cut at one redacts on each side as it would whole. */
+  get spansLines(): boolean {
+    return this.compile().spansLines;
+  }
+
   /**
    * Where `text` must be held back while more may follow: the index from
    * which a later piece could complete an occurrence or a marker, chosen so

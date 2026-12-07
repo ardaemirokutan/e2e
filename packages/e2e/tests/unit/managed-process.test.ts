@@ -7,6 +7,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InfrastructureError } from '@e2e-dev/core/lib/internal/errors';
 import { ManagedProcess, stopsSettled } from '@e2e-dev/core/lib/run/managed-process';
+import { shareStaticSecrets } from '@e2e-dev/core/lib/run/secrecy';
 import type { SpawnedCommand } from '@e2e-dev/core/lib/config/command';
 import { freePort } from '../helpers/free-port.ts';
 
@@ -539,7 +540,7 @@ describe('ManagedProcess stall diagnostics', () => {
     expect(fs.readFileSync(path.join(dir, log), 'utf8')).toContain(keyLines.join('\n'));
   });
 
-  it('redacts values the app colors, a line at a time or inside the value, before the colors are stripped', async () => {
+  it('strips the colors an app puts around each line of a value or inside it before redacting, so the value is still matched', async () => {
     const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
     const script = [
       `const red = (text) => '\\u001b[31m' + text + '\\u001b[0m'`,
@@ -551,6 +552,48 @@ describe('ManagedProcess stall diagnostics', () => {
     const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key, TOKEN: 'hunter2-hunter2' } }), dir, { waitForExit: true });
     const failure = await failureOf(app, 'token=');
     expect(failure.message.split('\n').slice(2)).toEqual(['  <secret:KEY>', '  token=<secret:TOKEN>']);
+  });
+
+  it('reads a \\r\\n split across two reads as one line break, so a value that spans lines still matches', async () => {
+    const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
+    // The \\r after the key's first line is the last byte of the first 64 KiB read, its \\n the first of the next.
+    const script = [
+      `process.stdout.write('f'.repeat(65_535 - 27 - 1) + '\\n')`,
+      `process.stdout.write(process.env.KEY.split('\\n').join('\\r\\n') + '\\r\\nfatal: done\\r\\n')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    expect(failure.message.split('\n').slice(2)).toEqual(['  [startup output omitted]', '  <secret:KEY>', '  fatal: done']);
+  });
+
+  it('quotes the last lines of a log past 2 MiB when the read of its end starts inside a long line', async () => {
+    const script = [
+      `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
+      `process.stdout.write('x'.repeat(1_100_000) + '\\nError: ECONNREFUSED\\nfatal: server exited')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { TOKEN: 'hunter2-hunter2' } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: server exited');
+    expect(failure.message.split('\n').slice(-3)).toEqual(['  [startup output omitted]', '  Error: ECONNREFUSED', '  fatal: server exited']);
+  });
+
+  it('redacts a secret the run shares that spans lines, which the quote\'s indentation would keep a later pass from matching', async () => {
+    const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
+    fs.writeFileSync(path.join(dir, 'key.pem'), key);
+    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
+    try {
+      const app = new ManagedProcess(
+        'service "compose"',
+        stalled(`process.stdout.write(require('node:fs').readFileSync('key.pem', 'utf8') + '\\nfatal: bad key\\n'); setInterval(() => {}, 1000);`, { log }),
+        dir,
+        { waitForExit: true },
+      );
+      const failure = await failureOf(app, 'fatal: bad key');
+      expect(failure.message.split('\n').slice(2)).toEqual(['  <secret:deployKey>', '  fatal: bad key']);
+    } finally {
+      withdraw();
+    }
   });
 
   it('reads a log past 2 MiB at its ends, and redacts a value the read of its end starts inside', async () => {

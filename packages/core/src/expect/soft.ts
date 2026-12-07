@@ -23,9 +23,10 @@ export class SoftFailures {
   /**
    * Ends collection and returns the one error for everything kept, or nothing
    * when every soft matcher passed. The error unwinds through the first
-   * failure's stack, so the report points at the first `expect.soft` line.
-   * Each message passes `redact` before its lines are indented under its
-   * number: a value that spans lines no longer matches once they are.
+   * failure's frames, so the report points at the first `expect.soft` line;
+   * its message, every line of it, is not carried over. Each message passes
+   * `redact` before its lines are indented under its number: a value that
+   * spans lines no longer matches once they are.
    * Hands out each failure once: a second close, after a body that timed out
    * or was interrupted, returns nothing.
    */
@@ -42,7 +43,8 @@ export class SoftFailures {
     const error = new TestError('ASSERTION_FAILED', lines.join('\n'));
     const stack = (first.cause instanceof Error ? first.cause.stack : undefined) ?? first.stack;
     if (stack !== undefined) {
-      error.stack = `${error.name}: ${error.message}\n${stack.split('\n').slice(1).join('\n')}`;
+      const frames = stack.split('\n').filter((line) => /^\s+at\s/.test(line));
+      error.stack = [`${error.name}: ${error.message}`, ...frames].join('\n');
     }
     return error;
   }

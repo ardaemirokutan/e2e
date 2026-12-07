@@ -7,9 +7,9 @@ import { StringDecoder } from 'node:string_decoder';
 import { stripVTControlCharacters } from 'node:util';
 import type { Readiness, SpawnedCommand } from '../config/command.ts';
 import { InfrastructureError } from '../internal/errors.ts';
-import { SecretLedger, StreamRedactor } from '../internal/redact.ts';
+import { SecretLedger, StreamRedactor, type SecretList } from '../internal/redact.ts';
 import { sleep } from '../internal/time.ts';
-import { processSecretsBeside } from './secrecy.ts';
+import { processSecrets, processSecretsBeside } from './secrecy.ts';
 
 const INHERITED_ENV = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'COMSPEC'] as const;
 
@@ -170,13 +170,8 @@ export class ManagedProcess {
   private watching = false;
   private reusedExisting = false;
   private spawnedProcess = false;
-  /**
-   * What a quote of the log redacts: the `command.env` and `inheritEnv`
-   * values, built at spawn, and what the process's sessions share, since
-   * the quote's indentation keeps a later pass from matching a value that
-   * spans lines.
-   */
-  private envSecrets = new SecretLedger([], processSecretsBeside);
+  /** The `command.env` and `inheritEnv` values a quote of the log redacts, taken at spawn. */
+  private envSecrets: SecretList = [];
 
   constructor(
     private readonly label: string,
@@ -251,10 +246,7 @@ export class ManagedProcess {
       if (aborted()) return;
     }
     const { env, inherited } = childEnv(this.command, this.hooks.env ?? process.env);
-    this.envSecrets = new SecretLedger(
-      [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH),
-      processSecretsBeside,
-    );
+    this.envSecrets = [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH);
 
     const logFd = this.openLog();
     // The log appends across commands and runs; a failure quotes what landed
@@ -390,13 +382,15 @@ export class ManagedProcess {
     try {
       fd = fs.openSync(this.logPath(), 'r');
       const end = fs.fstatSync(fd).size;
+      // Every secret the process knows besides the command's own values: the quote's indentation keeps a later pass from matching one that spans lines.
+      const ledger = new SecretLedger([...this.envSecrets, ...processSecrets.entries()], processSecretsBeside);
       const quote = new OutputQuote();
       if (end - offset <= OUTPUT_SCAN_BYTES * 2) {
-        readQuoted(fd, offset, end, this.envSecrets, quote, 'whole');
+        readQuoted(fd, offset, end, ledger, quote, 'whole');
       } else {
-        readQuoted(fd, offset, offset + OUTPUT_SCAN_BYTES, this.envSecrets, quote, 'head');
+        readQuoted(fd, offset, offset + OUTPUT_SCAN_BYTES, ledger, quote, 'head');
         quote.skip();
-        readQuoted(fd, end - OUTPUT_SCAN_BYTES, end, this.envSecrets, quote, 'tail');
+        readQuoted(fd, end - OUTPUT_SCAN_BYTES, end, ledger, quote, 'tail');
       }
       return quote.finish();
     } catch {
@@ -510,6 +504,8 @@ function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, 
     unaligned += text;
     const start = alignedStart(ledger, unaligned);
     if (start === undefined) return;
+    // Starting on a line of its own, the text has already ended the line the gap fell in.
+    if (unaligned[start - 1] === '\n') quote.push('\n');
     const aligned = unaligned.slice(start);
     unaligned = undefined;
     quote.push(redactor.push(aligned));
@@ -528,16 +524,24 @@ function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, 
 
 /**
  * Where text read from partway into the log can start to be redacted: past
- * the first `maxFormLength` characters, which an occurrence the read began
- * inside may still reach, at a cut no occurrence in the text runs across
- * (`holdFrom`), so what follows redacts as it does in the whole log.
- * Undefined until there is enough text to tell.
+ * its first line, which the read began inside and the quote drops. When a
+ * value can span lines, an occurrence that started before the read can run
+ * on up to `maxFormLength` characters past that line, so the cut is the
+ * earliest one beyond that no occurrence runs across (`holdFrom` of a
+ * prefix holds whatever follows it). Undefined until there is enough text
+ * to tell.
  */
 function alignedStart(ledger: SecretLedger, text: string): number | undefined {
+  const firstLine = text.indexOf('\n');
+  if (firstLine === -1) return undefined;
+  if (!ledger.spansLines) return firstLine + 1;
   const reach = ledger.maxFormLength;
-  if (reach === 0) return 0;
-  const cut = ledger.holdFrom(text);
-  return cut >= reach ? cut : undefined;
+  const least = firstLine + 1 + reach;
+  for (let end = least + reach - 1; ; end *= 2) {
+    const cut = ledger.holdFrom(text.slice(0, end));
+    if (cut >= least) return cut;
+    if (end >= text.length) return undefined;
+  }
 }
 
 /** Text arriving in pieces, as whole lines with terminal controls stripped, each ended by `\n`; an unfinished line waits for its end. */
@@ -545,8 +549,11 @@ class StrippedLines {
   private partial = '';
 
   push(text: string): string {
-    const lines = (this.partial + text).split(LINE_BREAK);
-    this.partial = lines.pop() ?? '';
+    const joined = this.partial + text;
+    // A `\r` that ends the piece may be the first half of a `\r\n`, which is one break.
+    const whole = joined.endsWith('\r') ? joined.length - 1 : joined.length;
+    const lines = joined.slice(0, whole).split(LINE_BREAK);
+    this.partial = (lines.pop() ?? '') + joined.slice(whole);
     return lines.map((line) => `${stripVTControlCharacters(line)}\n`).join('');
   }
 

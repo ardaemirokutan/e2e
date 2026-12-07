@@ -437,7 +437,8 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
         lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${outcome.error.message}`));
       } else {
         const value = redacted(outcome.value, redact);
-        lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(show(value))}`}`);
+        // Redacted again as written before it is cut: an object `redacted` leaves whole, such as a URL, writes its own JSON.
+        lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(redact(show(value)))}`}`);
       }
     }
   }
