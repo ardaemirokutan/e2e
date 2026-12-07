@@ -414,7 +414,9 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
   }
-  if (result.logs.length > 0) lines.push('console:', ...result.logs.map((log) => indent(log)));
+  // Indented text no longer holds a value that spans lines as written, so each piece is redacted before it is indented.
+  const quoted = (text: string): string => indent(redact(text));
+  if (result.logs.length > 0) lines.push('console:', ...result.logs.map(quoted));
   lines.push(...result.notes);
   const spoke = result.value !== undefined || result.logs.length > 0;
   const listed = spoke ? outcomes.filter((outcome) => 'error' in outcome || !outcome.read) : outcomes;
@@ -431,7 +433,7 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
       previous = index;
       const number = `${String(index + 1)}.`;
       if ('error' in outcome) {
-        lines.push(`${number} failed: ${outcome.source}`, indent(`${outcome.error.code}: ${outcome.error.message}`));
+        lines.push(`${number} failed: ${outcome.source}`, quoted(`${outcome.error.code}: ${outcome.error.message}`));
       } else {
         const value = redacted(outcome.value, redact);
         lines.push(`${number} ${outcome.source}${value === undefined ? '' : ` -> ${shortened(show(value))}`}`);

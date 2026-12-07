@@ -504,6 +504,40 @@ describe('ManagedProcess stall diagnostics', () => {
     expect(fs.readFileSync(path.join(dir, log), 'utf8')).toContain('token=hunter2-hunter2');
   });
 
+  it('redacts a command.env value that spans lines from the quoted output', async () => {
+    const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
+    const app = new ManagedProcess(
+      'service "compose"',
+      stalled(`process.stdout.write('loading key\\n' + process.env.KEY + '\\nfatal: bad key\\n'); setInterval(() => {}, 1000);`, {
+        log,
+        env: { KEY: key },
+      }),
+      dir,
+      { waitForExit: true },
+    );
+    const failure = await failureOf(app, 'fatal: bad key');
+    expect(failure.message.split('\n').slice(2)).toEqual(['  loading key', '  <secret:KEY>', '  fatal: bad key']);
+  });
+
+  it('redacts a value that spans lines where the quote of a long log stops short of it and starts past its start', async () => {
+    // The key sits across where the first 4 KiB end and where the last 4 KiB begin, so each end of the quote holds only part of it.
+    const keyLines = Array.from({ length: 6 }, (_, i) => `${String(i)}${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}`);
+    const script = [
+      `const key = process.env.KEY`,
+      `const filler = (n, width) => { for (let i = 1; i <= n; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(width) + '\\n') }`,
+      // 15 lines of 247 bytes and 66-byte key lines: both ends of the quote reach into the key inside their 20 lines.
+      `filler(15, 234); process.stdout.write(key + '\\n'); filler(200, 40); process.stdout.write(key + '\\n'); filler(15, 234)`,
+      `process.stdout.write('fatal: done\\n')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    const quoted = failure.message.split('\n').slice(2);
+    expect(quoted).toContain('  [startup output omitted]');
+    for (const line of keyLines) expect(failure.message).not.toContain(line.slice(1, 20));
+    expect(fs.readFileSync(path.join(dir, log), 'utf8')).toContain(keyLines.join('\n'));
+  });
+
   it('redacts inheritEnv values from the quoted output too', async () => {
     vi.stubEnv('E2E_TEST_INHERITED_TOKEN', 'inherited-token-value');
     try {

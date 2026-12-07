@@ -24,7 +24,7 @@ import {
 } from '../cache/trace.ts';
 import { sanitizeText } from '../internal/errors.ts';
 import type { KeyModifier } from '../engine/contract.ts';
-import { bound, collapseText } from '../internal/text.ts';
+import { bound, boundIsAmbiguous, collapseText } from '../internal/text.ts';
 import type { ActionDetails, ActionEvent, ScrollDirection } from '../types.ts';
 
 /** One committed grammar action, addressed by the node it actually ran against. */
@@ -360,11 +360,23 @@ function describePlaced(
   if (described === undefined) return undefined;
   return {
     ...described,
-    ...(placement.within === undefined ? {} : { within: bound(redaction.redact(placement.within), MAX_WITHIN_CHARS) }),
+    ...(placement.within === undefined ? {} : { within: redactWithin(placement.within, redaction) }),
     ...(placement.position === undefined ? {} : { position: placement.position }),
     ...(placement.twinsWithoutTestId === undefined ? {} : { twinsWithoutTestId: placement.twinsWithoutTestId }),
     ...(placement.countedOnEarlierLook === undefined ? {} : { countedOnEarlierLook: placement.countedOnEarlierLook }),
   };
+}
+
+/**
+ * A container key through the ledger as it is now. `containerKey` cut a long
+ * key at `MAX_WITHIN_CHARS` before a secret learned since could be matched,
+ * so a cut key passes through `redactCut` without its ellipsis: a value the
+ * cut stopped partway through leaves a leading part that no whole value
+ * matches. The key is not cut again, which would cut into a marker: a marker
+ * longer than the text it replaced may take it past the bound.
+ */
+function redactWithin(within: string, redaction: NodeRedaction): string {
+  return boundIsAmbiguous(within, MAX_WITHIN_CHARS) ? `${redaction.redactCut(within.slice(0, -1))}…` : redaction.redact(within);
 }
 
 /**

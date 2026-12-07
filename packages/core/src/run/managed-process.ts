@@ -6,7 +6,7 @@ import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import type { Readiness, SpawnedCommand } from '../config/command.ts';
 import { InfrastructureError } from '../internal/errors.ts';
-import { createRedactor } from '../internal/redact.ts';
+import { SecretLedger, StreamRedactor } from '../internal/redact.ts';
 import { sleep } from '../internal/time.ts';
 
 const INHERITED_ENV = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'COMSPEC'] as const;
@@ -24,9 +24,13 @@ const READY_PROBE_TIMEOUT_MS = 2_000;
  * stays quiet: half of it is not long enough to call a stall.
  */
 const PROGRESS_NOTICE_MIN_MS = 5_000;
-/** How much of the process's own output a startup failure quotes. */
+/** How much of the process's own output a startup failure quotes, from each end of it. */
 const OUTPUT_WINDOW_LINES = 20;
 const OUTPUT_WINDOW_BYTES = 4_096;
+/** How much of the log one read takes in as the quote streams through it. */
+const READ_CHUNK_BYTES = 65_536;
+/** Every line break a log may hold, `\r\n` first so it counts once. */
+const LINE_BREAK = /\r\n|\n|\r/;
 /** Stands between the first and last lines of a log too long to quote whole. */
 const OUTPUT_OMITTED = '[startup output omitted]';
 /**
@@ -163,7 +167,8 @@ export class ManagedProcess {
   private reusedExisting = false;
   private spawnedProcess = false;
   /** Hides `command.env` and `inheritEnv` values in a quoted startup failure; built at spawn. */
-  private redact: (text: string) => string = (text) => text;
+  /** The `command.env` and `inheritEnv` values a quote of the log redacts, built at spawn. */
+  private envSecrets = new SecretLedger();
 
   constructor(
     private readonly label: string,
@@ -238,7 +243,7 @@ export class ManagedProcess {
       if (aborted()) return;
     }
     const { env, inherited } = childEnv(this.command, this.hooks.env ?? process.env);
-    this.redact = createRedactor(
+    this.envSecrets = new SecretLedger(
       [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH),
     );
 
@@ -353,7 +358,7 @@ export class ManagedProcess {
     if (logOffset === undefined) {
       return new InfrastructureError('APP_UNREACHABLE', `${message}\nset log on this command to keep its output`);
     }
-    const lines = this.outputSince(logOffset).map(this.redact);
+    const lines = this.outputSince(logOffset);
     const detail =
       lines.length === 0
         ? `no output in ${this.logDisplayPath()}`
@@ -362,35 +367,29 @@ export class ManagedProcess {
   }
 
   /**
-   * The lines appended to the log past `offset`, terminal controls stripped,
-   * bounded in bytes before lines so a chatty process cannot turn the message
-   * into the whole log. A log longer than the two windows is quoted as its
-   * first and last lines with an omission marker between them: a service that
-   * fails early and then keeps logging, a watcher for instance, would otherwise
-   * bury the error that matters under its own tail.
+   * The lines appended to the log past `offset`, redacted, terminal controls
+   * stripped, bounded so a chatty process cannot turn the message into the
+   * whole log (see `OutputQuote`). Everything appended is read through one
+   * redactor before any line is split, dropped, or cut, so a value that
+   * spans lines, or one a bound falls inside, is a marker in every line it
+   * reached. That reads the whole of it, once, and only on a failure.
    */
   private outputSince(offset: number): string[] {
     let fd: number | undefined;
     try {
       fd = fs.openSync(this.logPath(), 'r');
       const end = fs.fstatSync(fd).size;
-      if (end <= offset) return [];
-      if (end - offset <= OUTPUT_WINDOW_BYTES * 2) {
-        // The two windows cover everything the command appended: quote it
-        // whole, and reach for the marker only when the line cap drops some.
-        const lines = readLines(fd, offset, end, UNCLIPPED);
-        return lines.length <= OUTPUT_WINDOW_LINES * 2
-          ? lines
-          : [...lines.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...lines.slice(-OUTPUT_WINDOW_LINES)];
+      const redactor = new StreamRedactor(this.envSecrets);
+      const quote = new OutputQuote();
+      const buffer = Buffer.alloc(Math.min(READ_CHUNK_BYTES, Math.max(end - offset, 0)));
+      for (let at = offset; at < end; ) {
+        const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, end - at), at);
+        if (read === 0) break;
+        at += read;
+        quote.push(redactor.push(buffer.subarray(0, read)));
       }
-      // The head starts at `offset` without clipping the start: a previous run
-      // that left the log mid-line leaves the command's own first line behind
-      // it, and that line is the one a startup failure is usually about.
-      const head = readLines(fd, offset, offset + OUTPUT_WINDOW_BYTES, { start: false, end: true });
-      const tail = readLines(fd, end - OUTPUT_WINDOW_BYTES, end, { start: true, end: false });
-      // Both windows are capped at the line budget, and the marker stays even
-      // when a single huge first line leaves nothing to quote above it.
-      return [...head.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...tail.slice(-OUTPUT_WINDOW_LINES)];
+      quote.push(redactor.flush());
+      return quote.finish();
     } catch {
       return [];
     } finally {
@@ -478,32 +477,88 @@ export class ManagedProcess {
   }
 }
 
-/** Which edges of a read window the log runs past; a cut edge drops the fragment it left. */
-interface WindowClip {
-  readonly start: boolean;
-  readonly end: boolean;
+/**
+ * The lines a startup failure quotes, taken from redacted text that arrives
+ * in pieces: every non-empty line, trailing whitespace and terminal controls
+ * gone. A log of up to `2 * OUTPUT_WINDOW_LINES` lines inside two byte
+ * windows is quoted whole, and a longer one as its first and last
+ * `OUTPUT_WINDOW_LINES`. Past two windows the quote is the complete lines
+ * that fit the first window and the last, with `OUTPUT_OMITTED` between
+ * them even when one huge line leaves nothing to quote at an end: a service
+ * that fails early and then keeps logging, a watcher for instance, would
+ * otherwise bury the error that matters under its own tail. Bytes are
+ * counted on the quoted lines, a line break each, and a line longer than
+ * both windows is never kept, so what is held stays bounded however long
+ * the log runs.
+ */
+class OutputQuote {
+  private line = '';
+  private lineTooLong = false;
+  /** Every line so far, while they fit both windows. */
+  private all: string[] | undefined = [];
+  private allBytes = 0;
+  private readonly head: string[] = [];
+  private headBytes = 0;
+  private headOpen = true;
+  private tail: string[] = [];
+  private tailBytes = 0;
+
+  /** Takes the next piece of redacted text. */
+  push(text: string): void {
+    text.split(LINE_BREAK).forEach((part, index) => {
+      if (index > 0) this.endLine();
+      if (this.lineTooLong) return;
+      this.line += part;
+      if (this.line.length > OUTPUT_WINDOW_BYTES * 2) {
+        this.line = '';
+        this.lineTooLong = true;
+      }
+    });
+  }
+
+  /** The quote, the unfinished last line included; nothing more will follow. */
+  finish(): string[] {
+    this.endLine();
+    if (this.all === undefined) return [...this.head, OUTPUT_OMITTED, ...this.tail];
+    return this.all.length <= OUTPUT_WINDOW_LINES * 2
+      ? this.all
+      : [...this.all.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...this.all.slice(-OUTPUT_WINDOW_LINES)];
+  }
+
+  private endLine(): void {
+    const line = this.lineTooLong ? undefined : stripVTControlCharacters(this.line).trimEnd();
+    this.line = '';
+    this.lineTooLong = false;
+    if (line === '') return;
+    // A line too long to quote costs more than any window holds.
+    const bytes = line === undefined ? Number.POSITIVE_INFINITY : quotedBytes(line);
+    this.allBytes += bytes;
+    if (this.all !== undefined) {
+      if (line !== undefined && this.allBytes <= OUTPUT_WINDOW_BYTES * 2) this.all.push(line);
+      else this.all = undefined;
+    }
+    if (this.headOpen && line !== undefined && this.head.length < OUTPUT_WINDOW_LINES && this.headBytes + bytes <= OUTPUT_WINDOW_BYTES) {
+      this.head.push(line);
+      this.headBytes += bytes;
+      return;
+    }
+    this.headOpen = false;
+    if (line === undefined) {
+      this.tail = [];
+      this.tailBytes = 0;
+      return;
+    }
+    this.tail.push(line);
+    this.tailBytes += bytes;
+    while (this.tail.length > OUTPUT_WINDOW_LINES || this.tailBytes > OUTPUT_WINDOW_BYTES) {
+      this.tailBytes -= quotedBytes(this.tail.shift() ?? '');
+    }
+  }
 }
 
-/** Both edges of the window are line boundaries: neither fragment needs dropping. */
-const UNCLIPPED: WindowClip = { start: false, end: false };
-
-/**
- * The non-empty lines in `[from, to)` of `fd`, terminal controls stripped. A
- * window the log runs past yields a fragment at that edge, which says nothing
- * and goes. The fragment is dropped before empty lines are filtered out, so a
- * trailing indent the cut landed in cannot take the complete line above it.
- */
-function readLines(fd: number, from: number, to: number, clip: WindowClip): string[] {
-  const readFrom = clip.start ? from - 1 : from;
-  const readTo = clip.end ? to + 1 : to;
-  if (readTo <= readFrom) return [];
-  const buffer = Buffer.alloc(readTo - readFrom);
-  fs.readSync(fd, buffer, 0, buffer.length, readFrom);
-  const text = buffer.toString('utf8');
-  const parts = stripVTControlCharacters(text).split(/\r\n|\n|\r/);
-  if (clip.start && !/^[\r\n]/.test(text)) parts.shift();
-  if (clip.end && !/[\r\n]$/.test(text)) parts.pop();
-  return parts.map((line) => line.trimEnd()).filter((line) => line.length > 0);
+/** What one quoted line takes of a window: its bytes and its line break. */
+function quotedBytes(line: string): number {
+  return Buffer.byteLength(line) + 1;
 }
 
 /** What one started process, or everything a run or a session started, is released by. */

@@ -3,6 +3,7 @@ import type { RedactedNode } from '@e2e-dev/core/lib/agent/observation';
 import type { SemanticNode } from '@e2e-dev/core/lib/engine/surface';
 import { redacted } from '../helpers/redacted.ts';
 import { containerKey, describeAction } from '@e2e-dev/core/lib/agent/actions';
+import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { describePosition, relocateDescriptor } from '@e2e-dev/core/lib/cache/relocate';
 
 const identity = (text: string): string => text;
@@ -41,6 +42,26 @@ describe('container keys', () => {
     const described = describeAction({ name: 'tap', node: nodes.get('d1')!, within: 'Budget draft' }, { redact: identity, redactCut: identity });
     expect(described.target?.within).toBe('Budget draft');
     expect(described.summary).toBe('tap button "Delete" in "Budget draft"');
+  });
+
+  it('masks a secret learned after the look that the key\'s cut stopped partway through', () => {
+    const token = 'tok_live_9f8e7d6c5b4a3210fedcba9876543210';
+    const nodes = new Map<string, RedactedNode>();
+    const parents = new Map<string, string>();
+    const cell: SemanticNode = { ref: { id: 'c', revision: 'r' }, role: 'cell', text: `Deploy key ${'x'.repeat(50)} ${token} rotated` };
+    const button: SemanticNode = { ref: { id: 'd', revision: 'r' }, role: 'button', name: 'Delete' };
+    // Observed before the secret was resolved, so the tree holds it as the app shows it.
+    for (const node of [cell, button]) nodes.set(node.ref.id, redacted(node));
+    nodes.set('row', redacted({ ref: { id: 'row', revision: 'r' }, role: 'row', children: [cell, button] }));
+    parents.set('c', 'row').set('d', 'row');
+    const within = containerKey('d', nodes, parents);
+    expect(within).toHaveLength(80);
+    expect(within).toContain(token.slice(0, 12));
+
+    const ledger = new SecretLedger([['deployToken', token]]);
+    const described = describeAction({ name: 'tap', node: nodes.get('d')!, within: within! }, ledger);
+    expect(described.target?.within).toBe(`Deploy key ${'x'.repeat(50)} <secret:deployToken>…`);
+    expect(described.summary).not.toContain(token.slice(0, 8));
   });
 
   it('relocates a same-named control by its row instead of diverging as ambiguous', () => {
