@@ -17,7 +17,7 @@ const MAX_LINK_HOPS = 40;
  * too, since a write through it lands where it points.
  */
 export function realpathOfExisting(target: string): string {
-  return resolveThroughLinks(target, 0);
+  return resolveThroughLinks(target, 0, realpathSync);
 }
 
 /**
@@ -25,26 +25,23 @@ export function realpathOfExisting(target: string): string {
  * report a directory: symlinks resolved and, on a case-insensitive
  * filesystem (default macOS, Windows), each name in its on-disk case,
  * which `realpathOfExisting` keeps as typed. A path that does not exist
- * resolves as `realpathOfExisting` does.
+ * resolves its deepest existing ancestor the same way and appends the
+ * missing tail as written.
  */
 export function onDiskPath(target: string): string {
-  try {
-    return realpathSync.native(target);
-  } catch {
-    return realpathOfExisting(target);
-  }
+  return resolveThroughLinks(target, 0, (value) => realpathSync.native(value));
 }
 
-/** `realpathOfExisting`, having followed `hops` dangling symlinks so far. */
-function resolveThroughLinks(target: string, hops: number): string {
+/** `realpathOfExisting` or `onDiskPath`, having followed `hops` dangling symlinks so far. */
+function resolveThroughLinks(target: string, hops: number, realpath: (value: string) => string): string {
   const tail: string[] = [];
   let current = target;
   for (;;) {
     try {
-      return path.join(realpathSync(current), ...tail);
+      return path.join(realpath(current), ...tail);
     } catch {
-      const pointsAt = hops < MAX_LINK_HOPS ? danglingLinkTarget(current) : undefined;
-      if (pointsAt !== undefined) return resolveThroughLinks(path.join(pointsAt, ...tail), hops + 1);
+      const pointsAt = hops < MAX_LINK_HOPS ? danglingLinkTarget(current, realpath) : undefined;
+      if (pointsAt !== undefined) return resolveThroughLinks(path.join(pointsAt, ...tail), hops + 1, realpath);
       const parent = path.dirname(current);
       if (parent === current) return target;
       tail.unshift(path.basename(current));
@@ -54,10 +51,10 @@ function resolveThroughLinks(target: string, hops: number): string {
 }
 
 /** Where `entry` points when it is a symlink, resolved from its real parent directory; undefined for anything else. */
-function danglingLinkTarget(entry: string): string | undefined {
+function danglingLinkTarget(entry: string, realpath: (value: string) => string): string | undefined {
   try {
     if (!lstatSync(entry).isSymbolicLink()) return undefined;
-    return path.resolve(realpathSync(path.dirname(entry)), readlinkSync(entry));
+    return path.resolve(realpath(path.dirname(entry)), readlinkSync(entry));
   } catch {
     return undefined;
   }

@@ -5,11 +5,13 @@
  * wrong, and every refusal and the final allow is recorded on the step.
  */
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { authorizeUploadPaths } from '@e2e-dev/core/lib/agent/upload-paths';
+import { onDiskPath } from '@e2e-dev/core/lib/internal/paths';
 
 let root: string;
 let outside: string;
@@ -20,10 +22,16 @@ beforeAll(() => {
   outside = path.join(base, 'outside.txt');
   mkdirSync(path.join(root, 'fixtures', '.hidden'), { recursive: true });
   writeFileSync(path.join(root, 'fixtures', 'a.txt'), 'a');
+  writeFileSync(path.join(root, 'fixtures', 'long-upload-name.txt'), 'long');
   writeFileSync(path.join(root, 'fixtures', '.hidden', 'b.txt'), 'b');
   writeFileSync(path.join(root, '.env'), 'SECRET=1');
   writeFileSync(outside, 'outside');
   symlinkSync(outside, path.join(root, 'fixtures', 'link.txt'));
+  symlinkSync(path.join(root, 'fixtures', 'a.txt'), path.join(root, 'fixtures', 'alias.txt'));
+  symlinkSync(path.join(root, '.env'), path.join(root, 'fixtures', 'env-link.txt'));
+  symlinkSync(path.join(base, 'missing-outside.txt'), path.join(root, 'fixtures', 'dangling-outside.txt'));
+  symlinkSync(path.join(root, '.env-missing'), path.join(root, 'fixtures', 'dangling-hidden.txt'));
+  symlinkSync(path.join(root, 'fixtures', 'missing-inside.txt'), path.join(root, 'fixtures', 'dangling-inside.txt'));
 });
 
 afterAll(() => {
@@ -41,29 +49,100 @@ function authorize(paths: unknown): { code: string | undefined; recorded: string
   }
 }
 
+/** Queries the NTFS 8.3 short basename of a file or directory on Windows, or undefined when unavailable. */
+function windowsShortName(target: string, kind: 'file' | 'folder'): string | undefined {
+  const getter = kind === 'file' ? 'GetFile' : 'GetFolder';
+  const result = spawnSync(
+    'powershell.exe',
+    ['-NoProfile', '-Command', `(New-Object -ComObject Scripting.FileSystemObject).${getter}($env:E2E_SHORT_TARGET).ShortName`],
+    { env: { ...process.env, E2E_SHORT_TARGET: target }, encoding: 'utf8' },
+  );
+  if (result.status !== 0) return undefined;
+  const name = result.stdout.trim();
+  return name === '' ? undefined : name;
+}
+
 describe('authorizeUploadPaths', () => {
   it('resolves project-relative paths to regular files inside the root, keeps them as given, and records the allow', () => {
     const recorded: string[] = [];
     const host = { recordPolicy: (name: string, decision: string) => void recorded.push(`${name} ${decision}`) };
     const authorized = authorizeUploadPaths(host, ['fixtures/a.txt'], root);
     expect(authorized.given).toEqual(['fixtures/a.txt']);
-    expect(authorized.resolved).toEqual([path.join(root, 'fixtures', 'a.txt')]);
+    expect(authorized.resolved).toEqual([onDiskPath(path.join(root, 'fixtures', 'a.txt'))]);
+    expect(recorded).toEqual(['upload.path allowed']);
+  });
+
+  it('returns the canonical on-disk target for an in-project symlink while keeping the input spelling as given', () => {
+    const recorded: string[] = [];
+    const host = { recordPolicy: (name: string, decision: string) => void recorded.push(`${name} ${decision}`) };
+    const authorized = authorizeUploadPaths(host, ['fixtures/alias.txt'], root);
+    expect(authorized.given).toEqual(['fixtures/alias.txt']);
+    expect(authorized.resolved).toEqual([onDiskPath(path.join(root, 'fixtures', 'a.txt'))]);
     expect(recorded).toEqual(['upload.path allowed']);
   });
 
   it('refuses a path that leaves the project, by dots or by a symlink, and records the refusal', () => {
-    for (const given of ['../outside.txt', outside, 'fixtures/link.txt']) {
+    for (const given of ['../outside.txt', outside, 'fixtures/link.txt', 'fixtures/dangling-outside.txt']) {
       expect(authorize([given])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
     }
   });
 
-  it('refuses hidden files and anything under a hidden directory', () => {
-    expect(authorize(['.env']).code).toBe('POLICY_DENIED');
-    expect(authorize(['fixtures/.hidden/b.txt']).code).toBe('POLICY_DENIED');
+  it('refuses hidden files and anything under a hidden directory, through symlinks too', () => {
+    for (const given of ['.env', 'fixtures/.hidden/b.txt', 'fixtures/env-link.txt', 'fixtures/dangling-hidden.txt']) {
+      expect(authorize([given])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+    }
+  });
+
+  it('checks dot segments on canonical on-disk spellings and fails closed when native resolution errors', () => {
+    const realNative = realpathSync.native.bind(realpathSync);
+    const canonicalRoot = realNative(root);
+    const envAlias = path.join(root, 'ENV~1');
+    const hiddenDirAlias = path.join(root, 'fixtures', 'HIDDEN~1');
+    const hiddenFileAlias = path.join(hiddenDirAlias, 'b.txt');
+    const blockedFile = path.join(root, 'fixtures', 'a.txt');
+
+    const spy = vi.spyOn(realpathSync, 'native').mockImplementation((target, options) => {
+      const value = String(target);
+      if (value === envAlias) return path.join(canonicalRoot, '.env');
+      if (value === hiddenDirAlias) return path.join(canonicalRoot, 'fixtures', '.hidden');
+      if (value === hiddenFileAlias) return path.join(canonicalRoot, 'fixtures', '.hidden', 'b.txt');
+      if (value === blockedFile) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      return realNative(target, options as never);
+    });
+    try {
+      expect(authorize(['ENV~1'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+      expect(authorize(['fixtures/HIDDEN~1/b.txt'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+      expect(authorize(['fixtures/HIDDEN~1/missing.txt'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+      expect(authorize(['fixtures/a.txt'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it.runIf(process.platform === 'win32')('refuses Windows 8.3 short-name aliases of hidden entries and canonicalizes non-hidden ones', () => {
+    const shortEnv = windowsShortName(path.join(root, '.env'), 'file');
+    if (shortEnv !== undefined && !shortEnv.startsWith('.')) {
+      expect(authorize([shortEnv])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+    }
+    const shortHidden = windowsShortName(path.join(root, 'fixtures', '.hidden'), 'folder');
+    if (shortHidden !== undefined && !shortHidden.startsWith('.')) {
+      expect(authorize([`fixtures/${shortHidden}/b.txt`])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+      expect(authorize([`fixtures/${shortHidden}/missing.txt`])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
+    }
+    const longFile = path.join(root, 'fixtures', 'long-upload-name.txt');
+    const shortLong = windowsShortName(longFile, 'file');
+    if (shortLong !== undefined && shortLong !== 'long-upload-name.txt') {
+      expect(authorize([`fixtures/${shortLong}`])).toEqual({
+        code: undefined,
+        recorded: ['upload.path allowed'],
+        resolved: [onDiskPath(longFile)],
+      });
+    }
   });
 
   it('reports a missing file or a directory as a wrong argument, not a policy refusal, recording nothing', () => {
     expect(authorize(['fixtures/missing.txt'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
+    expect(authorize(['fixtures/dangling-inside.txt'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
     expect(authorize(['fixtures'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
   });
 
