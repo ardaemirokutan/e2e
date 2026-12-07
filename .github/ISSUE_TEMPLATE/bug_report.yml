@@ -59,4 +59,4 @@ body:
     id: extra
     attributes:
       label: Anything else
-      description: Report excerpt, `--debug` step table, `--ai-trace` findings from `unbox-ai`. Redact anything you would not paste in public.
+      description: Report excerpt, `--debug` step table, `--ai-trace` findings. Redact anything you would not paste in public.

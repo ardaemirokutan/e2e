@@ -201,9 +201,9 @@ last turns, and the screen at failure.
   [runs the test in a session](/reference/mcp#running-a-test) and stops
   where it failed. The agent fixes the line there.
 - **Individual model calls.** The agent reruns with `--ai-trace --no-cache`
-  and reads the output with [unbox-ai](/debugging#agent-steps), never the
-  raw `ai-trace.json`: it repeats prompts across turns and can grow to
-  several megabytes.
+  and queries the [OpenTelemetry spans](/reference/cli#output) in
+  `ai-trace.json` with `jq`. It never reads the raw file, which repeats
+  prompts across turns and can grow to several megabytes.
 
 ## Generate a verification skill for your app
 

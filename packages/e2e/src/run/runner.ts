@@ -43,7 +43,7 @@ import { builtinReporter } from '../report/builtin.ts';
 import { builtinId } from '../report/builtin-id.ts';
 import { failureLine } from '../report/format.ts';
 import { foldLastRun } from '../report/fold.ts';
-import { writeJsonReport } from '../report/write.ts';
+import { writeJsonReport, writeTextReport } from '../report/write.ts';
 import { toEventAttempt, toEventResult, type CollectedTestInfo, type RunEventSink, type RunExitCode, type RunStatus, type RunEventFact, type SetupOutcome, type SetupStep } from './events.ts';
 import { allocateAppPorts } from './app-ports.ts';
 import { inProcessSpawner } from './in-process.ts';
@@ -787,7 +787,8 @@ export async function run(options: RunOptions = {}): Promise<RunOutcome> {
     }
     const target = outputLayout(config.output).aiTrace;
     try {
-      await writeJsonReport(target, aiTrace.document());
+      // One line: an OTLP JSON file holds one `TracesData` per line.
+      await writeTextReport(target, `${JSON.stringify(aiTrace.document())}\n`);
       return target;
     } catch (cause) {
       recordFailure(

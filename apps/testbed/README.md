@@ -181,13 +181,13 @@ Agentic assertions are structurally comparable across models, not textually
 identical, so these tests assert on meaning (`toContain`) and pair every
 agentic step with a deterministic locator check.
 
-To see where the tokens went, record the run and open the trace in
-[unbox-ai](https://github.com/e2e-inc/unbox-ai):
+To see where the tokens went, record the run. `.e2e/ai-trace.json` holds
+every model call as OpenTelemetry spans (OTLP JSON):
 
 ```bash
 AI_GATEWAY_API_KEY=... pnpm --filter @e2e-dev/testbed test:agent -- --ai-trace
-npx unbox-ai .e2e/ai-trace.json          # viewer: treemap, waterfall, diffed turns
-npx unbox-ai runs .e2e/ai-trace.json     # one line per agent step, from the terminal
+# input tokens per model call, from the terminal
+jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name | startswith("chat ")) | [.name, (.attributes[] | select(.key == "gen_ai.usage.input_tokens") | .value.intValue)] | @tsv' .e2e/ai-trace.json
 ```
 
 To watch calls land while the suite runs, `e2e.agent.config.ts` registers the

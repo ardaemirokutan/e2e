@@ -62,7 +62,7 @@ Agentic runs need `AI_GATEWAY_API_KEY`. The benchmark agent suites replay
 their committed recordings and call the model only for a step with none, as
 CI does; a step that spends a model call there means its recording went
 stale. Go live with `--no-cache --ai-trace` only when the change is to the agent, and
-read the trace with [unbox-ai](../../../.claude/skills/unbox-ai/SKILL.md) (`compare` main against
+query the trace with `jq` ("Inspecting agent runs" in `AGENTS.md`; compare main against
 the branch), never by opening it. Re-recorded entries are committed in the
 same PR ("Committed recordings" in `AGENTS.md`).
 

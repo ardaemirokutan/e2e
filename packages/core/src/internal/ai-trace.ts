@@ -1,7 +1,13 @@
 /**
  * AI trace recording for `e2e run --ai-trace`: every model round trip the
- * run makes, in the AI SDK devtools database shape (`{ runs[], steps[] }`)
- * that trace viewers such as unbox-ai already read.
+ * run makes, as OpenTelemetry spans in OTLP JSON, named and attributed by
+ * the OpenTelemetry GenAI semantic conventions so any OpenTelemetry tool
+ * reads them.
+ *
+ * One trace per test attempt: the attempt is the root span, each agent step
+ * an `invoke_agent` span under it, each model round trip a `chat` span, and
+ * each tool the SDK ran an `execute_tool` span. A generation made outside a
+ * step, or from inside a tool, gets an `invoke_agent` span of its own.
  *
  * This is a debugging aid, not a report: the report stays the canonical
  * record and the trace is written next to it only on request. The recorder
@@ -17,49 +23,38 @@
  */
 
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import type { Telemetry } from 'ai';
+import {
+  errorText,
+  genAiFinishReason,
+  genAiInstructions,
+  genAiMessages,
+  genAiOutput,
+  genAiTools,
+  stringify,
+} from './ai-trace-content.ts';
+import {
+  encodeSpan,
+  SPAN_KIND_CLIENT,
+  SPAN_KIND_INTERNAL,
+  traceDocument,
+  type AiTraceDocument,
+  type OtlpSpan,
+  type RedactedJson,
+  type SpanAttribute,
+  type SpanFailure,
+  type SpanInput,
+} from './ai-trace-otlp.ts';
 import { providerFailureMessage } from './errors.ts';
 
-/** Longest step label quoted in a run name before truncation. */
+/** Longest step label quoted in a span name before truncation. */
 const MAX_LABEL_CHARS = 80;
 
-/** A run record: one `generateText` call, which for `agent.act` is one whole step. */
-export interface AiTraceRun {
-  readonly id: string;
-  readonly started_at: string;
-  readonly parent_run_id: string | null;
-  readonly parent_step_id: string | null;
-  /** Human-readable run name: test title, agent API, and step label. */
-  readonly function_id: string | null;
-  /** e2e attribution beyond what the devtools shape carries. */
-  readonly e2e: AiTraceScope | undefined;
+/** Spans finished in one worker since its previous drain. */
+export interface AiTraceSnapshot {
+  readonly spans: OtlpSpan[];
 }
-
-/** A step record: one model round trip inside a run, JSON columns as strings. */
-export interface AiTraceStep {
-  readonly id: string;
-  readonly run_id: string;
-  readonly step_number: number;
-  readonly type: 'generate';
-  readonly model_id: string;
-  readonly provider: string | null;
-  readonly started_at: string;
-  readonly duration_ms: number | null;
-  readonly input: string;
-  readonly output: string | null;
-  readonly usage: string | null;
-  readonly error: string | null;
-}
-
-/** The on-disk document: exactly what `@ai-sdk/devtools` writes. */
-export interface AiTraceDocument {
-  readonly runs: AiTraceRun[];
-  readonly steps: AiTraceStep[];
-}
-
-/** Records drained from one worker since its previous drain. */
-export type AiTraceSnapshot = AiTraceDocument;
 
 /** What the run layer knows about the code that is calling the model. */
 export interface AiTraceScope {
@@ -74,11 +69,48 @@ export interface AiTraceScope {
   readonly label?: string;
 }
 
-const scopeStorage = new AsyncLocalStorage<AiTraceScope>();
+/** A scope while its work runs: the span it becomes once a model call is made inside it. */
+interface ActiveScope {
+  readonly scope: AiTraceScope;
+  /** The attempt a step belongs to. */
+  readonly parent: ActiveScope | undefined;
+  readonly traceId: string;
+  readonly spanId: string;
+  readonly startMs: number;
+  endMs: number | undefined;
+  /** What the scope's work threw. */
+  failure: SpanFailure | undefined;
+  /** A span is written once: work that outlives its scope adds no second one. */
+  written: boolean;
+}
+
+/** Where a new span attaches. */
+interface SpanParent {
+  readonly traceId: string;
+  readonly spanId: string;
+}
+
+const scopeStorage = new AsyncLocalStorage<ActiveScope>();
+
+async function inScope<T>(active: ActiveScope, work: () => Promise<T>): Promise<T> {
+  try {
+    return await scopeStorage.run(active, work);
+  } catch (error) {
+    const failure = failureOf(error);
+    // A failed assertion's message carries a multi-line diff; the report has it.
+    active.failure = { type: failure.type, message: failure.message.split('\n', 1)[0] ?? '' };
+    throw error;
+  } finally {
+    active.endMs = Date.now();
+  }
+}
 
 /** Runs `work` with `scope` as the attribution for every model call inside. */
 export function withAiTraceScope<T>(scope: AiTraceScope, work: () => Promise<T>): Promise<T> {
-  return scopeStorage.run(scope, work);
+  return inScope(
+    newScope(scope, undefined, hexId(16)),
+    work,
+  );
 }
 
 /**
@@ -88,12 +120,24 @@ export function withAiTraceScope<T>(scope: AiTraceScope, work: () => Promise<T>)
 export function withAiTraceStep<T>(api: string, label: string, work: () => Promise<T>): Promise<T> {
   const parent = scopeStorage.getStore();
   if (parent === undefined) return work();
-  return scopeStorage.run({ ...parent, api, label }, work);
+  return inScope(newScope({ ...parent.scope, api, label }, parent.parent ?? parent, parent.traceId), work);
 }
 
-/** The scope of the calling async context, when inside an attempt. */
-function currentAiTraceScope(): AiTraceScope | undefined {
-  return scopeStorage.getStore();
+function newScope(scope: AiTraceScope, parent: ActiveScope | undefined, traceId: string): ActiveScope {
+  return {
+    scope,
+    parent,
+    traceId,
+    spanId: hexId(8),
+    startMs: Date.now(),
+    endMs: undefined,
+    failure: undefined,
+    written: false,
+  };
+}
+
+function hexId(bytes: number): string {
+  return randomBytes(bytes).toString('hex');
 }
 
 // --- telemetry event shapes ---
@@ -101,7 +145,7 @@ function currentAiTraceScope(): AiTraceScope | undefined {
 // Structural views of the AI SDK events, naming only what the recorder
 // reads. The SDK's own types are generic over tool sets and runtime
 // contexts; reading through these keeps the recorder stable across SDK
-// patch releases exactly as the devtools integration itself does.
+// patch releases.
 
 interface StartEvent {
   readonly callId: string;
@@ -142,9 +186,24 @@ interface StepEndEvent {
   readonly response: {
     readonly id?: string;
     readonly modelId?: string;
-    readonly timestamp?: Date | string;
-    readonly messages?: unknown[];
   };
+}
+
+interface ToolCall {
+  readonly toolCallId: string;
+  readonly toolName: string;
+  readonly input?: unknown;
+}
+
+interface ToolStartEvent {
+  readonly callId: string;
+  readonly toolCall: ToolCall;
+}
+
+interface ToolEndEvent {
+  readonly callId: string;
+  readonly toolCall: ToolCall;
+  readonly toolOutput?: { readonly type?: unknown; readonly output?: unknown; readonly error?: unknown };
 }
 
 interface EndEvent {
@@ -156,88 +215,89 @@ interface ErrorEvent {
   readonly error?: unknown;
 }
 
-/** One open step, kept as objects until it closes and gets serialized. */
+/** The token counts of the SDK's usage record the recorder reads. */
+interface Usage {
+  readonly inputTokens?: unknown;
+  readonly outputTokens?: unknown;
+  readonly inputTokenDetails?: { readonly cacheReadTokens?: unknown; readonly cacheWriteTokens?: unknown };
+  readonly outputTokenDetails?: { readonly reasoningTokens?: unknown };
+}
+
+/** One open model round trip, kept as objects until it closes and gets serialized. */
 interface OpenStep {
-  readonly id: string;
-  readonly runId: string;
-  /** Zero-based position within the run, across every generation in it. */
-  readonly stepNumber: number;
+  readonly spanId: string;
   readonly modelId: string;
-  readonly provider: string | null;
-  readonly startedAt: string;
-  readonly startedMs: number;
-  prompt: unknown[];
-  tools: unknown[] | undefined;
+  readonly provider: string;
+  startMs: number;
+  /** When the model answered; a step also runs its tools before it ends. */
+  endMs: number | undefined;
+  instructions: unknown;
+  messages: unknown[];
+  tools: ReadonlyArray<Record<string, unknown>> | undefined;
   toolChoice: unknown;
-  /** Model-side latency, when the SDK reported one; wall time otherwise. */
-  responseTimeMs: number | undefined;
+}
+
+interface OpenTool {
+  readonly spanId: string;
+  readonly startMs: number;
+  readonly call: ToolCall;
+}
+
+/** A generation that is a span of its own: made outside a step, or from inside a tool. */
+interface OwnSpan {
+  readonly spanId: string;
+  readonly parentSpanId: string | undefined;
+  readonly name: string;
+  readonly startMs: number;
 }
 
 interface CallState {
-  readonly runId: string;
+  readonly scope: ActiveScope | undefined;
+  /** The span this generation's model calls and tool runs attach to. */
+  readonly parent: SpanParent;
+  readonly own: OwnSpan | undefined;
   /** Open steps by the SDK's per-generation step index. */
   readonly openSteps: Map<number, OpenStep>;
-  /** The run's step allocator, shared by every generation in the run. */
-  readonly run: RunCounter;
-}
-
-/**
- * Per-run step allocation. Numbers are taken when a step starts, not
- * reserved when a generation starts, so generations a custom executor
- * overlaps inside one step interleave without ever sharing a number.
- */
-interface RunCounter {
-  readonly runId: string;
-  steps: number;
-}
-
-/** The generation and step a tool is executing under, for nested runs. */
-interface ToolAncestry {
-  readonly runId: string;
-  readonly stepId: string | undefined;
+  /** Running tools by tool call id. */
+  readonly openTools: Map<string, OpenTool>;
 }
 
 /**
  * Collects one process's model calls. Registered once with the AI SDK via
- * `registerTelemetry`; `drain()` hands the completed records to the run
- * layer, which ships them to the runner over the worker channel.
+ * `registerTelemetry`; `drain()` hands the finished spans to the run layer,
+ * which ships them to the runner over the worker channel.
  */
 export class AiTraceRecorder {
   /** Uses the process ledger at serialization time, including secrets resolved during a tool call. */
   constructor(private readonly redact: (text: string) => string = text => text) {}
 
   private readonly calls = new Map<string, CallState>();
+  /** Scopes a model call was made in, until their span is written. A scope with no model call leaves no span. */
+  private readonly scopes = new Set<ActiveScope>();
+  private spans: OtlpSpan[] = [];
   /**
-   * One run per agent step: every generation made under the same step scope
-   * — a `waitFor` poll, a judgment repair round — continues the step's run
-   * rather than starting its own, so a viewer's run list reads as the test's
-   * step list. Keyed by scope identity, which is fresh per step.
-   */
-  private readonly stepRuns = new WeakMap<AiTraceScope, RunCounter>();
-  private runs: AiTraceRun[] = [];
-  private steps: AiTraceStep[] = [];
-  /**
-   * The tool a generation is being made from, carried by async context so
+   * The span a generation is being made from, carried by async context so
    * tools that execute in parallel each see only their own ancestry.
    */
-  private readonly toolAncestry = new AsyncLocalStorage<ToolAncestry>();
+  private readonly toolAncestry = new AsyncLocalStorage<SpanParent>();
   private disposed = false;
 
   /** The integration object to hand to `registerTelemetry`. */
   readonly telemetry: Telemetry = {
     onStart: (event) => this.onStart(event),
     onStepStart: (event) => this.onStepStart(event),
-    onLanguageModelCallStart: (event) =>
-      this.onModelCallStart(event),
+    onLanguageModelCallStart: (event) => this.onModelCallStart(event),
     onLanguageModelCallEnd: (event) => this.onModelCallEnd(event),
+    onToolExecutionStart: (event) => this.onToolStart(event),
+    onToolExecutionEnd: (event) => this.onToolEnd(event),
     onStepEnd: (event) => this.onStepEnd(event),
     onEnd: (event) => this.onEnd(event),
     onError: (event) => this.onError(event as ErrorEvent | undefined),
-    executeTool: ({ callId, execute }) => {
+    executeTool: ({ callId, toolCallId, execute }) => {
       const state = this.calls.get(callId);
       if (state === undefined) return execute();
-      const open = [...state.openSteps.values()].at(-1);
-      return this.toolAncestry.run({ runId: state.runId, stepId: open?.id }, () => execute());
+      const spanId = state.openTools.get(toolCallId)?.spanId ?? state.parent.spanId;
+      return this.toolAncestry.run({ traceId: state.parent.traceId, spanId }, () => execute());
     },
   };
 
@@ -257,27 +317,32 @@ export class AiTraceRecorder {
   }
 
   /**
-   * Returns every run created and every step closed since the previous
-   * drain. Open steps stay until they close, so a step that finishes after a
-   * unit boundary is never reported half-written; `drain({ all: true })` at
-   * shutdown takes them as they are.
+   * Returns every span finished since the previous drain. A span is written
+   * once, when it has its end: an open model call or a step still running
+   * stays for a later drain; `drain({ all: true })` at shutdown ends them as
+   * they are.
    */
   drain(options: { all?: boolean } = {}): AiTraceSnapshot {
-    const snapshot: AiTraceSnapshot = { runs: this.runs, steps: this.steps };
-    this.runs = [];
-    this.steps = [];
     if (options.all === true) {
+      const failure = { type: 'aborted', message: 'run ended before the model answered' };
       for (const state of this.calls.values()) {
-        for (const open of state.openSteps.values()) {
-          snapshot.steps.push(this.closeStep(open, { error: 'run ended before the model answered' }));
-        }
+        this.abandonSteps(state, failure);
+        this.endOwnSpan(state, failure);
       }
       this.calls.clear();
     }
+    for (const active of this.scopes) {
+      if (active.endMs === undefined && options.all !== true) continue;
+      this.scopes.delete(active);
+      active.written = true;
+      this.spans.push(this.scopeSpan(active));
+    }
+    const snapshot: AiTraceSnapshot = { spans: this.spans };
+    this.spans = [];
     return snapshot;
   }
 
-  /** True while any step has started and not yet ended; useful in tests. */
+  /** True while any model call has started and not yet ended; useful in tests. */
   get pending(): boolean {
     return [...this.calls.values()].some((state) => state.openSteps.size > 0);
   }
@@ -285,52 +350,48 @@ export class AiTraceRecorder {
   private onStart(event: StartEvent): void {
     if (this.disposed) return;
     if (event.operationId !== 'ai.generateText' && event.operationId !== 'ai.streamText') return;
-    const parent = this.toolAncestry.getStore();
-    const scope = currentAiTraceScope();
-    // A generation made inside a tool is its own nested run, never a
-    // continuation of the step's run, so the parent link stays meaningful.
-    const stepScope =
-      scope !== undefined && scope.api !== undefined && parent === undefined ? scope : undefined;
-    const existing = stepScope === undefined ? undefined : this.stepRuns.get(stepScope);
-    if (existing !== undefined) {
-      this.calls.set(event.callId, { runId: existing.runId, openSteps: new Map(), run: existing });
+    const tool = this.toolAncestry.getStore();
+    const scope = scopeStorage.getStore();
+    for (const active of [scope, scope?.parent]) {
+      if (active !== undefined && !active.written) this.scopes.add(active);
+    }
+    // Every generation of a step is the step's own: a `waitFor` poll or a
+    // judgment repair round adds model calls to the step's span. One made
+    // inside a tool is a nested agent run under that tool instead.
+    if (scope !== undefined && scope.scope.api !== undefined && tool === undefined) {
+      this.calls.set(event.callId, { scope, parent: scope, own: undefined, openSteps: new Map(), openTools: new Map() });
       return;
     }
-    const run: RunCounter = { runId: randomUUID(), steps: 0 };
-    if (stepScope !== undefined) this.stepRuns.set(stepScope, run);
-    const runId = run.runId;
-    this.calls.set(event.callId, { runId, openSteps: new Map(), run });
-    const safeScope = redactScope(scope, this.redact);
-    const name = runName(safeScope, event.functionId);
-    this.runs.push({
-      id: runId,
-      started_at: new Date().toISOString(),
-      parent_run_id: parent?.runId ?? null,
-      parent_step_id: parent?.stepId ?? null,
-      function_id: name === null ? null : this.redact(name),
-      e2e: safeScope,
+    const parent = tool ?? scope;
+    const own: OwnSpan = {
+      spanId: hexId(8),
+      parentSpanId: parent?.spanId,
+      name: event.functionId ?? 'invoke_agent',
+      startMs: Date.now(),
+    };
+    this.calls.set(event.callId, {
+      scope,
+      parent: { traceId: parent?.traceId ?? hexId(16), spanId: own.spanId },
+      own,
+      openSteps: new Map(),
+      openTools: new Map(),
     });
   }
 
   private onStepStart(event: StepStartEvent): void {
     const state = this.calls.get(event.callId);
     if (state === undefined) return;
-    const stepNumber = state.run.steps;
-    state.run.steps += 1;
-    const open: OpenStep = {
-      id: randomUUID(),
-      runId: state.runId,
-      stepNumber,
+    state.openSteps.set(event.stepNumber, {
+      spanId: hexId(8),
       modelId: event.modelId,
       provider: event.provider,
-      startedAt: new Date().toISOString(),
-      startedMs: Date.now(),
-      prompt: promptMessages(event.instructions, event.messages),
+      startMs: Date.now(),
+      endMs: undefined,
+      instructions: event.instructions,
+      messages: event.messages,
       tools: undefined,
       toolChoice: event.toolChoice,
-      responseTimeMs: undefined,
-    };
-    state.openSteps.set(event.stepNumber, open);
+    });
   }
 
   /**
@@ -341,16 +402,12 @@ export class AiTraceRecorder {
   private onModelCallStart(event: ModelCallStartEvent): void {
     const open = this.newestOpen(event.callId);
     if (open === undefined) return;
+    open.startMs = Date.now();
     if (Array.isArray(event.messages)) {
-      open.prompt = promptMessages(event.instructions, event.messages);
+      open.instructions = event.instructions;
+      open.messages = event.messages;
     }
-    if (event.tools !== undefined) {
-      open.tools = event.tools.map((tool) => ({
-        name: tool['name'],
-        ...(tool['description'] === undefined ? {} : { description: tool['description'] }),
-        ...(tool['inputSchema'] === undefined ? {} : { parameters: tool['inputSchema'] }),
-      }));
-    }
+    if (event.tools !== undefined) open.tools = event.tools;
     if (event.toolChoice !== undefined) open.toolChoice = event.toolChoice;
   }
 
@@ -358,7 +415,29 @@ export class AiTraceRecorder {
     const open = this.newestOpen(event.callId);
     if (open === undefined) return;
     const responseTimeMs = event.performance?.responseTimeMs;
-    if (typeof responseTimeMs === 'number') open.responseTimeMs = responseTimeMs;
+    // Model-side latency when the SDK reported one; wall time otherwise.
+    open.endMs = typeof responseTimeMs === 'number' ? open.startMs + Math.round(responseTimeMs) : Date.now();
+  }
+
+  private onToolStart(event: ToolStartEvent): void {
+    const state = this.calls.get(event.callId);
+    if (state === undefined) return;
+    state.openTools.set(event.toolCall.toolCallId, { spanId: hexId(8), startMs: Date.now(), call: event.toolCall });
+  }
+
+  private onToolEnd(event: ToolEndEvent): void {
+    const state = this.calls.get(event.callId);
+    const open = state?.openTools.get(event.toolCall.toolCallId);
+    if (state === undefined || open === undefined) return;
+    state.openTools.delete(event.toolCall.toolCallId);
+    const output = event.toolOutput;
+    const failed = output?.type === 'tool-error';
+    this.spans.push(this.toolSpan(
+      state,
+      open,
+      failed ? errorText(output.error) : output?.output,
+      failed ? failureOf(output.error) : undefined,
+    ));
   }
 
   private onStepEnd(event: StepEndEvent): void {
@@ -366,33 +445,29 @@ export class AiTraceRecorder {
     const open = state?.openSteps.get(event.stepNumber);
     if (state === undefined || open === undefined) return;
     state.openSteps.delete(event.stepNumber);
-    const response = event.response;
-    this.steps.push(
-      this.closeStep(open, {
-        output: {
-          content: event.content,
-          finishReason: event.finishReason,
-          response: {
-            id: response.id,
-            modelId: response.modelId,
-            timestamp: response.timestamp,
-            messages: traceMessages(response.messages),
-          },
-          ...(event.providerMetadata === undefined ? {} : { providerMetadata: event.providerMetadata }),
-        },
-        usage: event.usage,
-      }),
-    );
+    const usage = (event.usage ?? {}) as Usage;
+    this.spans.push(this.chatSpan(state, open, [
+      ['gen_ai.response.model', event.response.modelId],
+      ['gen_ai.response.id', event.response.id],
+      ['gen_ai.response.finish_reasons', typeof event.finishReason === 'string' ? [genAiFinishReason(event.finishReason)] : undefined],
+      ['gen_ai.usage.input_tokens', count(usage.inputTokens)],
+      ['gen_ai.usage.output_tokens', count(usage.outputTokens)],
+      // The convention records these three only when non-zero.
+      ['gen_ai.usage.cache_read.input_tokens', count(usage.inputTokenDetails?.cacheReadTokens) || undefined],
+      ['gen_ai.usage.cache_write.input_tokens', count(usage.inputTokenDetails?.cacheWriteTokens) || undefined],
+      ['gen_ai.usage.reasoning.output_tokens', count(usage.outputTokenDetails?.reasoningTokens) || undefined],
+      ['gen_ai.output.messages', this.json(genAiOutput(event.content))],
+      ['e2e.response.provider_metadata', this.json(event.providerMetadata)],
+    ]));
   }
 
   private onEnd(event: EndEvent): void {
     const state = this.calls.get(event.callId);
     if (state === undefined) return;
-    // Steps that never reported an end (aborted mid-flight) close here so
-    // nothing dangles once the generation itself is over.
-    for (const open of state.openSteps.values()) {
-      this.steps.push(this.closeStep(open, { error: 'the generation ended before this step did' }));
-    }
+    // A model call that never reported an end (aborted mid-flight) closes
+    // here so nothing dangles once the generation itself is over.
+    this.abandonSteps(state, { type: 'aborted', message: 'the generation ended before this step did' });
+    this.endOwnSpan(state, undefined);
     this.calls.delete(event.callId);
   }
 
@@ -401,11 +476,9 @@ export class AiTraceRecorder {
     if (callId === undefined) return;
     const state = this.calls.get(callId);
     if (state === undefined) return;
-    const cause = event?.error;
-    const message = cause === undefined || cause === null ? 'unknown error' : providerFailureMessage(cause);
-    for (const open of state.openSteps.values()) {
-      this.steps.push(this.closeStep(open, { error: message }));
-    }
+    const failure = failureOf(event?.error);
+    this.abandonSteps(state, failure);
+    this.endOwnSpan(state, failure);
     this.calls.delete(callId);
   }
 
@@ -415,28 +488,117 @@ export class AiTraceRecorder {
     return [...state.openSteps.values()].at(-1);
   }
 
-  private closeStep(
+  /** Ends the model calls and tool runs a generation still has open with `failure`. */
+  private abandonSteps(state: CallState, failure: SpanFailure): void {
+    for (const open of state.openSteps.values()) this.spans.push(this.chatSpan(state, open, [], failure));
+    for (const open of state.openTools.values()) this.spans.push(this.toolSpan(state, open, undefined, failure));
+    state.openSteps.clear();
+    state.openTools.clear();
+  }
+
+  private toolSpan(state: CallState, open: OpenTool, result: unknown, failure: SpanFailure | undefined): OtlpSpan {
+    return this.span(state.scope, {
+      traceId: state.parent.traceId,
+      spanId: open.spanId,
+      parentSpanId: state.parent.spanId,
+      name: `execute_tool ${open.call.toolName}`,
+      kind: SPAN_KIND_INTERNAL,
+      startMs: open.startMs,
+      endMs: Date.now(),
+      attributes: [
+        ['gen_ai.operation.name', 'execute_tool'],
+        ['gen_ai.tool.name', open.call.toolName],
+        ['gen_ai.tool.call.id', open.call.toolCallId],
+        ['gen_ai.tool.type', 'function'],
+        ['gen_ai.tool.call.arguments', this.json(open.call.input)],
+        ['gen_ai.tool.call.result', this.json(result)],
+      ],
+      failure,
+    });
+  }
+
+  /** Writes the span of a generation that has one of its own. */
+  private endOwnSpan(state: CallState, failure: SpanFailure | undefined): void {
+    const own = state.own;
+    if (own === undefined) return;
+    this.spans.push(this.span(state.scope, {
+      traceId: state.parent.traceId,
+      spanId: own.spanId,
+      parentSpanId: own.parentSpanId,
+      name: own.name,
+      kind: SPAN_KIND_INTERNAL,
+      startMs: own.startMs,
+      endMs: Date.now(),
+      attributes: [['gen_ai.operation.name', 'invoke_agent']],
+      failure,
+    }));
+  }
+
+  private chatSpan(
+    state: CallState,
     open: OpenStep,
-    outcome: { output?: unknown; usage?: unknown; error?: string },
-  ): AiTraceStep {
-    return {
-      id: open.id,
-      run_id: open.runId,
-      step_number: open.stepNumber + 1,
-      type: 'generate',
-      model_id: this.redact(open.modelId),
-      provider: open.provider === null ? null : this.redact(open.provider),
-      started_at: open.startedAt,
-      duration_ms: open.responseTimeMs ?? Date.now() - open.startedMs,
-      input: stringify({
-        prompt: traceMessages(open.prompt),
-        ...(open.tools === undefined ? {} : { tools: open.tools }),
-        ...(open.toolChoice === undefined ? {} : { toolChoice: open.toolChoice }),
-      }, this.redact),
-      output: outcome.output === undefined ? null : stringify(outcome.output, this.redact),
-      usage: outcome.usage === undefined ? null : stringify(outcome.usage, this.redact),
-      error: outcome.error === undefined ? null : this.redact(outcome.error),
-    };
+    response: readonly SpanAttribute[],
+    failure?: SpanFailure,
+  ): OtlpSpan {
+    const instructions = genAiInstructions(open.instructions);
+    return this.span(state.scope, {
+      traceId: state.parent.traceId,
+      spanId: open.spanId,
+      parentSpanId: state.parent.spanId,
+      name: `chat ${open.modelId}`,
+      kind: SPAN_KIND_CLIENT,
+      startMs: open.startMs,
+      endMs: open.endMs ?? Date.now(),
+      attributes: [
+        ['gen_ai.operation.name', 'chat'],
+        ['gen_ai.provider.name', open.provider],
+        ['gen_ai.request.model', open.modelId],
+        ['gen_ai.system_instructions', instructions === undefined ? undefined : this.json(instructions)],
+        ['gen_ai.input.messages', this.json(genAiMessages(open.messages))],
+        ['gen_ai.tool.definitions', open.tools === undefined ? undefined : this.json(genAiTools(open.tools))],
+        ['e2e.request.tool_choice', this.json(open.toolChoice)],
+        ...response,
+      ],
+      failure,
+    });
+  }
+
+  /** The span of an attempt or of a step, which ends when its work does. */
+  private scopeSpan(active: ActiveScope): OtlpSpan {
+    const scope = redactScope(active.scope, this.redact);
+    return this.span(active, {
+      traceId: active.traceId,
+      spanId: active.spanId,
+      parentSpanId: active.parent?.spanId,
+      name: scope.api === undefined ? attemptName(scope) : stepName(scope.api, scope.label),
+      kind: SPAN_KIND_INTERNAL,
+      startMs: active.startMs,
+      endMs: active.endMs ?? Date.now(),
+      attributes: scope.api === undefined ? [] : [['gen_ai.operation.name', 'invoke_agent']],
+      failure: active.failure,
+    });
+  }
+
+  /** Encodes a span, adding what the run layer knows about the code that made the call. */
+  private span(active: ActiveScope | undefined, input: SpanInput): OtlpSpan {
+    const scope = active?.scope;
+    const attribution: readonly SpanAttribute[] = scope === undefined
+      ? []
+      : [
+          ['gen_ai.agent.name', scope.agent],
+          ['e2e.test.title', scope.test],
+          ['e2e.test.id', scope.testId],
+          ['e2e.test.attempt', scope.attempt],
+          ['e2e.target', scope.target],
+          ['e2e.step.api', scope.api],
+          ['e2e.step.label', scope.label],
+        ];
+    return encodeSpan({ ...input, attributes: [...input.attributes, ...attribution] }, this.redact);
+  }
+
+  /** Content as a JSON string attribute, the form every GenAI trace reader accepts. */
+  private json(value: unknown): RedactedJson | undefined {
+    return value === undefined ? undefined : { json: stringify(value, this.redact) };
   }
 }
 
@@ -460,52 +622,19 @@ export async function registerAiTraceRecorder(
 
 /** Merges drained snapshots into one document; call order is arrival order. */
 export class AiTraceCollector {
-  private readonly runs: AiTraceRun[] = [];
-  private readonly steps: AiTraceStep[] = [];
+  private readonly spans: OtlpSpan[] = [];
 
   merge(snapshot: AiTraceSnapshot): void {
-    this.runs.push(...snapshot.runs);
-    this.steps.push(...snapshot.steps);
+    this.spans.push(...snapshot.spans);
   }
 
-  /**
-   * The document to write. Workers drain in batches, so records are put back
-   * in start order: viewers read file order as time order.
-   */
   document(): AiTraceDocument {
-    const byStart = (a: { started_at: string }, b: { started_at: string }) =>
-      a.started_at < b.started_at ? -1 : a.started_at > b.started_at ? 1 : 0;
-    return {
-      runs: this.runs.toSorted(byStart),
-      steps: this.steps.toSorted(byStart),
-    };
-  }
-
-  get size(): number {
-    return this.steps.length;
+    return traceDocument(this.spans);
   }
 }
 
-/**
- * The prompt as a message list. The SDK keeps the system prompt apart from
- * the conversation (`instructions`); viewers attribute tokens per message
- * role, so it is put back in front as system messages.
- */
-function promptMessages(instructions: unknown, messages: unknown[]): unknown[] {
-  const system: unknown[] = [];
-  if (typeof instructions === 'string') {
-    system.push({ role: 'system', content: instructions });
-  } else if (Array.isArray(instructions)) {
-    system.push(...instructions);
-  } else if (instructions !== undefined && instructions !== null) {
-    system.push(instructions);
-  }
-  return [...system, ...messages];
-}
-
-/** Redacts attribution before the run name truncates its label. */
-function redactScope(scope: AiTraceScope | undefined, redact: (text: string) => string): AiTraceScope | undefined {
-  if (scope === undefined) return undefined;
+/** Redacts attribution before a span name truncates its label. */
+function redactScope(scope: AiTraceScope, redact: (text: string) => string): AiTraceScope {
   return {
     ...scope,
     test: redact(scope.test),
@@ -517,140 +646,31 @@ function redactScope(scope: AiTraceScope | undefined, redact: (text: string) => 
   };
 }
 
-function runName(scope: AiTraceScope | undefined, functionId: string | undefined): string | null {
-  if (scope === undefined) return functionId ?? null;
+function attemptName(scope: AiTraceScope): string {
   const parts = [scope.test];
-  // A test run as several agents is several runs; the name tells them apart.
+  // A test run as several agents is several traces; the name tells them apart.
   if (scope.agent !== 'default') parts.push(`as ${scope.agent}`);
   if (scope.attempt > 0) parts.push(`attempt ${scope.attempt + 1}`);
-  if (scope.api !== undefined) {
-    const label =
-      scope.label === undefined || scope.label === '' ? '' : ` ${JSON.stringify(truncate(scope.label))}`;
-    parts.push(`${scope.api}${label}`);
-  }
   return parts.join(' · ');
+}
+
+function stepName(api: string, label: string | undefined): string {
+  return label === undefined || label === '' ? api : `${api} ${JSON.stringify(truncate(label))}`;
 }
 
 function truncate(text: string): string {
   return text.length <= MAX_LABEL_CHARS ? text : `${text.slice(0, MAX_LABEL_CHARS)}…`;
 }
 
-/** Copies SDK messages with inline media omitted, without inspecting user JSON. */
-function traceMessages(messages: readonly unknown[] | undefined): unknown[] | undefined {
-  return messages?.map((message) => {
-    const record = traceObject(message);
-    if (record === undefined || !['user', 'assistant', 'tool'].includes(String(record['role']))) return message;
-    return { ...record, content: traceContent(record['content']) };
-  });
+/** A token count worth an attribute: the SDK leaves an unreported one undefined. */
+function count(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? Math.round(value) : undefined;
 }
 
-/** Omits encoded media only in SDK content parts and structured tool outputs. */
-function traceContent(content: unknown): unknown {
-  if (!Array.isArray(content)) return content;
-  return content.map((part: unknown) => {
-    const record = traceObject(part);
-    if (record === undefined) return part;
-    switch (record['type']) {
-      case 'image':
-        return { ...record, image: omitInlineData(record['image']) };
-      case 'file':
-      case 'reasoning-file': {
-        const data = traceObject(record['data']);
-        if (data?.['type'] === 'data') {
-          return { ...record, data: { ...data, data: omitInlineData(data['data']) } };
-        }
-        if (data?.['type'] === 'url') {
-          return { ...record, data: { ...data, url: omitDataUrl(data['url']) } };
-        }
-        return { ...record, data: omitInlineData(record['data']) };
-      }
-      case 'image-data':
-      case 'file-data':
-        return { ...record, data: omitInlineData(record['data']) };
-      case 'image-url':
-      case 'file-url':
-        return { ...record, url: omitDataUrl(record['url']) };
-      case 'tool-result': {
-        const output = traceObject(record['output']);
-        return output?.['type'] === 'content'
-          ? { ...record, output: { ...output, value: traceContent(output['value']) } }
-          : part;
-      }
-      default:
-        return part;
-    }
-  });
-}
-
-/** The object fields needed to read an SDK content part. */
-function traceObject(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-    ? value as Record<string, unknown>
-    : undefined;
-}
-
-/** Keeps remote URLs and references while omitting inline binary data without decoding it. */
-function omitInlineData(value: unknown): unknown {
-  if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return binaryNote(value.byteLength);
-  if (value instanceof URL) return omitDataUrl(value);
-  if (typeof value !== 'string') return value;
-  const prefix = /^data:[^,]*;base64,/i.exec(value);
-  if (prefix === null && /^[a-z][a-z\d+.-]*:/i.test(value)) return value;
-  const encoded = (prefix === null ? value : value.slice(prefix[0].length)).replaceAll(/\s/g, '');
-  return binaryNote(Buffer.byteLength(encoded, 'base64'));
-}
-
-/** A base64 data URL contains inline bytes; other URL forms remain useful diagnostics. */
-function omitDataUrl(value: unknown): unknown {
-  const url = value instanceof URL ? value.href : value;
-  return typeof url === 'string' && /^data:[^,]*;base64,/i.test(url) ? omitInlineData(url) : value;
-}
-
-/** The existing devtools-compatible marker for omitted media. */
-function binaryNote(bytes: number): string {
-  return `[binary ${bytes} bytes omitted]`;
-}
-
-/**
- * Whether a value is what `Buffer.prototype.toJSON` produces. The AI SDK keeps
- * JSON-normalized copies of tool results (the step's response messages and the
- * next request's prompt), where a Buffer is already this plain object.
- */
-function serializedBufferBytes(value: unknown): number | undefined {
-  if (value === null || typeof value !== 'object') return undefined;
-  const prototype: unknown = Object.getPrototypeOf(value);
-  if (prototype !== Object.prototype && prototype !== null) return undefined;
-  const keys = Reflect.ownKeys(value);
-  if (keys.length !== 2 || !keys.includes('type') || !keys.includes('data')) return undefined;
-  // Read descriptors, not properties, so no accessor runs here. A hole or an accessor element has no value.
-  const own = (holder: object, key: PropertyKey): unknown => Object.getOwnPropertyDescriptor(holder, key)?.value;
-  const data = own(value, 'data');
-  if (own(value, 'type') !== 'Buffer' || !Array.isArray(data)) return undefined;
-  for (let index = 0; index < data.length; index += 1) {
-    const byte = own(data, index);
-    if (typeof byte !== 'number' || !Number.isInteger(byte) || byte < 0 || byte > 255) return undefined;
-  }
-  return data.length;
-}
-
-/**
- * JSON with binary views omitted and text redacted after toJSON has exposed
- * its serialized value. Binary is checked on that value: a typed array or
- * `ArrayBuffer` (including one another object's toJSON returns), and the
- * plain `{ type: 'Buffer', data: [...] }` that a Node `Buffer`'s toJSON
- * produces and the AI SDK keeps in its JSON copies. The property is not read
- * again, so an accessor runs once, as without a replacer.
- */
-export function stringify(value: unknown, redact: (text: string) => string = text => text): string {
-  return JSON.stringify(value, (_key: string, current: unknown) => {
-    if (current instanceof ArrayBuffer || ArrayBuffer.isView(current)) return binaryNote(current.byteLength);
-    const serialized = serializedBufferBytes(current);
-    if (serialized !== undefined) return binaryNote(serialized);
-    if (typeof current === 'string') return redact(current);
-    if (typeof current === 'bigint') return redact(current.toString());
-    if (current !== null && typeof current === 'object' && !Array.isArray(current)) {
-      return Object.fromEntries(Object.entries(current).map(([key, entry]) => [redact(key), entry]));
-    }
-    return current;
-  });
+/** `error.type` is a low-cardinality class: the HTTP status of a provider error, else the error's name. */
+function failureOf(cause: unknown): SpanFailure {
+  if (cause === undefined || cause === null) return { type: '_OTHER', message: 'unknown error' };
+  const { statusCode, name } = cause as { statusCode?: unknown; name?: unknown };
+  const type = typeof statusCode === 'number' ? String(statusCode) : typeof name === 'string' && name !== '' ? name : '_OTHER';
+  return { type, message: providerFailureMessage(cause) };
 }

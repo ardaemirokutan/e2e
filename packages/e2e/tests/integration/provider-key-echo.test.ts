@@ -298,7 +298,7 @@ describe('a key given as the model id, through e2e run --ai-trace', () => {
 
   it('writes the marker as the model id in ai-trace.json and the report, and no piece of the key anywhere', () => {
     const trace = files.find(([name]) => name.endsWith('ai-trace.json'))?.[1] ?? '';
-    expect(trace).toContain('"model_id": "<secret:OPENAI_API_KEY>"');
+    expect(trace).toContain('{"key":"gen_ai.request.model","value":{"stringValue":"<secret:OPENAI_API_KEY>"}}');
     for (const [name, content] of files) expect(piecesOf(key, random, content), name).toEqual([]);
   });
 });

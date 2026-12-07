@@ -675,46 +675,55 @@ thread handled, and labeled `Ready for Human Review`. "It compiles" and
 - Agentic assertions must be model-portable: assert on meaning (`toContain`)
   and pair each agentic step with a deterministic locator check.
 
-## Inspecting agent runs with unbox-ai
+## Inspecting agent runs
 
 `e2e run --ai-trace` records every model call of a run to `.e2e/ai-trace.json`
-in the AI SDK devtools database shape (`{ runs[], steps[] }`). One run per
-agent step, named `<test title> · <api> "<label>"`; one entry per model round
-trip (an `act` turn, a `waitFor` poll, a judgment repair round) with the exact
-prompt, the tool definitions and their JSON schemas, the response, usage, model
-latency, and provider metadata. Recorder: `src/internal/ai-trace.ts` (an AI SDK
-`registerTelemetry` integration, attributed through an async-local scope set
-in `run/execute.ts` and `run/steps.ts`; workers drain on `unit-done`).
+as OpenTelemetry spans: one line of OTLP JSON (`TracesData`), attributed by
+the GenAI semantic conventions. One trace per test attempt: the attempt is the
+root span, each agent step an `invoke_agent` span named `<api> "<label>"`,
+each model round trip (an `act` turn, a `waitFor` poll, a judgment repair
+round) a `chat <model>` span with the exact prompt, the tool definitions and
+their JSON schemas, the response, usage, model latency, and provider metadata,
+and each tool the SDK ran an `execute_tool <tool>` span. Recorder:
+`src/internal/ai-trace.ts` (an AI SDK `registerTelemetry` integration,
+attributed through an async-local scope set in `run/execute.ts` and
+`run/steps.ts`; workers drain on `unit-done`); the SDK-message to GenAI-message
+mapping is in `src/internal/ai-trace-content.ts`.
 
-Use [unbox-ai](https://github.com/e2e-inc/unbox-ai) to read it — never
-`cat` or Read the file, it is megabytes of resent context. The skill in
-`.claude/skills/unbox-ai/SKILL.md` has the full workflow and recipes (other
-agents: `npx skills add e2e-inc/unbox-ai`). Start wide, then drill:
+Never `cat` or Read the file, it is megabytes of resent context. Start wide
+with `jq`, then drill into one span's attribute:
 
 ```bash
 AI_GATEWAY_API_KEY=... pnpm --filter @e2e-dev/testbed test:agent -- --ai-trace --no-cache
-npx unbox-ai runs apps/testbed/.e2e/ai-trace.json            # one line per agent step
-npx unbox-ai summary apps/testbed/.e2e/ai-trace.json --run 3 # one step: turns, tokens, caching
-npx unbox-ai tools apps/testbed/.e2e/ai-trace.json --run 3   # what the agent called, and how often
-npx unbox-ai event apps/testbed/.e2e/ai-trace.json 2 --run 3 # one turn's new messages
-npx unbox-ai compare apps/testbed/.e2e/ai-trace.json --run 3 --run 4 --trajectory
+T=apps/testbed/.e2e/ai-trace.json
+# one line per span: id, parent, name, duration
+jq -r '.resourceSpans[].scopeSpans[].spans[] | [.spanId, .parentSpanId // "-", .name, (((.endTimeUnixNano|tonumber) - (.startTimeUnixNano|tonumber)) / 1e6 | round | tostring) + "ms"] | @tsv' $T
+# tokens per model call
+jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name | startswith("chat ")) | [.spanId, (.attributes | map(select(.key | startswith("gen_ai.usage.")) | "\(.key | ltrimstr("gen_ai.usage."))=\(.value.intValue)") | join(" "))] | @tsv' $T
+# one attribute of one span
+jq -r --arg id <spanId> --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' $T | jq .
 ```
+
+For a UI, post the file to any OTLP/HTTP endpoint, such as a local Jaeger
+(`docker run -p 4318:4318 -p 16686:16686 jaegertracing/jaeger`):
+`curl -X POST -H 'Content-Type: application/json' --data-binary @$T http://localhost:4318/v1/traces`.
 
 This is how to debug an agentic step: a wrong node id, a loop guard firing, a
 prompt or tool description change, or where the tokens went. Reach for it
-before changing prompts in `src/agent/`, and again after, with `compare`. In
+before changing prompts in `src/agent/`, and again after. In
 integration tests, pass `runOptions: { aiTrace: true }` and read the file from
 the fixture project (`tests/integration/agent-ai-trace.test.ts` shows how).
 
-- Steps replayed from the replay cache make no model call and leave no run; use
+- Steps replayed from the replay cache make no model call and leave no span; use
   `--no-cache` when you want the whole flow traced.
-- Cost shows as `-` in unbox-ai (the devtools shape carries none); the AI
-  Gateway's `marketCost` is in each step's `output.providerMetadata`, and the
-  `--debug` step table prints dollars.
+- Cost has no GenAI attribute; the AI Gateway's `marketCost` is in each
+  `chat` span's `e2e.response.provider_metadata`, and the `--debug` step
+  table prints dollars.
 - Live view while a suite runs: `npx unbox-ai devtools` in the project
   directory, then `E2E_DEVTOOLS=1 ... test:agent -- --workers 1` (the testbed
   agent config registers `@ai-sdk/devtools`; that recorder is one database
-  per process, hence one worker). Prefer `--ai-trace` for anything to keep.
+  per process, hence one worker). unbox-ai reads that devtools database, not
+  the `--ai-trace` file. Prefer `--ai-trace` for anything to keep.
 - "Trace" means three things here: the recorded actions the replay cache
   keeps (`trace-1` entries under `.e2e/cache/`), this AI trace, and the
   runner's trace page per test (`.e2e/results/<test>/trace.md`). Say

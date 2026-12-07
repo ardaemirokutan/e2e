@@ -1054,30 +1054,34 @@ too.
   the attempt failed on it, as at launch. A member that a failed hook, a
   failed predecessor, or the run's interrupt kept from starting did not.
 
-With `--ai-trace`, the run also writes `<output>/ai-trace.json`, an AI SDK
-devtools database. It holds one run per agent step and one entry per model
-round trip: the exact prompt, tool definitions, response, usage, and provider
-metadata. Observations in it are already redacted, and inline image and file
-bytes become byte counts. Read it with
-[unbox-ai](https://github.com/e2e-inc/unbox-ai) to see prompts, tool calls,
-and token usage:
+With `--ai-trace`, the run also writes `<output>/ai-trace.json`:
+[OpenTelemetry](https://opentelemetry.io) traces as one line of OTLP JSON,
+attributed by the
+[GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai).
+The OpenTelemetry format is available from `e2e` 0.27.0: earlier releases
+write an AI SDK devtools database.
 
-<CodeGroup>
-```bash npm
-npx unbox-ai runs .e2e/ai-trace.json
-npx unbox-ai summary .e2e/ai-trace.json --run 0
-```
+Each test attempt is one trace:
 
-```bash pnpm
-pnpm dlx unbox-ai runs .e2e/ai-trace.json
-pnpm dlx unbox-ai summary .e2e/ai-trace.json --run 0
-```
+| Span | Holds |
+| --- | --- |
+| `<test title>` | The attempt. |
+| `agent.act "<label>"` and other agent steps | One step (`invoke_agent`). |
+| `chat <model>` | One model round trip: system instructions, input and output messages, tool definitions, token usage, finish reason, and provider metadata. |
+| `execute_tool <tool>` | One tool the agent ran, with its arguments and result. |
 
-```bash bun
-bunx unbox-ai runs .e2e/ai-trace.json
-bunx unbox-ai summary .e2e/ai-trace.json --run 0
+Every span of a test carries `e2e.test.title`, `e2e.test.id`, `e2e.test.attempt`
+(zero-based), and `e2e.target`; spans of a step add `e2e.step.api` and
+`e2e.step.label`. Observations are already redacted, and inline image and
+file bytes become byte counts.
+
+The file is the body of an OTLP/HTTP export, so any OpenTelemetry backend
+takes it as is:
+
+```bash
+curl -X POST -H 'Content-Type: application/json' \
+  --data-binary @.e2e/ai-trace.json http://localhost:4318/v1/traces
 ```
-</CodeGroup>
 
 - A replayed step makes no model call and leaves no AI trace. Add
   `--no-cache` to trace the whole flow or rule out a stale

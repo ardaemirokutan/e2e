@@ -1,6 +1,6 @@
 /**
  * `e2e run --ai-trace`: every model round trip of a run lands in
- * `.e2e/ai-trace.json` in the AI SDK devtools database shape, attributed to
+ * `.e2e/ai-trace.json` as OpenTelemetry spans in OTLP JSON, attributed to
  * the test and step that made it, on both transports — in-process and
  * child-process workers.
  */
@@ -18,7 +18,8 @@ import {
   type FixtureProject,
   type RunOutcome,
 } from '../helpers/run-project.ts';
-import type { AiTraceDocument } from '@e2e-dev/core/lib/internal/ai-trace';
+import type { AiTraceDocument, OtlpSpan } from '@e2e-dev/core/lib/internal/ai-trace-otlp';
+import { attributesOf, jsonAttribute } from '../helpers/otlp.ts';
 
 const SUITE = `import { test, expect } from 'e2e';
 
@@ -39,22 +40,27 @@ const RESPONDER_SOURCE = `(call) => {
   return [{ toolName: 'complete_step', input: { status: 'passed', summary: 'tapped once; the counter shows 1' } }];
 }`;
 
-function readTrace(project: FixtureProject): AiTraceDocument {
+const STEP = 'agent.act "increment the counter once and verify it shows 1"';
+
+/** The spans of the trace file, which is one OTLP `TracesData` on one line. */
+function readSpans(project: FixtureProject): OtlpSpan[] {
   const file = path.join(project.dir, '.e2e', 'ai-trace.json');
   expect(existsSync(file)).toBe(true);
-  return JSON.parse(readFileSync(file, 'utf8')) as AiTraceDocument;
+  const text = readFileSync(file, 'utf8');
+  expect(text.trimEnd().split('\n')).toHaveLength(1);
+  const document = JSON.parse(text) as AiTraceDocument;
+  expect(document.resourceSpans).toHaveLength(1);
+  const spans = document.resourceSpans[0].scopeSpans[0].spans;
+  for (const span of spans) {
+    expect(span.traceId).toMatch(/^[0-9a-f]{32}$/);
+    expect(span.spanId).toMatch(/^[0-9a-f]{16}$/);
+    expect(BigInt(span.endTimeUnixNano) >= BigInt(span.startTimeUnixNano)).toBe(true);
+  }
+  return spans;
 }
 
-/** The checks a viewer's devtools adapter runs before accepting a database. */
-function expectDevtoolsShape(document: AiTraceDocument): void {
-  expect(Array.isArray(document.runs)).toBe(true);
-  expect(Array.isArray(document.steps)).toBe(true);
-  for (const run of document.runs) expect(typeof run.id).toBe('string');
-  for (const step of document.steps) {
-    expect(typeof step.run_id).toBe('string');
-    expect(typeof step.input).toBe('string');
-  }
-}
+const childrenOf = (spans: OtlpSpan[], parent: OtlpSpan, prefix: string): OtlpSpan[] =>
+  spans.filter((span) => span.parentSpanId === parent.spanId && span.name.startsWith(prefix));
 
 describe('--ai-trace on the in-process transport', () => {
   let app: FixtureApp;
@@ -96,24 +102,30 @@ describe('--ai-trace on the in-process transport', () => {
     expect(outcome.aiTracePath).toBe(path.join(project.dir, '.e2e', 'ai-trace.json'));
   });
 
-  it('records one run for the act step with one step per model turn', () => {
-    const document = readTrace(project);
-    expectDevtoolsShape(document);
-    expect(document.runs).toHaveLength(1);
-    const run = document.runs[0]!;
-    expect(run.function_id).toBe(
-      'default agent increments the counter · agent.act "increment the counter once and verify it shows 1"',
-    );
-    expect(run.e2e).toMatchObject({
-      test: 'default agent increments the counter',
-      target: 'web',
-      attempt: 0,
-      api: 'agent.act',
+  it('records one trace for the attempt: the act step, a chat span per model turn, and the tools it ran', () => {
+    const spans = readSpans(project);
+    expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
+    const attempt = spans.find((span) => span.parentSpanId === undefined)!;
+    expect(attempt.name).toBe('default agent increments the counter');
+    const [step, ...others] = childrenOf(spans, attempt, '');
+    expect(others).toEqual([]);
+    expect(step!.name).toBe(STEP);
+    expect(attributesOf(step!)).toMatchObject({
+      'gen_ai.operation.name': 'invoke_agent',
+      'gen_ai.agent.name': 'default',
+      'e2e.test.title': 'default agent increments the counter',
+      'e2e.target': 'web',
+      'e2e.test.attempt': 0,
+      'e2e.step.api': 'agent.act',
     });
-    const steps = document.steps.filter((step) => step.run_id === run.id);
-    expect(steps.map((step) => step.step_number)).toEqual([1, 2]);
-    expect(steps.every((step) => step.model_id === 'scripted-loop')).toBe(true);
-    expect(steps.every((step) => step.provider === 'fake-loop')).toBe(true);
+    const turns = childrenOf(spans, step!, 'chat ');
+    expect(turns.map((span) => span.name)).toEqual(['chat scripted-loop', 'chat scripted-loop']);
+    for (const turn of turns) {
+      expect(attributesOf(turn)).toMatchObject({ 'gen_ai.operation.name': 'chat', 'gen_ai.provider.name': 'fake-loop', 'gen_ai.request.model': 'scripted-loop' });
+    }
+    expect(jsonAttribute(turns[0]!, 'gen_ai.output.messages')).toMatchObject([{ role: 'assistant', parts: [{ type: 'tool_call', name: 'tap' }] }]);
+    expect(jsonAttribute(turns[1]!, 'gen_ai.input.messages')).toMatchObject(expect.arrayContaining([{ role: 'tool', parts: [expect.objectContaining({ type: 'tool_call_response' })] }]));
+    expect(childrenOf(spans, step!, 'execute_tool ').map((span) => span.name)).toEqual(['execute_tool tap', 'execute_tool complete_step']);
   });
 });
 
@@ -152,18 +164,20 @@ export default {
 
   it('collects every worker’s model calls into one trace file', () => {
     expect(outcome.exitCode).toBe(0);
-    const document = readTrace(project);
-    expectDevtoolsShape(document);
-    const names = document.runs.map((run) => run.function_id).toSorted();
-    expect(names).toEqual([
-      'default agent increments again the counter · agent.act "increment the counter once and verify it shows 1"',
-      'default agent increments the counter · agent.act "increment the counter once and verify it shows 1"',
+    const spans = readSpans(project);
+    const attempts = spans.filter((span) => span.parentSpanId === undefined);
+    expect(attempts.map((span) => span.name).toSorted()).toEqual([
+      'default agent increments again the counter',
+      'default agent increments the counter',
     ]);
-    for (const run of document.runs) {
-      expect(document.steps.filter((step) => step.run_id === run.id)).toHaveLength(2);
+    expect(new Set(attempts.map((span) => span.traceId)).size).toBe(2);
+    for (const attempt of attempts) {
+      const [step] = childrenOf(spans, attempt, '');
+      expect(step!.name).toBe(STEP);
+      expect(childrenOf(spans, step!, 'chat ')).toHaveLength(2);
     }
     // File order is time order, whichever worker finished first.
-    const starts = document.steps.map((step) => step.started_at);
-    expect(starts).toEqual(starts.toSorted());
+    const starts = spans.map((span) => BigInt(span.startTimeUnixNano));
+    expect(starts).toEqual(starts.toSorted((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
   });
 });

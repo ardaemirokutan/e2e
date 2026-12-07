@@ -1464,7 +1464,7 @@ export class ListReporter {
     this.printScreenshots();
     if (event.aiTracePath !== undefined) {
       const shown = this.displayPath(event.aiTracePath);
-      this.print(padTitle(pc, 'AI trace') + `${shown} ${pc.dim(`(open with: npx unbox-ai ${shown})`)}`);
+      this.print(padTitle(pc, 'AI trace') + `${shown} ${pc.dim('(OpenTelemetry, OTLP JSON)')}`);
     }
     this.print('');
     this.closingRows = this.failedRows(pages);

@@ -96,7 +96,7 @@ Full reference: docs/reference/errors.mdx.
 | `--workers 1 --retries 0` | Take parallelism and retries out of the picture |
 | `--no-cache` | Rule out a stale `agent.act` replay, for one run: a failed run already deletes the replay that failed, so rerun with the cache on first. When the failure repeats after a replay the trace page shows as kept and the `--no-cache` run passes, tighten the next check or wait after that goal: the stale replay then fails it and is deleted |
 | `--debug` | Each agent step's duration, model calls, cost, transcript |
-| `--ai-trace`, then `npx unbox-ai runs .e2e/ai-trace.json` | What the model saw and called |
+| `--ai-trace`, then `jq` over `.e2e/ai-trace.json` (topic `agent`) | What the model saw and called |
 | `--video=retain-on-failure` | Watch the failed attempt |
 | `command.log: '.e2e/logs/app.log'` | The app's output when it never gets ready or errors mid-test |
 | `CI=1 npx e2e run` | Reproduce CI-only behaviour (topic `running`) |

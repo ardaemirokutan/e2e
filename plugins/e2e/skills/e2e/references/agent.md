@@ -274,10 +274,23 @@ Full reference: docs/cache.mdx.
 ```bash
 npx e2e run tests/checkout.e2e.ts --debug      # step table, transcripts as artifacts
 npx e2e run tests/checkout.e2e.ts --ai-trace   # writes .e2e/ai-trace.json
-npx unbox-ai runs .e2e/ai-trace.json           # one line per agent step
 ```
 
-Never read the trace file directly: it is megabytes of resent context.
+The trace is OpenTelemetry spans in OTLP JSON, one trace per test attempt:
+the attempt, an `invoke_agent` span per agent step, a `chat <model>` span
+per model call, and an `execute_tool <tool>` span per tool. Never read the
+file directly: it is megabytes of resent context. List the spans, then pull
+one attribute of one span:
+
+```bash
+jq -r '.resourceSpans[].scopeSpans[].spans[] | [.spanId, .name, (((.endTimeUnixNano|tonumber) - (.startTimeUnixNano|tonumber)) / 1e6 | round | tostring) + "ms"] | @tsv' .e2e/ai-trace.json
+jq -r --arg id <spanId> --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' .e2e/ai-trace.json
+```
+
+A `chat` span holds `gen_ai.system_instructions`, `gen_ai.input.messages`,
+`gen_ai.output.messages`, `gen_ai.tool.definitions`, and
+`gen_ai.usage.input_tokens` / `output_tokens`; an `execute_tool` span holds
+`gen_ai.tool.call.arguments` and `gen_ai.tool.call.result`.
 Replayed steps make no model calls, so use `--no-cache` to trace the whole
 flow. Full reference: docs/debugging.mdx.
 
