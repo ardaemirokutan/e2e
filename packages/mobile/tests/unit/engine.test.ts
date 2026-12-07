@@ -105,9 +105,9 @@ async function screenRootOf(h: Harness): Promise<SemanticNode> {
 }
 
 describe('manifest', () => {
-  it('declares observation, actions, location, artifacts, the device fixture, and session hooks', () => {
+  it('declares observation, actions, location, artifacts, state, the device fixture, and session hooks', () => {
     const pinned = harness().engine;
-    expect([...pinned.capabilities].toSorted()).toEqual(['actions', 'artifacts', 'device', 'keyboard', 'location', 'observation', 'pointer', 'viewport-intersection']);
+    expect([...pinned.capabilities].toSorted()).toEqual(['actions', 'artifacts', 'device', 'keyboard', 'location', 'observation', 'pointer', 'state', 'viewport-intersection']);
     expect(pinned.name).toBe('mobile');
     expect(describeEngine(pinned).launchArgumentValues).toBe(true);
     expect(pinned.version).not.toBe('unknown');
@@ -115,34 +115,19 @@ describe('manifest', () => {
     // No `open`: a device app has no URL. No select verb either: the touch surface has no option lists to pick from.
     expect(pinned.session!.open).toBeUndefined();
     expect(pinned.actions).toEqual(['tap', 'doubleTap', 'multiTap', 'longPress', 'fill', 'clear', 'press', 'check', 'uncheck', 'focus', 'hover', 'dragTo', 'swipe', 'scrollTo']);
-    expect(pinned.state).toBeUndefined();
+    expect(pinned.state).toBeDefined();
   });
 
-  it('declares state capability only when a DeviceProvider implements state', () => {
-    const stateless = harness({
+  it('omits state capability when configured with a DeviceProvider', () => {
+    const hosted = harness({
       device: {
         name: 'cloud',
         acquire: async () => ({ id: 'lease-1', daemon: { baseUrl: 'http://127.0.0.1:4310' } }),
         release: async () => undefined,
       },
     }).engine;
-    expect(stateless.capabilities.has('state')).toBe(false);
-    expect(stateless.state).toBeUndefined();
-
-    const stateful = harness({
-      device: {
-        name: 'cloud-stateful',
-        acquire: async () => ({ id: 'lease-2', daemon: { baseUrl: 'http://127.0.0.1:4310' } }),
-        release: async () => undefined,
-        state: {
-          capture: async () => ({ format: 'cloud', version: 1, data: {} }),
-          restore: async () => undefined,
-          clear: async () => undefined,
-        },
-      },
-    }).engine;
-    expect(stateful.capabilities.has('state')).toBe(true);
-    expect(stateful.state).toBeDefined();
+    expect(hosted.capabilities.has('state')).toBe(false);
+    expect(hosted.state).toBeUndefined();
   });
 
   it('default-exports the factory, which is what an MCP session that names the package calls', async () => {

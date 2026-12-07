@@ -418,6 +418,15 @@ but authenticated, the secret names.
 The runner refuses an invalid, expired, missing, or mismatched session. See
 the [session errors](/reference/errors).
 
+On local iOS simulators, a mobile session captures the simulator's keychain
+database (`keychain-2-debug.db`), which is shared across apps on that
+simulator; use dedicated test simulators rather than simulators holding
+personal accounts. After a mobile attempt that saved or restored a session
+ends, the engine clears the app's persisted state (and resets the iOS simulator
+keychain) so credentials do not carry into a subsequent sessionless test on the
+same worker. On Android, Android Keystore keys remain device-bound and are
+never exported.
+
 ### Cache trust
 
 Cache entries replay actions without a model and aren't signed.

@@ -10,6 +10,7 @@ import { buildEngine } from '../../src/engine.ts';
 import type { MobileOptions } from '../../src/options.ts';
 import type { DeviceConnection } from '../../src/bindings.ts';
 import { AgentDeviceSurface } from '../../src/surface.ts';
+import type { StateCommandRunner } from '../../src/state/index.ts';
 import { createFakeClient, SETTINGS_SNAPSHOT, type FakeClient } from './fake-client.ts';
 
 /** Deliberately not `process.cwd()`: relative build paths must resolve here, not there. */
@@ -59,7 +60,7 @@ export interface Harness {
 export type HarnessOptions = Partial<MobileOptions> & Pick<EngineAppInfo, 'bundleId' | 'appPath' | 'launchArguments' | 'launchArgumentValues' | 'permissions' | 'allPermissions'>;
 
 /** An engine over the scripted client; `pinned` false leaves the target's `bundleId` out. */
-export function harness(options: HarnessOptions = {}, pinned = true): Harness {
+export function harness(options: HarnessOptions = {}, pinned = true, stateRunner?: StateCommandRunner): Harness {
   const fake = createFakeClient({
     'capture.snapshot': () => SETTINGS_SNAPSHOT,
     'apps.open': () => ({ session: 's', appName: 'Settings', appBundleId: 'com.apple.Preferences', identifiers: {} }),
@@ -69,11 +70,15 @@ export function harness(options: HarnessOptions = {}, pinned = true): Harness {
   const sessions: string[] = [];
   const connections: (DeviceConnection | undefined)[] = [];
   const { bundleId, appPath, launchArguments, launchArgumentValues, permissions, allPermissions, ...engineOptions } = options;
-  const surface = new AgentDeviceSurface({ platform: 'ios', ...engineOptions }, (session, connection) => {
-    sessions.push(session);
-    connections.push(connection);
-    return fake.client;
-  });
+  const surface = new AgentDeviceSurface(
+    { platform: 'ios', ...engineOptions },
+    (session, connection) => {
+      sessions.push(session);
+      connections.push(connection);
+      return fake.client;
+    },
+    stateRunner,
+  );
   const engine = buildEngine(surface);
   const app = obj({ bundleId: bundleId ?? (pinned ? 'Settings' : undefined), appPath, launchArguments, launchArgumentValues, permissions, allPermissions });
   return { engine, fake, sessions, connections, surface, app, prepare: (info) => engine.prepare!({ ...info, app }) };

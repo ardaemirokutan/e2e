@@ -18,7 +18,7 @@
   ],
   "license": "Apache-2.0",
   "contributors": [
-    "Oskar Kwa\u015bniewski <oskar@e2e.com>",
+    "Oskar Kwaśniewski <oskar@e2e.com>",
     "Szymon Rybczak <szymon@e2e.com>"
   ],
   "repository": {
@@ -69,6 +69,7 @@
   "dependencies": {
     "@swc/anyfiles-image": "0.2.2",
     "agent-device": "0.21.46",
+    "tar": "8.1.4",
     "zod": "4.6.7"
   },
   "peerDependencies": {

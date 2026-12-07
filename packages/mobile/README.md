@@ -101,11 +101,14 @@ spread.
   `UNSUPPORTED_CAPABILITY`.
 - **Location**: every `screen` query, plus agent-device selectors through
   `device.locator('role=navigation-bar id=General')`.
-- **Viewport swipe**, `app.back()`, `app.restart()`, `app.clearState()`, and
-  redacted screenshots under the attempt artifact directory: the bounds of
+- **Viewport swipe**, `app.back()`, `app.restart()`, `app.clearState()`,
+  redacted screenshots under the attempt artifact directory (the bounds of
   every secure field are painted black before the file is kept, and a
-  screenshot that cannot be redacted is not written. No `state` capability: a
-  simulator has no portable session snapshot.
+  screenshot that cannot be redacted is not written), and `state` for local
+  simulators, emulators, and `DeviceProvider`s implementing `state`
+  (`test.setup` / `session.save()` / `{ session }` and `@e2e-dev/core`
+  `saveState()` / `newSession({ state })`). Hosted providers without `state`
+  omit the capability.
 
 ## Replay cache
 

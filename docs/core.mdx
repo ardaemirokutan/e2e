@@ -211,9 +211,13 @@ keyboard input.
 
 ## Keep a signed-in state
 
-`session.saveState()` captures a browser session's cookies and storage in
-memory so you can pass it to `newSession({ state })` after closing the first
-session. (Not supported on mobile devices.)
+`session.saveState()` captures a session's persisted state in memory (cookies
+and storage in browsers, or app data and keychain on local mobile simulators,
+emulators, and `DeviceProvider`s implementing `state`) so you can pass it to
+`newSession({ state })` after closing the first session. On mobile, closing a
+session that saved or restored state clears the app's persisted data (and resets
+the iOS simulator keychain) so the next session starts clean. (Unavailable on
+physical iOS devices or hosted providers that do not implement `state`.)
 
 ```ts
 const state = await session.saveState();

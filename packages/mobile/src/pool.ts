@@ -314,20 +314,26 @@ export class DevicePool {
     return this.source.size;
   }
 
+  /** Whether the pool drives local simulators/emulators rather than hosted `DeviceProvider` leases. */
+  private get isLocal(): boolean {
+    return !(this.source instanceof LeasedDevices);
+  }
+
   /**
    * Whether `e2e run --device` can name the device: a local pool can bind
    * any device by name or id, and a provider's leases have none to name.
    */
   get selectsDevice(): boolean {
-    return !(this.source instanceof LeasedDevices);
+    return this.isLocal;
   }
 
   /**
-   * Whether the pool can capture and restore app session state: true when
-   * configured with a `DeviceProvider` that implements `state`.
+   * Whether the pool can capture and restore app session state: local
+   * simulators and emulators use the built-in local backend, and a
+   * `DeviceProvider` opts in by implementing `state`.
    */
   get supportsState(): boolean {
-    return this.stateProvider !== undefined;
+    return this.isLocal || this.stateProvider !== undefined;
   }
 
   /**

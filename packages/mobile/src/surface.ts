@@ -86,6 +86,7 @@ import {
   isValidAppId,
   MobileStateLifecycle,
 } from './state/lifecycle.ts';
+import type { StateCommandRunner } from './state/index.ts';
 import {
   installedIdentity,
   invalidState,
@@ -539,12 +540,16 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private installedApp: string | undefined;
   /** The target's app, as `init` received it. */
   private app: EngineAppInfo = {};
+  /** The worker's environment from `init`, for locating host tools (`adb`, `xcrun`). */
+  private env: Readonly<Record<string, string | undefined>> = {};
   /** Where relative build paths resolve; the run's project root once init has told us. */
   private projectRoot = process.cwd();
   /** The session and device this worker drives, for the error messages whose recovery is per device; set in init. */
   private where: string | undefined;
   /** The agent-device session this worker drives and the device `init` booted under it. */
   private bound: BoundDevice | undefined;
+  /** Device kind reported by `boot` (`simulator`, `emulator`, `device`), when present. */
+  private deviceKind: string | undefined;
   /** How this worker's device records through its provider: set in init when the pool's provider records and the slot rides one of its leases. */
   private leaseRecorder: LeaseRecorder | undefined;
   /**
@@ -593,6 +598,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   constructor(
     readonly options: MobileOptions<Platform>,
     private readonly createClient: ClientFactory,
+    private readonly stateRunner?: StateCommandRunner,
   ) {
     rejectUnknownKeys('mobile()', options, MOBILE_OPTION_KEYS);
     this.pool = new DevicePool(options, createClient);
@@ -704,6 +710,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   async init(info: EngineInitInfo): Promise<void> {
     this.projectRoot = info.projectRoot;
     this.app = info.app;
+    this.env = info.env;
     const binding = this.pool.binding(info, info.workerSlot, info.env);
     this.device = binding;
     const session = this.pool.slotSession(info, info.workerSlot, binding);
@@ -731,6 +738,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     );
     const booted = await this.command('boot', (client) => client.devices.boot(bootRequest(this.selection())), info.signal);
     this.bound = { session, deviceId: booted.id, deviceName: booted.device };
+    this.deviceKind = typeof booted.kind === 'string' ? booted.kind : undefined;
     // Nothing is installed here: a device provider that installed the build
     // from `appPath` says so on the binding, and otherwise the suite installs
     // it where it wants to, with `device.installApp()`.
@@ -919,6 +927,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const recording = this.recording;
     this.client = undefined;
     this.bound = undefined;
+    this.deviceKind = undefined;
     this.stateLifecycle.detach();
     this.attempt = undefined;
     this.screenSink = undefined;
@@ -2099,6 +2108,38 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       );
     }
     return app;
+  }
+
+  /** Builds the built-in local state capture/restore context, refusing remote daemons and leases without provider `state`. */
+  private localStateContext(
+    label: string,
+    operation: OperationContext,
+    hooks?: { readonly onMutate?: () => void; readonly onCaptureStart?: () => void },
+  ): MobileStateContext {
+    const app = this.requireStateAppId(label);
+    if (this.device?.daemon !== undefined || this.device?.leaseId !== undefined) {
+      throw unsupported(
+        'mobile session state requires a local simulator/emulator or a device provider that implements `state`',
+      );
+    }
+    const remoteDaemonUrl = this.env['AGENT_DEVICE_DAEMON_BASE_URL'];
+    if (remoteDaemonUrl !== undefined && remoteDaemonUrl.trim() !== '') {
+      throw unsupported(
+        'mobile session state requires a local simulator/emulator or a device provider that implements `state`, not a remote agent-device daemon',
+      );
+    }
+    return {
+      platform: this.options.platform,
+      deviceId: this.bound!.deviceId,
+      deviceKind: this.deviceKind,
+      appId: app,
+      hasAppPath: this.app.appPath !== undefined,
+      env: this.env,
+      operation,
+      ...(hooks?.onMutate === undefined ? {} : { onMutate: hooks.onMutate }),
+      ...(hooks?.onCaptureStart === undefined ? {} : { onCaptureStart: hooks.onCaptureStart }),
+      ...(this.stateRunner === undefined ? {} : { runner: this.stateRunner }),
+    };
   }
 
   /**

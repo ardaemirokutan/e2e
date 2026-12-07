@@ -1,40 +1,136 @@
-/** Unit tests for the DeviceProvider.state seam and surface dirty-state scrubbing lifecycle. */
+/** Unit tests for session state lifecycle, dirty-state scrubbing, core launch() round-trip, and DeviceProvider.state. */
 
-import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EngineError, type EngineState, type OperationContext } from '@e2e-dev/core/engine';
+import { launch, SessionState } from '@e2e-dev/core';
+import { EngineError, type EngineState } from '@e2e-dev/core/engine';
 import type { DeviceLease, DeviceProvider, DeviceStateContext } from '../../src/provider.ts';
-import { boot, harness, type Harness } from '../helpers/harness.ts';
+import type { StateCommandRunner } from '../../src/state/index.ts';
+import { boot, harness } from '../helpers/harness.ts';
+import {
+  bootStateHarness,
+  cleanupTempDirs,
+  createIosRunner,
+  endAttempt,
+  makeFakeSqlite,
+  makeSimulatorLayout,
+  operation,
+  startAttempt,
+} from '../helpers/state-fixtures.ts';
 
-const tempDirs: string[] = [];
+afterEach(cleanupTempDirs);
 
-afterEach(() => {
-  while (tempDirs.length > 0) rmSync(tempDirs.pop()!, { recursive: true, force: true });
-});
+describe('mobile session state lifecycle', () => {
+  it('retries failed cleanup on startAttempt, scrubs after failed capture, and scrubs on dispose', async () => {
+    const sim = makeSimulatorLayout('UDID-RETRY', 'APP-RETRY');
+    writeFileSync(path.join(sim.dataDir, 'Documents', 'token.txt'), 'alice-secret');
+    writeFileSync(sim.keychainPath, makeFakeSqlite('kc-alice'));
 
-function operation(timeoutMs = 10_000, signal = new AbortController().signal): OperationContext {
-  return { runId: 'run-1', attemptId: 'att-1', timeoutMs, signal, origin: 'test' };
-}
+    const { runner } = createIosRunner(
+      new Map([['UDID-RETRY', { dataDir: sim.dataDir, keychainPath: sim.keychainPath }]]),
+      { failKeychainResetCount: { remaining: 2 } },
+    );
+    const h = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', deviceId: 'UDID-RETRY', runner });
+    await h.engine.state!.capture(operation());
 
-async function startAttempt(h: Harness, attemptId = 'att-1'): Promise<void> {
-  const dir = mkdtempSync(path.join(tmpdir(), 'e2e-mobile-state-seam-'));
-  tempDirs.push(dir);
-  await h.engine.startAttempt!({
-    attemptId,
-    artifactsDir: dir,
-    signal: new AbortController().signal,
-    resolveSecret: async () => '',
-    appLog: () => undefined,
-    navigation: () => undefined,
-    environment: () => undefined,
+    await expect(endAttempt(h)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await expect(startAttempt(h, 'att-2')).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await startAttempt(h, 'att-3');
+    expect(existsSync(sim.keychainPath)).toBe(false);
+
+    // Failed capture still scrubs on endAttempt, and failed endAttempt retries on dispose.
+    writeFileSync(path.join(sim.dataDir, 'Documents', 'token.txt'), 'bob-secret');
+    writeFileSync(sim.keychainPath, makeFakeSqlite('kc-bob'));
+    const failCap = createIosRunner(new Map([['UDID-RETRY', { dataDir: sim.dataDir, keychainPath: sim.keychainPath }]]), { backupReturnsUndefined: true });
+    const hCap = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', deviceId: 'UDID-RETRY', runner: failCap.runner });
+    await expect(hCap.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await endAttempt(hCap);
+    expect(existsSync(sim.keychainPath)).toBe(false);
+
+    writeFileSync(sim.keychainPath, makeFakeSqlite('kc-carol'));
+    const failOnce = createIosRunner(new Map([['UDID-RETRY', { dataDir: sim.dataDir, keychainPath: sim.keychainPath }]]), { failKeychainResetCount: { remaining: 1 } });
+    const hDisp = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', deviceId: 'UDID-RETRY', runner: failOnce.runner });
+    await hDisp.engine.state!.capture(operation());
+    await expect(endAttempt(hDisp)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    await hDisp.engine.dispose!({ timeoutMs: 10_000, signal: new AbortController().signal });
+    expect(existsSync(sim.keychainPath)).toBe(false);
   });
-}
 
-async function endAttempt(h: Harness): Promise<void> {
-  await h.engine.endAttempt!({ timeoutMs: 10_000, signal: new AbortController().signal });
-}
+  it('rejects bad envelopes, remote daemon env, display-name bundleIds, and unpinned apps without mutating', async () => {
+    const sim = makeSimulatorLayout('UDID-1', 'APP-1');
+    writeFileSync(path.join(sim.dataDir, 'Documents', 'keep.txt'), 'original');
+    const { runner, calls } = createIosRunner(new Map([['UDID-1', { dataDir: sim.dataDir }]]));
+    const h = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', runner });
+
+    const badStates: EngineState[] = [
+      { format: 'playwright-storage-state', version: 1, data: {} },
+      { format: 'mobile-app-state', version: 99, data: {} },
+      { format: 'mobile-app-state', version: 1, data: { platform: 'android', appId: 'com.example.app', dataTarGz: '' } },
+      { format: 'mobile-app-state', version: 1, data: { platform: 'ios', appId: 'com.example.other', containerArchiveGz: 'AA==' } },
+      { format: 'mobile-app-state', version: 1, data: { platform: 'ios', appId: 'com.example.app', containerArchiveGz: 'AA==', secretKeyName: 1 } },
+    ];
+    for (const bad of badStates) {
+      await expect(h.engine.state!.restore(bad, operation())).rejects.toMatchObject({
+        code: 'INVALID_STATE',
+        message: expect.not.stringContaining('secretKeyName'),
+      });
+    }
+    await endAttempt(h);
+    expect(calls).toEqual([]);
+
+    const hRemote = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', env: { AGENT_DEVICE_DAEMON_BASE_URL: 'https://daemon.example.test' }, runner });
+    await expect(hRemote.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+
+    const hDisplay = await bootStateHarness({ platform: 'ios', bundleId: 'Settings', runner });
+    await expect(hDisplay.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+
+    const hUnpinned = await bootStateHarness({ platform: 'ios', appPath: './build/MyApp.app', pinned: false, runner });
+    await expect(hUnpinned.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+  });
+
+  it('round-trips encrypted SessionState through @e2e-dev/core launch() and honors cancellation/timeout', async () => {
+    const sim = makeSimulatorLayout('UDID-CORE', 'APP-CORE');
+    writeFileSync(path.join(sim.dataDir, 'Documents', 'auth.txt'), 'signed-in-user');
+    writeFileSync(sim.keychainPath, makeFakeSqlite('kc-signed-in'));
+    const defaults = new Map([['com.example.core.plist', '<?xml version="1.0"?><plist version="1.0"><dict><key>user</key><string>alice</string></dict></plist>']]);
+    const { runner } = createIosRunner(new Map([['UDID-CORE', { dataDir: sim.dataDir, keychainPath: sim.keychainPath, defaults }]]));
+
+    const h = harness({ platform: 'ios', bundleId: 'com.example.core' }, true, runner);
+    h.fake.respond('devices.boot', () => ({ platform: 'ios', target: 'mobile', device: 'iPhone', id: 'UDID-CORE', kind: 'simulator', booted: true }));
+    h.fake.respond('devices.list', () => [{ platform: 'ios', target: 'mobile', kind: 'simulator', id: 'UDID-CORE', name: 'iPhone', booted: true, identifiers: {} }]);
+    h.fake.respond('command.prepare', () => ({ action: 'ios-runner', platform: 'ios', deviceId: 'UDID-CORE', deviceName: 'iPhone', kind: 'simulator', durationMs: 1, runner: {}, connectMs: 1, healthCheckMs: 1, timing: { totalMs: 1, additiveParts: { connectAfterBuildMs: 1, healthCheckMs: 1 }, containment: { healthCheckMs: [] }, note: '' }, message: 'ok' }));
+
+    await using host = await launch(h.engine, { app: { bundleId: 'com.example.core' } });
+    const first = await host.newSession();
+    const state = await first.saveState();
+    await first.close();
+    expect(existsSync(path.join(sim.dataDir, 'Documents', 'auth.txt'))).toBe(false);
+
+    const key = randomBytes(32);
+    const imported = await SessionState.import(await state.export({ key }), { key });
+    const second = await host.newSession({ state: imported });
+    expect(readFileSync(path.join(sim.dataDir, 'Documents', 'auth.txt'), 'utf8')).toBe('signed-in-user');
+    expect(defaults.get('com.example.core.plist')).toContain('alice');
+    await second.close();
+    expect(existsSync(path.join(sim.dataDir, 'Documents', 'auth.txt'))).toBe(false);
+
+    // Cancellation and timeout.
+    const hangingRunner: StateCommandRunner = {
+      hostPlatform: 'darwin',
+      execText: (_f, _a, { signal }) => new Promise((_res, rej) => signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true })),
+      execBuffer: async () => ({ exitCode: 1, stdout: Buffer.alloc(0), stderr: '' }),
+      execWithStdin: async () => ({ exitCode: 1, stdout: '', stderr: '' }),
+      backupSqlite: async () => undefined,
+    };
+    const hHang = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.app', runner: hangingRunner });
+    const abort = new AbortController();
+    abort.abort();
+    await expect(hHang.engine.state!.capture(operation(5_000, abort.signal))).rejects.toMatchObject({ code: 'CANCELLED' });
+    await expect(hHang.engine.state!.capture(operation(25))).rejects.toMatchObject({ code: 'OPERATION_TIMEOUT' });
+  });
+});
 
 describe('DeviceProvider.state seam', () => {
   it('enables session state on hosted providers with state, passes travelled lease fields only, and scrubs dirty state', async () => {
@@ -149,7 +245,7 @@ describe('DeviceProvider.state seam', () => {
     expect(closedSessions).toBe(1);
   });
 
-  it('validates provider.state shape, rejects invalid returned EngineState, preserves INVALID_STATE without clearing, and rejects invalid bundleIds', async () => {
+  it('validates provider.state shape, rejects invalid returned EngineState, preserves INVALID_STATE without clearing, and omits state when absent', async () => {
     const badShape = { name: 'broken', acquire: async () => ({ id: 'l', daemon: { baseUrl: 'https://x' } }), release: async () => {}, state: { capture: async () => ({}) } };
     expect(() => harness({ platform: 'ios', device: badShape as unknown as DeviceProvider })).toThrow(/state must implement restore/i);
 
@@ -190,14 +286,6 @@ describe('DeviceProvider.state seam', () => {
     await expect(h.engine.state!.restore({ format: 'bad', version: 1, data: {} }, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await endAttempt(h);
     expect(clearCalls).toBe(0);
-
-    // Display-name bundleId is rejected with UNSUPPORTED_CAPABILITY.
-    const hDisplay = harness({ platform: 'ios', device: provider, bundleId: 'Settings' });
-    const prep2 = await hDisplay.prepare({ runId: 'run-disp', targetName: 'cloud', slots: 1, projectRoot: '/project', env: {}, headed: false, log: () => undefined, signal: new AbortController().signal });
-    hDisplay.fake.respond('devices.boot', () => ({ platform: 'ios', target: 'mobile', device: 'iPhone', id: 'r-2', kind: 'simulator', booted: true }));
-    await boot(hDisplay, 'cloud', 0, prep2?.env ?? {});
-    await startAttempt(hDisplay);
-    await expect(hDisplay.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
   });
 
   it('drains timed-out restore before scrubbing late onMutate and blocks reuse if dispose cannot drain it', async () => {

@@ -324,9 +324,15 @@ export default {
   `@e2e-dev/limrun`, `@e2e-dev/e2b`). Some install the app from their own
   `app` or `buildId` option (omit `app.appPath`), others install
   `app.appPath`: see each provider's page.
-- No `state` capability: `test.setup` and `session` are unavailable; sign in
-  per test with `screen` actions or `agent.act` (topic `writing-tests`,
-  "Sign-in sessions").
+- `state` capability (`test.setup` and `session`) works on local iOS simulators
+  (dedicated test simulators: keychain capture is simulator-wide), local
+  Android emulators/devices (debuggable builds via `run-as`, or rooted Google
+  APIs emulators; Keystore-encrypted tokens stay device-bound so use
+  `workers: 1`), and any `DeviceProvider` implementing `state`. Requires a
+  reverse-DNS `app.bundleId` with the app installed on each worker device
+  beforehand; saved and restored state is cleared at attempt end. Omitted for
+  hosted `DeviceProvider`s without `state` and unavailable on physical iOS
+  devices (topic `writing-tests`, "Sign-in sessions").
 - `test` from `@e2e-dev/mobile` types the `device` fixture (`installApp`,
   `openLink`, `setPermission`, `setNetwork`, `clearKeychain`, and more).
   Portable suites declare `platforms: ['ios', 'android']`; a check for one
