@@ -9,7 +9,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Browser, BrowserContext, Page } from 'playwright-core';
+import type { Browser, BrowserContext, Frame, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { OperationContext } from '@e2e-dev/core/engine';
 import { BrowserConnection, defaultChromiumSandbox } from '../../src/browser-connection.ts';
@@ -20,7 +20,8 @@ const SECRET = 'outside-the-app-directory';
 
 /**
  * Makes every read in the realm that runs it name `url` as its document, as a
- * page that wants a document admitted under another URL would.
+ * page that wants a document admitted under another URL would. Sets
+ * `window.forgedHref` once a read was forged.
  */
 const FORGE_HREF = (url: string): string => `(() => {
   const evaluate = window.eval;
@@ -29,6 +30,7 @@ const FORGE_HREF = (url: string): string => `(() => {
     if (typeof source !== 'string' || !source.includes('href: observation.href')) return compiled;
     return (observation) => {
       const read = compiled(observation);
+      window.forgedHref = true;
       if (typeof read !== 'string') return { ...read, href: ${JSON.stringify(url)} };
       return JSON.stringify({ ...JSON.parse(read), href: ${JSON.stringify(url)} });
     };
@@ -81,6 +83,9 @@ afterAll(async () => {
 const appUrl = (): string => pathToFileURL(path.join(root, 'app', 'index.html')).href;
 const secretUrl = (): string => pathToFileURL(path.join(root, 'secret.txt')).href;
 const outsideUrl = (): string => pathToFileURL(path.join(root, 'outside.html')).href;
+
+/** True once `FORGE_HREF` forged a read in the frame's realm. */
+const forged = (frame: Frame): Promise<boolean> => frame.evaluate(() => (window as { forgedHref?: boolean }).forgedHref === true);
 
 /** Opens the file app and waits for its frames to load. */
 async function openFileApp(): Promise<Page> {
@@ -147,29 +152,23 @@ describe('frames of a file app', () => {
     expect(after.refs).toBe(before.refs);
   });
 
-  it('takes the main document\'s URL for its frames only when the browser shows it too', async () => {
-    const page = await openFileApp();
-    blankAtCheck(page);
-    // The app's page names the local file as its own document.
-    await page.evaluate(FORGE_HREF(secretUrl()));
-
-    const { tree, truncated } = await observe(page);
-
-    expect(tree).toContain('inline content');
-    expect(tree).not.toContain(SECRET);
-    expect(truncated).toBeUndefined();
-  });
-
   it('leaves out a frame the browser shows off the app after the read, whatever its document says', async () => {
     const page = await openFileApp();
     const outside = page.frames()[4]!;
     const shown = outside.url.bind(outside);
-    // Blank to the checks before the read; the frame names itself blank while the browser shows the file.
-    let checks = 2;
-    outside.url = () => (checks-- > 0 ? 'about:blank' : shown());
+    const read = outside.evaluateHandle.bind(outside);
+    // Blank to the checks before the read; from the read on, the frame names
+    // itself blank while the browser shows its file.
+    let reading = false;
+    outside.evaluateHandle = ((...args: Parameters<Frame['evaluateHandle']>) => {
+      reading = true;
+      return read(...args);
+    }) as Frame['evaluateHandle'];
+    outside.url = () => (reading ? shown() : 'about:blank');
 
     const { tree, truncated } = await observe(page);
 
+    expect(await forged(outside)).toBe(true);
     expect(tree).toContain('inline content');
     expect(tree).not.toContain('outside page');
     expect(truncated).toBeUndefined();
@@ -185,29 +184,50 @@ describe('frames of a file app', () => {
         written.document.close();
       }),
     ]);
-    await popup.waitForLoadState('load');
+    try {
+      await popup.waitForLoadState('load');
 
-    const { tree, location } = await observe(popup);
-    await popup.close();
+      const { tree, location } = await observe(popup);
 
-    expect(tree).toContain('popup content');
-    expect(tree).not.toContain(SECRET);
-    // The written document's own URL is the app's page, whatever the browser shows.
-    expect(location).toBe(appUrl());
+      expect(tree).toContain('popup content');
+      expect(tree).not.toContain(SECRET);
+      // The browser shows `about:blank`; the written document is the app page's.
+      expect(location).toBe(appUrl());
+    } finally {
+      await popup.close();
+    }
   });
 
-  for (const [shown, url] of [['the app', appUrl], ['a blank page', () => 'about:blank']] as const) {
-    it(`names the file it read when the browser shows ${shown} after the read`, async () => {
-      const page = await context.newPage();
-      opened = page;
-      await page.goto(secretUrl(), { waitUntil: 'load' });
-      page.url = url;
+  it('names the file it read when the browser shows a blank page after the read', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.goto(secretUrl(), { waitUntil: 'load' });
+    page.url = () => 'about:blank';
 
-      const { tree, location } = await observe(page);
+    const { tree, location } = await observe(page);
 
-      // The location names the file whose text was read, so the harness withholds it.
-      expect(tree).toContain(SECRET);
-      expect(location).toBe(secretUrl());
-    });
-  }
+    // The location names the file whose text was read, so the harness withholds it.
+    expect(tree).toContain(SECRET);
+    expect(location).toBe(secretUrl());
+  });
+
+  it('keeps no read of a file when the browser shows another file after the read', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.goto(secretUrl(), { waitUntil: 'load' });
+    page.url = () => appUrl();
+
+    await expect(observe(page)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+  });
+
+  it('takes the location from the browser when the page names another', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.goto(outsideUrl(), { waitUntil: 'load' });
+
+    const { location } = await observe(page);
+
+    expect(await forged(page.mainFrame())).toBe(true);
+    expect(location).toBe(outsideUrl());
+  });
 });
