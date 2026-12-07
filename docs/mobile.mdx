@@ -722,6 +722,7 @@ attempt's launch. A `stop` that fails is tried one more time when the
 attempt ends.
 
 **`state`** is optional (`DeviceStateProvider`: `{ capture, restore, clear }`).
+Available from `@e2e-dev/mobile` 0.14.0.
 When present, the engine declares the `state` capability on the provider's
 leased devices, enabling `test.setup`, `session.save()`, `{ session }`, and
 `@e2e-dev/core` `saveState()` / `newSession({ state })`. Like `record`, these
