@@ -48,7 +48,7 @@ export type DocumentHost = Pick<Frame, 'evaluateHandle' | 'url'>;
 /** What one capture needs from the surface that owns the generation. */
 export interface CaptureDeps {
   readonly testIdAttribute: string;
-  /** The app's site; a child frame off it stays a boundary node. Undefined (a file app) admits only blank and `srcdoc` frames, and one at an enclosing document. */
+  /** The app's site; a child frame off it stays a boundary node. Undefined (a file app) admits only blank and `srcdoc` frames, and one at the main document. */
   readonly site: string | undefined;
   /** Reserves a disjoint range before the reader can stamp any element, including on timeout. */
   reserveIds(count: number): number;
@@ -60,12 +60,13 @@ export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
   /**
-   * URLs of the enclosing documents, without fragments, where the read and
-   * the browser agreed on them. A frame document at one of them is content
-   * already observed: a blank frame its parent filled with `document.open()`
-   * takes the parent's URL.
+   * The main document's URL without its fragment, when its read and the
+   * browser agreed on it; unset for the main document itself. A frame at it
+   * shows content already observed: a blank frame the page filled with
+   * `document.open()` takes the URL of the page that wrote it. Every other
+   * URL a frame below the main document can name is on the site already.
    */
-  readonly enclosingDocuments?: readonly string[];
+  readonly mainDocument?: string;
   /** Remaining node budget shared across every document of the observation. */
   readonly budget: number;
   /**
@@ -116,7 +117,7 @@ export async function captureDocument(
   host: DocumentHost,
   options: CaptureOptions,
 ): Promise<CapturedDocument> {
-  const { framePath, enclosingDocuments = [], budget, signal } = options;
+  const { framePath, mainDocument, budget, signal } = options;
   const cap = framePath.length === 0 ? DOCUMENT_CAPTURE_TIMEOUT_MS : FRAME_CAPTURE_TIMEOUT_MS;
   const deadline = Math.min(options.deadline, Date.now() + cap);
   const scope = new CaptureScope(deadline, signal);
@@ -133,7 +134,7 @@ export async function captureDocument(
     if (owned) staged.push([id, target]);
   };
   return scope.run(async () => {
-    const captured = await captureInto(deps, scope, stage, host, { framePath, enclosingDocuments, budget, signal });
+    const captured = await captureInto(deps, scope, stage, host, { framePath, mainDocument, budget, signal });
     scope.check();
     for (const [id, target] of staged) {
       deps.commit(id, target);
@@ -149,10 +150,8 @@ async function captureInto(
   scope: CaptureScope,
   stage: (id: string, target: ListedTarget) => void,
   host: DocumentHost,
-  { framePath, enclosingDocuments, budget, signal }: Pick<Required<CaptureOptions>, 'framePath' | 'enclosingDocuments' | 'budget' | 'signal'>,
+  { framePath, mainDocument, budget, signal }: Pick<CaptureOptions, 'framePath' | 'budget' | 'signal'> & { readonly mainDocument: string | undefined },
 ): Promise<CapturedDocument> {
-  // The browser's word on the document, before the read; see `vouched` below.
-  const shown = host.url();
   const captured = await scope.read(() => host.evaluateHandle(readDocumentSemanticsFunction, {
     testIdAttribute: deps.testIdAttribute,
     secureFieldSelector: SECURE_FIELD_SELECTOR,
@@ -188,7 +187,7 @@ async function captureInto(
   })), scope.read(() => captured.evaluate((observation) => observation.href))]);
   const decoded = typeof metadata === 'string'
     // oxlint-disable-next-line e2e/no-unchecked-json -- page-reported metadata, as unchecked as the structured branch; only the ids and nodes alignment below is checked
-    ? JSON.parse(metadata) as Omit<ReturnType<typeof readDocumentSemanticsFunction>, 'elements'>
+    ? JSON.parse(metadata) as Omit<ReturnType<typeof readDocumentSemanticsFunction>, 'elements' | 'href'>
     : metadata;
   const { nodes, ids, truncated: walkTruncated } = decoded;
   // The frame was admitted by the URL it showed before the read, and can
@@ -198,10 +197,14 @@ async function captureInto(
   // another file is a realm of its own the app's page cannot script, so its
   // answer is its own.
   if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
-  if (framePath.length > 0 && !isOnSiteFrame(href, deps.site) && !enclosingDocuments.includes(withoutFragment(href))) throw new OffSiteDocument();
-  // A page can make its own realm answer any URL, so the URL vouches for the
-  // frames below it only when the browser showed the same document too.
-  const vouched = withoutFragment(href) === withoutFragment(shown) ? [...enclosingDocuments, withoutFragment(href)] : enclosingDocuments;
+  if (framePath.length > 0 && !admitsFrame(href, deps.site, mainDocument)) throw new OffSiteDocument();
+  // A page can make its own realm answer any URL, so the main document's
+  // URL admits frames only when the browser shows the same document after
+  // the read. A page that navigates away to make the browser agree loses
+  // the context the frames below are read through.
+  const main = framePath.length > 0
+    ? mainDocument
+    : withoutFragment(href) === withoutFragment(host.url()) ? withoutFragment(href) : undefined;
   if (!Array.isArray(ids) || ids.length !== nodes.length) {
     throw new EngineError('ENGINE_FAILURE', 'observation ids do not align with its nodes', {
       retryable: false,
@@ -233,7 +236,7 @@ async function captureInto(
     // boundary nodes by design, so leaving them out is not truncation.
     // This check spares the read of a frame already off the site; the read
     // checks the document it walked again (`OffSiteDocument`).
-    if (!isOnSiteFrame(frame.url(), deps.site)) continue;
+    if (!admitsFrame(frame.url(), deps.site, main)) continue;
     // A frame whose navigation has not committed shows nothing yet.
     if (!(await scope.read(() => hasReadableDocument(frame, element)))) continue;
     // From here the frame's document is content the model should see: any
@@ -250,7 +253,7 @@ async function captureInto(
     }
     const child = await scope.read(() => captureDocument({ ...deps, commit: stage }, frame, {
       framePath: [...framePath, selector],
-      enclosingDocuments: vouched,
+      ...(main === undefined ? {} : { mainDocument: main }),
       budget: remaining,
       deadline: scope.deadline,
       signal,
@@ -271,6 +274,11 @@ async function captureInto(
     throw new EngineError('NODE_STALE', 'observation produced no nodes', { retryable: true });
   }
   return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated, href };
+}
+
+/** True when a frame document is the app's own: on its site, or the main document again (see `CaptureOptions.mainDocument`). */
+function admitsFrame(url: string, site: string | undefined, mainDocument: string | undefined): boolean {
+  return isOnSiteFrame(url, site) || (mainDocument !== undefined && withoutFragment(url) === mainDocument);
 }
 
 /** A URL without its fragment, which never changes the document it names. */

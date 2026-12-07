@@ -1,6 +1,6 @@
 /**
  * A file app's observation admits a child frame only while its document is
- * blank, `srcdoc`, or one an enclosing document already showed, and holds
+ * blank, `srcdoc`, or the app's page again (written by it), and holds
  * that bound for the document the reader walked, not the URL the frame
  * showed before the read.
  */
@@ -71,7 +71,7 @@ async function openFileApp(): Promise<Page> {
   return page;
 }
 
-/** Observes a file app: with no site, a frame is its own only when blank, `srcdoc`, or an enclosing document. */
+/** Observes a file app: with no site, a frame is its own only when blank, `srcdoc`, or at the app's page. */
 async function observe(page: Page) {
   const { snapshot, generation } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', site: undefined }, operation, undefined);
   const refs = generation.size;
