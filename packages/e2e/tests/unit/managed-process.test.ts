@@ -642,20 +642,22 @@ describe('ManagedProcess stall diagnostics', () => {
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
   });
 
-  it('matches a command.env value whole when it holds the marker text of a secret the run shares', async () => {
-    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: 'shared-deploy-key-7731' }]]));
+  it('matches a command.env value whole when it holds the marker text of a secret the run shares, and still redacts that secret', async () => {
+    const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
+    fs.writeFileSync(path.join(dir, 'key.pem'), key);
+    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
     try {
       const app = new ManagedProcess(
         'service "compose"',
-        stalled(`process.stdout.write('token=' + process.env.TOKEN + '\\n'); setInterval(() => {}, 1000);`, {
-          log,
-          env: { TOKEN: 'prefix-4410 <secret:deployKey> suffix-9921' },
-        }),
+        stalled(
+          `process.stdout.write('token=' + process.env.TOKEN + '\\n' + require('node:fs').readFileSync('key.pem', 'utf8') + '\\n'); setInterval(() => {}, 1000);`,
+          { log, env: { TOKEN: 'prefix-4410 <secret:deployKey> suffix-9921' } },
+        ),
         dir,
         { waitForExit: true },
       );
-      const failure = await failureOf(app, 'token=');
-      expect(failure.message.split('\n').slice(2)).toEqual(['  token=<secret:TOKEN>']);
+      const failure = await failureOf(app, 'END PRIVATE KEY');
+      expect(failure.message.split('\n').slice(2)).toEqual(['  token=<secret:TOKEN>', '  <secret:deployKey>']);
     } finally {
       withdraw();
     }

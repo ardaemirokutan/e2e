@@ -31,6 +31,8 @@ const OUTPUT_WINDOW_LINES = 20;
 const OUTPUT_WINDOW_BYTES = 4_096;
 /** How much of each end of a long log the quote reads; a log within twice this is read whole. */
 const OUTPUT_SCAN_BYTES = 1_048_576;
+/** What a read that has ended is looked past as: a noncharacter, which no value is spelled with, so no occurrence runs into it. */
+const ENDED = '\uffff';
 /** Room for a terminal sequence a read starts inside, which stripping no longer recognizes, so it stays as text; an OSC payload runs on to its terminator. */
 const CUT_SEQUENCE_SLACK = 1_024;
 /** How much of the log one read takes in as the quote streams through it. */
@@ -384,14 +386,14 @@ export class ManagedProcess {
     try {
       fd = fs.openSync(this.logPath(), 'r');
       const end = fs.fstatSync(fd).size;
-      const ledger = this.quoteLedger();
+      const ledgers = this.quoteLedgers();
       const quote = new OutputQuote();
       if (end - offset <= OUTPUT_SCAN_BYTES * 2) {
-        readQuoted(fd, offset, end, ledger, quote, 'whole');
+        readQuoted(fd, offset, end, ledgers, quote, 'whole');
       } else {
-        readQuoted(fd, offset, offset + OUTPUT_SCAN_BYTES, ledger, quote, 'head');
+        readQuoted(fd, offset, offset + OUTPUT_SCAN_BYTES, ledgers, quote, 'head');
         quote.skip();
-        readQuoted(fd, end - OUTPUT_SCAN_BYTES, end, ledger, quote, 'tail');
+        readQuoted(fd, end - OUTPUT_SCAN_BYTES, end, ledgers, quote, 'tail');
       }
       return quote.finish();
     } catch {
@@ -402,16 +404,15 @@ export class ManagedProcess {
   }
 
   /**
-   * What the quote redacts with: the command's own values, and every secret
-   * the process knows, since the quote's indentation keeps a later pass from
-   * matching one that spans lines. A ledger leaves the markers of the names
-   * it knows as they are, so a command value that holds marker text is
-   * matched by its own values alone, which is all such a value can be
-   * matched whole by.
+   * What the quote redacts with, in order: the command's own values, then
+   * every secret the process knows, since the quote's indentation keeps a
+   * later pass from matching one that spans lines. A ledger leaves the
+   * markers of the names it knows as they are, so the command's values go
+   * first, on their own: one that holds another secret's marker text is
+   * still matched whole.
    */
-  private quoteLedger(): SecretLedger {
-    if (this.envSecrets.some(([, value]) => value.includes('<secret:'))) return new SecretLedger(this.envSecrets);
-    return new SecretLedger([...this.envSecrets, ...processSecrets.entries()], processSecretsBeside);
+  private quoteLedgers(): readonly SecretLedger[] {
+    return [new SecretLedger(this.envSecrets), new SecretLedger(processSecrets.entries(), processSecretsBeside)];
   }
 
   private logPath(): string {
@@ -504,25 +505,28 @@ export class ManagedProcess {
  * before it may still run, so redaction starts past its reach
  * (`alignedStart`).
  */
-function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, quote: OutputQuote, part: 'whole' | 'head' | 'tail'): void {
+function readQuoted(fd: number, from: number, to: number, ledgers: readonly SecretLedger[], quote: OutputQuote, part: 'whole' | 'head' | 'tail'): void {
   const decoder = new StringDecoder('utf8');
   const lines = new StrippedLines();
-  const redactor = new StreamRedactor(ledger);
+  // Each ledger's redactor takes what the one before it released.
+  const redactors = ledgers.map((ledger) => new StreamRedactor(ledger));
+  const redact = (text: string): string => redactors.reduce((piece, redactor) => redactor.push(piece), text);
+  const flush = (): string => redactors.reduce((piece, redactor) => redactor.push(piece) + redactor.flush(), '');
   // The tail's text until it is aligned; undefined once redaction has started.
   let unaligned: string | undefined = part === 'tail' ? '' : undefined;
-  const take = (text: string): void => {
+  const take = (text: string, ended = false): void => {
     if (unaligned === undefined) {
-      quote.push(redactor.push(text));
+      quote.push(redact(text));
       return;
     }
     unaligned += text;
-    const start = alignedStart(ledger, unaligned);
+    const start = alignedStart(ledgers, unaligned, ended);
     if (start === undefined) return;
     // Starting on a line of its own, the text has already ended the line the gap fell in.
     if (unaligned[start - 1] === '\n') quote.push('\n');
     const aligned = unaligned.slice(start);
     unaligned = undefined;
-    quote.push(redactor.push(aligned));
+    quote.push(redact(aligned));
   };
   const buffer = Buffer.alloc(Math.max(Math.min(READ_CHUNK_BYTES, to - from), 0));
   for (let at = from; at < to; ) {
@@ -532,36 +536,63 @@ function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, 
     take(lines.push(decoder.write(buffer.subarray(0, read))));
   }
   if (part === 'head') return;
-  take(lines.end(decoder.end()));
-  if (unaligned === undefined) quote.push(redactor.flush());
+  take(lines.end(decoder.end()), true);
+  if (unaligned === undefined) quote.push(flush());
 }
 
 /**
- * Where text read from partway into the log can start to be redacted. The
- * line the read began inside is never quoted, so with no value that spans
- * lines the cut is right after its end. Otherwise an occurrence that
- * started before the read runs on at most `maxFormLength` characters, past
- * any deeper indentation of a continued string (`reachFrom`), plus whatever
- * the read cut into that stripping no longer recognizes (part of a terminal
- * sequence, through its terminator however long, or half a character): the
- * cut is the earliest past that which no
- * occurrence runs across (`holdFrom` of a prefix holds whatever follows
- * it), wherever lines break. Undefined until there is enough text to tell.
+ * Where text read from partway into the log can start to be redacted: the
+ * earliest cut every ledger can start at (`alignedFor`), found by moving it
+ * on until none moves it further. Undefined until there is enough text to
+ * tell.
  */
-function alignedStart(ledger: SecretLedger, text: string): number | undefined {
+function alignedStart(ledgers: readonly SecretLedger[], text: string, ended: boolean): number | undefined {
+  let cut = 0;
+  for (;;) {
+    let next: number | undefined = cut;
+    for (const ledger of ledgers) {
+      next = alignedFor(ledger, text, next, ended);
+      if (next === undefined) return undefined;
+    }
+    if (next === cut) return cut;
+    cut = next;
+  }
+}
+
+/**
+ * The earliest cut at or past `from` where `ledger` can start redacting text
+ * read from partway into the log. The line the read began inside is never
+ * quoted, so with no value that spans lines the cut is a line start past it.
+ * Otherwise an occurrence that started before the read runs on at most
+ * `maxFormLength` characters, past any deeper indentation of a continued
+ * string (`reachFrom`), plus whatever the read cut into that stripping no
+ * longer recognizes (part of a terminal sequence, through its terminator
+ * however long, or half a character): the cut is the earliest past that
+ * which no occurrence runs across (`holdFrom` of a prefix holds whatever
+ * follows it), wherever lines break. Once the read has `ended`, nothing
+ * follows the text, so it is looked past as `ENDED`.
+ */
+function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boolean): number | undefined {
   const firstLine = text.indexOf('\n');
-  if (firstLine === -1) return undefined;
-  if (!ledger.spansLines) return firstLine + 1;
+  if (firstLine === -1) return ended ? text.length : undefined;
+  if (!ledger.spansLines) {
+    if (from <= firstLine + 1 || text[from - 1] === '\n') return Math.max(from, firstLine + 1);
+    const lineEnd = text.indexOf('\n', from);
+    if (lineEnd !== -1) return lineEnd + 1;
+    return ended ? text.length : undefined;
+  }
   // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator: a payload holds no line break.
   const lineZero = text.slice(0, firstLine);
   const cutSequence = Math.max(CUT_SEQUENCE_SLACK, lineZero.indexOf('\u0007') + 1, lineZero.indexOf('\u001b\\') + 2);
   const reach = ledger.maxFormLength;
-  const least = ledger.reachFrom(text, reach + cutSequence);
+  const least = Math.max(from, ledger.reachFrom(text, reach + cutSequence));
+  if (ended && least >= text.length) return text.length;
+  const seen = ended ? text + ENDED.repeat(reach) : text;
   for (let span = Math.max(reach - 1, 1); ; span *= 2) {
     const end = least + span;
-    const cut = ledger.holdFrom(text.slice(0, end));
-    if (cut >= least) return cut;
-    if (end >= text.length) return undefined;
+    const cut = ledger.holdFrom(seen.slice(0, end));
+    if (cut >= least) return Math.min(cut, text.length);
+    if (end >= seen.length) return undefined;
   }
 }
 
