@@ -52,19 +52,13 @@ export async function gzipToBase64(
   maxCompressedBytes = MAX_STATE_COMPRESSED_BYTES,
 ): Promise<string> {
   if (data.length > maxUncompressedBytes) {
-    throw new EngineError(
-      'ENGINE_FAILURE',
-      `${label} exceeds the ${Math.floor(maxUncompressedBytes / (1024 * 1024))} MiB session state limit`,
-      { retryable: false },
-    );
+    throw new EngineError('ENGINE_FAILURE', `${label} exceeds the session state limit`, { retryable: false });
   }
   const compressed = await gzipAsync(data);
   if (compressed.length > maxCompressedBytes) {
-    throw new EngineError(
-      'ENGINE_FAILURE',
-      `${label} exceeds the ${Math.floor(maxCompressedBytes / (1024 * 1024))} MiB compressed session state limit`,
-      { retryable: false },
-    );
+    throw new EngineError('ENGINE_FAILURE', `${label} exceeds the compressed session state limit`, {
+      retryable: false,
+    });
   }
   return compressed.toString('base64');
 }
@@ -76,6 +70,9 @@ export async function gunzipFromBase64(
   maxUncompressedBytes = MAX_STATE_UNCOMPRESSED_BYTES,
   maxCompressedBytes = MAX_STATE_COMPRESSED_BYTES,
 ): Promise<Buffer> {
+  if (maxUncompressedBytes <= 0) {
+    throw invalidState(`${label} exceeds the session state limit`);
+  }
   if (encoded.length > Math.ceil(maxCompressedBytes / 3) * 4) {
     throw invalidState(`${label} exceeds the compressed session state limit`);
   }

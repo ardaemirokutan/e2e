@@ -14,6 +14,7 @@ import {
   isValidGroupId,
   isValidSqliteDatabase,
   MAX_STATE_COMPRESSED_BYTES,
+  MAX_STATE_UNCOMPRESSED_BYTES,
   MOBILE_STATE_FORMAT,
   MOBILE_STATE_VERSION,
 } from './codec.ts';
@@ -88,14 +89,39 @@ function assertIosSimulator(context: MobileStateContext, runner: StateCommandRun
   }
 }
 
+function totalIosEncodedLength(data: IosAppStateData): number {
+  return (
+    data.containerArchiveGz.length +
+    (data.keychainDbGz?.length ?? 0) +
+    Object.values(data.preferences ?? {}).reduce((sum, v) => sum + v.length, 0) +
+    Object.values(data.appGroups ?? {}).reduce((sum, v) => sum + v.length, 0) +
+    Object.values(data.appGroupPreferences ?? {}).reduce(
+      (sum, group) => sum + Object.values(group).reduce((inner, v) => inner + v.length, 0),
+      0,
+    )
+  );
+}
+
 /** Captures the persisted app state of a local iOS simulator. */
 export async function captureIosState(
   context: MobileStateContext,
   runner: StateCommandRunner,
   signal: AbortSignal,
+  limits?: { readonly maxUncompressedBytes?: number; readonly maxCompressedBytes?: number },
 ): Promise<EngineState> {
   assertIosSimulator(context, runner);
   const execOpts: CommandExecOptions = { env: context.env, signal };
+  const maxUncompressed = limits?.maxUncompressedBytes ?? MAX_STATE_UNCOMPRESSED_BYTES;
+  const maxCompressed = limits?.maxCompressedBytes ?? MAX_STATE_COMPRESSED_BYTES;
+  let remainingUncompressed = maxUncompressed;
+  const consumeUncompressed = (bytes: number): void => {
+    remainingUncompressed -= bytes;
+    if (remainingUncompressed < 0) {
+      throw new EngineError('ENGINE_FAILURE', 'iOS session state exceeds the session state limit', {
+        retryable: false,
+      });
+    }
+  };
   const dataDir = await resolveIosDataContainer(context.deviceId, context.appId, runner, execOpts, false);
   context.onCaptureStart?.();
   const groups = await resolveIosAppGroups(context.deviceId, context.appId, runner, execOpts);
@@ -113,6 +139,9 @@ export async function captureIosState(
   const containerArchiveGz = await packDirectory(dataDir, {
     exclude: IOS_DATA_EXCLUDES,
     snapshotSqlite,
+    maxUncompressedBytes: remainingUncompressed,
+    maxCompressedBytes: maxCompressed,
+    onUncompressedBytes: consumeUncompressed,
   });
 
   // Read live NSUserDefaults through cfprefsd by exact sandboxed plist path (no cfprefsd restart needed).
@@ -122,6 +151,11 @@ export async function captureIosState(
     `${context.appId}.plist`,
     runner,
     execOpts,
+    {
+      maxUncompressedBytes: remainingUncompressed,
+      maxCompressedBytes: maxCompressed,
+      onUncompressedBytes: consumeUncompressed,
+    },
   );
 
   const appGroups: Record<string, string> = {};
@@ -131,6 +165,9 @@ export async function captureIosState(
     appGroups[groupId] = await packDirectory(groupDir, {
       exclude: IOS_GROUP_EXCLUDES,
       snapshotSqlite,
+      maxUncompressedBytes: remainingUncompressed,
+      maxCompressedBytes: maxCompressed,
+      onUncompressedBytes: consumeUncompressed,
     });
     const groupPrefs = await exportIosContainerPreferences(
       context.deviceId,
@@ -138,11 +175,20 @@ export async function captureIosState(
       `${groupId}.plist`,
       runner,
       execOpts,
+      {
+        maxUncompressedBytes: remainingUncompressed,
+        maxCompressedBytes: maxCompressed,
+        onUncompressedBytes: consumeUncompressed,
+      },
     );
     if (groupPrefs !== undefined) appGroupPreferences[groupId] = groupPrefs;
   }
 
-  const keychainDbGz = await captureIosKeychain(context.deviceId, dataDir, runner, execOpts);
+  const keychainDbGz = await captureIosKeychain(context.deviceId, dataDir, runner, execOpts, {
+    maxUncompressedBytes: remainingUncompressed,
+    maxCompressedBytes: maxCompressed,
+    onUncompressedBytes: consumeUncompressed,
+  });
 
   const data: IosAppStateData = {
     platform: 'ios',
@@ -153,21 +199,10 @@ export async function captureIosState(
     ...(Object.keys(appGroupPreferences).length === 0 ? {} : { appGroupPreferences }),
     ...(keychainDbGz === undefined ? {} : { keychainDbGz }),
   };
-  const totalEncodedLength =
-    containerArchiveGz.length +
-    (keychainDbGz?.length ?? 0) +
-    Object.values(preferences ?? {}).reduce((sum, v) => sum + v.length, 0) +
-    Object.values(appGroups).reduce((sum, v) => sum + v.length, 0) +
-    Object.values(appGroupPreferences).reduce(
-      (sum, group) => sum + Object.values(group).reduce((inner, v) => inner + v.length, 0),
-      0,
-    );
-  if (totalEncodedLength > Math.ceil(MAX_STATE_COMPRESSED_BYTES / 3) * 4) {
-    throw new EngineError(
-      'ENGINE_FAILURE',
-      `iOS session state exceeds the ${Math.floor(MAX_STATE_COMPRESSED_BYTES / (1024 * 1024))} MiB compressed session state limit`,
-      { retryable: false },
-    );
+  if (totalIosEncodedLength(data) > Math.ceil(maxCompressed / 3) * 4) {
+    throw new EngineError('ENGINE_FAILURE', 'iOS session state exceeds the compressed session state limit', {
+      retryable: false,
+    });
   }
   return { format: MOBILE_STATE_FORMAT, version: MOBILE_STATE_VERSION, data };
 }
@@ -178,37 +213,67 @@ export async function restoreIosState(
   context: MobileStateContext,
   runner: StateCommandRunner,
   signal: AbortSignal,
+  limits?: { readonly maxUncompressedBytes?: number; readonly maxCompressedBytes?: number },
 ): Promise<void> {
   assertIosSimulator(context, runner);
   const execOpts: CommandExecOptions = { env: context.env, signal };
+  const maxUncompressed = limits?.maxUncompressedBytes ?? MAX_STATE_UNCOMPRESSED_BYTES;
+  const maxCompressed = limits?.maxCompressedBytes ?? MAX_STATE_COMPRESSED_BYTES;
 
-  // Validate and decode every payload before mutating the simulator.
+  if (totalIosEncodedLength(data) > Math.ceil(maxCompressed / 3) * 4) {
+    throw invalidState('iOS session state exceeds the compressed session state limit');
+  }
+
+  // Validate and decode every payload within one cumulative uncompressed budget before mutating the simulator.
+  let remainingUncompressed = maxUncompressed;
   const containerTar = await parseTarArchive(data.containerArchiveGz, {
     protectedPaths: IOS_DATA_PROTECTED,
     requireDirs: IOS_REQUIRED_DIRS,
+    maxUncompressedBytes: remainingUncompressed,
+    maxCompressedBytes: maxCompressed,
   });
-  const parsedPreferences = await decodePlistMap(data.preferences, 'iOS preferences');
+  remainingUncompressed -= containerTar.length;
+  const parsedPreferences = await decodePlistMap(
+    data.preferences,
+    'iOS preferences',
+    remainingUncompressed,
+    maxCompressed,
+  );
+  for (const buf of parsedPreferences.values()) remainingUncompressed -= buf.length;
   const parsedGroups = new Map<string, Buffer>();
   if (data.appGroups !== undefined) {
     for (const [groupId, archiveGz] of Object.entries(data.appGroups)) {
-      parsedGroups.set(
-        groupId,
-        await parseTarArchive(archiveGz, {
-          protectedPaths: IOS_GROUP_PROTECTED,
-          requireDirs: IOS_REQUIRED_DIRS,
-        }),
-      );
+      const groupTar = await parseTarArchive(archiveGz, {
+        protectedPaths: IOS_GROUP_PROTECTED,
+        requireDirs: IOS_REQUIRED_DIRS,
+        maxUncompressedBytes: remainingUncompressed,
+        maxCompressedBytes: maxCompressed,
+      });
+      remainingUncompressed -= groupTar.length;
+      parsedGroups.set(groupId, groupTar);
     }
   }
   const parsedGroupPrefs = new Map<string, Map<string, Buffer>>();
   if (data.appGroupPreferences !== undefined) {
     for (const [groupId, prefsMap] of Object.entries(data.appGroupPreferences)) {
-      parsedGroupPrefs.set(groupId, await decodePlistMap(prefsMap, `iOS App Group preferences (${groupId})`));
+      const decodedGroupPrefs = await decodePlistMap(
+        prefsMap,
+        `iOS App Group preferences (${groupId})`,
+        remainingUncompressed,
+        maxCompressed,
+      );
+      for (const buf of decodedGroupPrefs.values()) remainingUncompressed -= buf.length;
+      parsedGroupPrefs.set(groupId, decodedGroupPrefs);
     }
   }
   let keychainDb: Buffer | undefined;
   if (data.keychainDbGz !== undefined) {
-    keychainDb = await gunzipFromBase64(data.keychainDbGz, 'iOS simulator keychain');
+    keychainDb = await gunzipFromBase64(
+      data.keychainDbGz,
+      'iOS simulator keychain',
+      remainingUncompressed,
+      maxCompressed,
+    );
     if (!isValidSqliteDatabase(keychainDb)) {
       throw invalidState('iOS simulator keychain snapshot is not a valid SQLite database');
     }

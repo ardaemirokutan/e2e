@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { EngineState } from '@e2e-dev/core/engine';
 import { parseTarArchive } from '../../src/state/archive.ts';
 import { SQLITE_HEADER } from '../../src/state/codec.ts';
+import { captureIosState, restoreIosState, type IosAppStateData } from '../../src/state/ios.ts';
 import {
   bootStateHarness,
   cleanupTempDirs,
@@ -212,5 +213,57 @@ describe('iOS simulator state capture and restore', () => {
 
     const hMissing = await bootStateHarness({ platform: 'ios', bundleId: 'com.example.missing', runner: empty.runner });
     await expect(hMissing.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
+  });
+
+  it('enforces cumulative compressed and uncompressed limits across iOS capture and restore payloads', async () => {
+    const groupId = 'group.com.example.shared';
+    const sim = makeSimulatorLayout('UDID-LIM', 'APP-LIM', groupId);
+    writeFileSync(path.join(sim.dataDir, 'Documents', 'a.bin'), Buffer.alloc(600, 0x41));
+    writeFileSync(path.join(sim.groupDir!, 'b.bin'), Buffer.alloc(600, 0x42));
+    const plist = `<?xml version="1.0"?><plist version="1.0"><dict><key>k</key><string>${'v'.repeat(400)}</string></dict></plist>`;
+    const defaults = new Map([['com.example.app.plist', plist]]);
+    const { runner, calls } = createIosRunner(
+      new Map([['UDID-LIM', { dataDir: sim.dataDir, groups: new Map([[groupId, sim.groupDir!]]), defaults }]]),
+    );
+    const context = {
+      platform: 'ios' as const,
+      deviceId: 'UDID-LIM',
+      appId: 'com.example.app',
+      env: {},
+      operation: operation(),
+    };
+    const signal = new AbortController().signal;
+
+    // Capture succeeds when limits exceed the combined payloads.
+    const captured = await captureIosState(context, runner, signal);
+    const data = captured.data as IosAppStateData;
+
+    // Capture rejects when container + App Group + preferences together exceed the cumulative uncompressed cap.
+    await expect(
+      captureIosState(context, runner, signal, { maxUncompressedBytes: 1300 }),
+    ).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+
+    // Capture rejects when container + App Group + preferences together exceed the cumulative compressed cap,
+    // even though each individual payload is below it.
+    const maxSingleEncoded = Math.max(
+      data.containerArchiveGz.length,
+      data.appGroups![groupId]!.length,
+      data.preferences!['com.example.app.plist']!.length,
+    );
+    const aggregateCompressedLimit = Math.ceil((maxSingleEncoded * 3) / 4) + 16;
+    await expect(
+      captureIosState(context, runner, signal, { maxCompressedBytes: aggregateCompressedLimit }),
+    ).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+
+    // Restore rejects before mutating when combined payloads exceed either cumulative limit.
+    const callsBefore = calls.length;
+    await expect(
+      restoreIosState(data, context, runner, signal, { maxCompressedBytes: aggregateCompressedLimit }),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    const containerTarBytes = (await parseTarArchive(data.containerArchiveGz)).length;
+    await expect(
+      restoreIosState(data, context, runner, signal, { maxUncompressedBytes: containerTarBytes + 64 }),
+    ).rejects.toMatchObject({ code: 'INVALID_STATE' });
+    expect(calls.slice(callsBefore).some((c) => c.includes('terminate'))).toBe(false);
   });
 });

@@ -38,6 +38,7 @@ export interface PackDirectoryOptions {
   readonly snapshotSqlite?: SqliteSnapshotter;
   readonly maxUncompressedBytes?: number;
   readonly maxCompressedBytes?: number;
+  readonly onUncompressedBytes?: (bytes: number) => void;
 }
 
 /** Options for validating a tar.gz snapshot before mutating a container or device. */
@@ -256,6 +257,7 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
   );
 
   const gz = await readStreamToBuffer(stream, maxCompressed, 'app data container');
+  options.onUncompressedBytes?.(accountedBytes);
   return gz.toString('base64');
 }
 

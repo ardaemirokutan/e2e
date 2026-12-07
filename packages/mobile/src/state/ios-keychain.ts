@@ -8,7 +8,7 @@ import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } f
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/engine';
-import { gzipToBase64, MAX_STATE_UNCOMPRESSED_BYTES } from './codec.ts';
+import { gzipToBase64, MAX_STATE_COMPRESSED_BYTES, MAX_STATE_UNCOMPRESSED_BYTES } from './codec.ts';
 import type { CommandExecOptions, StateCommandRunner } from './runner.ts';
 
 /** Derives the simulator's `data/` root from the app container path so custom CoreSimulator device sets work too. */
@@ -30,10 +30,17 @@ export async function captureIosKeychain(
   containerPath: string,
   runner: StateCommandRunner,
   options: CommandExecOptions,
+  limits?: {
+    readonly maxUncompressedBytes?: number;
+    readonly maxCompressedBytes?: number;
+    readonly onUncompressedBytes?: (bytes: number) => void;
+  },
 ): Promise<string | undefined> {
   const keychainPath = simulatorKeychainPath(containerPath, udid);
   if (!existsSync(keychainPath)) return undefined;
-  const backup = await runner.backupSqlite(keychainPath, { ...options, maxBytes: MAX_STATE_UNCOMPRESSED_BYTES });
+  const maxUncompressed = limits?.maxUncompressedBytes ?? MAX_STATE_UNCOMPRESSED_BYTES;
+  const maxCompressed = limits?.maxCompressedBytes ?? MAX_STATE_COMPRESSED_BYTES;
+  const backup = await runner.backupSqlite(keychainPath, { ...options, maxBytes: Math.max(0, maxUncompressed) });
   if (backup === undefined) {
     throw new EngineError(
       'ENGINE_FAILURE',
@@ -41,7 +48,9 @@ export async function captureIosKeychain(
       { retryable: false },
     );
   }
-  return gzipToBase64(backup, 'iOS simulator keychain');
+  const encoded = await gzipToBase64(backup, 'iOS simulator keychain', maxUncompressed, maxCompressed);
+  limits?.onUncompressedBytes?.(backup.length);
+  return encoded;
 }
 
 /** Atomically replaces the simulator keychain DB and restarts `securityd`, or resets it when absent from the snapshot. */

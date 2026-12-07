@@ -7,7 +7,14 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, realpathSync } from 'node
 import path from 'node:path';
 import { EngineError } from '@e2e-dev/core/engine';
 import { invalidState } from '../support.ts';
-import { gunzipFromBase64, gzipToBase64, isEnoent, isValidPlistName } from './codec.ts';
+import {
+  gunzipFromBase64,
+  gzipToBase64,
+  isEnoent,
+  isValidPlistName,
+  MAX_STATE_COMPRESSED_BYTES,
+  MAX_STATE_UNCOMPRESSED_BYTES,
+} from './codec.ts';
 import type { CommandExecOptions, StateCommandRunner } from './runner.ts';
 
 const EMPTY_PLIST = /<dict\s*\/>\s*<\/plist>/;
@@ -101,15 +108,20 @@ export async function validatePlistMap(
   }
 }
 
-/** Decompresses a serialized filename -> base64-gzipped plist map. */
+/** Decompresses a serialized filename -> base64-gzipped plist map within a cumulative uncompressed byte limit. */
 export async function decodePlistMap(
   raw: Readonly<Record<string, string>> | undefined,
   label: string,
+  maxUncompressedBytes = MAX_STATE_UNCOMPRESSED_BYTES,
+  maxCompressedBytes = MAX_STATE_COMPRESSED_BYTES,
 ): Promise<Map<string, Buffer>> {
   const result = new Map<string, Buffer>();
   if (raw === undefined) return result;
+  let remaining = maxUncompressedBytes;
   for (const [name, encoded] of Object.entries(raw)) {
-    result.set(name, await gunzipFromBase64(encoded, `${label} (${name})`));
+    const decoded = await gunzipFromBase64(encoded, `${label} (${name})`, remaining, maxCompressedBytes);
+    remaining -= decoded.length;
+    result.set(name, decoded);
   }
   return result;
 }
@@ -121,15 +133,27 @@ export async function exportIosContainerPreferences(
   primaryPlistName: string,
   runner: StateCommandRunner,
   options: CommandExecOptions,
+  limits?: {
+    readonly maxUncompressedBytes?: number;
+    readonly maxCompressedBytes?: number;
+    readonly onUncompressedBytes?: (bytes: number) => void;
+  },
 ): Promise<Record<string, string> | undefined> {
   const resolved = resolveSafeIosPrefsDir(containerDir);
   if (resolved === undefined) return undefined;
   const names = listContainerPlists(containerDir, primaryPlistName);
   const exported: Record<string, string> = {};
+  let remaining = limits?.maxUncompressedBytes ?? MAX_STATE_UNCOMPRESSED_BYTES;
+  const maxCompressed = limits?.maxCompressedBytes ?? MAX_STATE_COMPRESSED_BYTES;
+  let exportedBytes = 0;
   for (const name of names) {
     const plistPath = path.join(resolved.prefsDir, name);
     if (!isSafeIosPlistFile(plistPath)) continue;
-    const result = await runner.execBuffer('xcrun', ['simctl', 'spawn', udid, 'defaults', 'export', plistPath, '-'], options);
+    const result = await runner.execBuffer(
+      'xcrun',
+      ['simctl', 'spawn', udid, 'defaults', 'export', plistPath, '-'],
+      { ...options, maxBytes: Math.max(1024, remaining) },
+    );
     if (result.exitCode !== 0) {
       const detail = result.stderr.trim();
       if (/does not exist|not found/i.test(detail)) continue;
@@ -140,8 +164,11 @@ export async function exportIosContainerPreferences(
       );
     }
     if (result.stdout.length === 0 || EMPTY_PLIST.test(result.stdout.toString('utf8'))) continue;
-    exported[name] = await gzipToBase64(result.stdout, `iOS preferences (${name})`);
+    exported[name] = await gzipToBase64(result.stdout, `iOS preferences (${name})`, remaining, maxCompressed);
+    remaining -= result.stdout.length;
+    exportedBytes += result.stdout.length;
   }
+  limits?.onUncompressedBytes?.(exportedBytes);
   return Object.keys(exported).length === 0 ? undefined : exported;
 }
 
