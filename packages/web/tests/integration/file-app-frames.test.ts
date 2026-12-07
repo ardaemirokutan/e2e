@@ -126,17 +126,17 @@ describe('frames of a file app', () => {
     expect(truncated).toBeUndefined();
   });
 
-  it('reads a frame the page wrote after the page moved to a fragment', async () => {
-    const page = await openFileApp();
-    await page.evaluate(() => {
-      location.hash = 'details';
+  for (const [moved, move] of [['a fragment', '#details'], ['another query', '?tab=2']] as const) {
+    it(`reads a frame the page wrote after the page moved to ${moved}`, async () => {
+      const page = await openFileApp();
+      await page.evaluate((url) => history.replaceState(null, '', url), move);
+
+      const { tree } = await observe(page);
+
+      // The written frame keeps the URL it was written at: the same file.
+      expect(tree).toContain('written content');
     });
-
-    const { tree } = await observe(page);
-
-    // The written frame keeps the URL without the fragment: the same document.
-    expect(tree).toContain('written content');
-  });
+  }
 
   it('leaves out a frame that was blank when checked and on another local file when read', async () => {
     const page = await openFileApp();

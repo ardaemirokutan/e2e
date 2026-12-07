@@ -60,9 +60,9 @@ export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
   /**
-   * The main document's location without its fragment; unset when reading
-   * the main document itself. A frame the page filled with `document.open()`
-   * has this URL, and its content is the page's own.
+   * The document the main document's location names (`documentOf`); unset
+   * when reading the main document itself. A frame the page filled with
+   * `document.open()` has this URL, and its content is the page's own.
    */
   readonly mainDocument?: string;
   /** Remaining node budget shared across every document of the observation. */
@@ -191,7 +191,7 @@ async function captureInto(
   if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
   // Decided before anything else is read, while the browser still shows the document read.
   const location = framePath.length === 0 ? observedLocation(href, host.url(), deps.site) : href;
-  const main = mainDocument ?? withoutFragment(location);
+  const main = mainDocument ?? documentOf(location);
   // A frame can navigate between the check on its URL and its read: it stays
   // in only if the document read and the browser's URL after it are both the app's.
   if (framePath.length > 0 && !(admitsFrame(href, deps.site, main) && admitsFrame(host.url(), deps.site, main))) {
@@ -275,20 +275,24 @@ async function captureInto(
  * the read cannot say which one it walked.
  */
 function observedLocation(href: string, shown: string, site: string | undefined): string {
-  if (site !== undefined || !href.startsWith('file:') || withoutFragment(href) === withoutFragment(shown)) return shown;
+  if (site !== undefined || !href.startsWith('file:') || documentOf(href) === documentOf(shown)) return shown;
   if (shown.startsWith('file:')) throw new EngineError('NODE_STALE', 'the page moved to another file while it was read', { retryable: true });
   return href;
 }
 
 /** True when a frame document is the app's own: on its site, or the main document again (see `CaptureOptions.mainDocument`). */
 function admitsFrame(url: string, site: string | undefined, mainDocument: string): boolean {
-  return isOnSiteFrame(url, site) || withoutFragment(url) === mainDocument;
+  return isOnSiteFrame(url, site) || documentOf(url) === mainDocument;
 }
 
-/** A URL without its fragment, which never changes the document it names. */
-function withoutFragment(url: string): string {
-  const hash = url.indexOf('#');
-  return hash === -1 ? url : url.slice(0, hash);
+/**
+ * The part of a URL that names its document: without the fragment, and for a
+ * local file without the query too, since a file app's bound judges the
+ * file's path alone and the page can change its query without a navigation.
+ */
+function documentOf(url: string): string {
+  const end = url.search(url.startsWith('file:') ? /[?#]/ : /#/);
+  return end === -1 ? url : url.slice(0, end);
 }
 
 /**
