@@ -117,7 +117,7 @@ describe('archive validation and extraction', () => {
     const emptyGz = await packDirectory(emptyGroup, {
       exclude: new Set(['.com.apple.mobile_container_manager.metadata.plist']),
     });
-    const emptyTar = await parseTarArchive(emptyGz);
+    const emptyTar = await parseTarArchive(emptyGz, { maxUncompressedBytes: 0 });
     expect(emptyTar.length).toBe(0);
 
     // Top-level `@notes` filename must be archived as a regular file, not opened as a tar archive.

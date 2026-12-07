@@ -187,12 +187,21 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
       const rel = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
       if (matchesPrefix(rel, excludeKeys, true)) continue;
       const abs = path.join(dirAbs, entry.name);
-      if (entry.isSymbolicLink()) continue;
-      if (entry.isDirectory()) {
+      // Re-stat without following symlinks immediately before descent/read so an entry swapped
+      // during an earlier awaited SQLite backup cannot pull external host files into the archive.
+      const freshStat = lstatOrUndefined(abs);
+      if (freshStat === undefined || freshStat.isSymbolicLink()) continue;
+      if (freshStat.isDirectory()) {
+        try {
+          const canonicalChild = realpathSync.native(abs);
+          if (canonicalChild !== canonicalRoot && !canonicalChild.startsWith(`${canonicalRoot}${path.sep}`)) continue;
+        } catch {
+          continue;
+        }
         await visit(abs, rel);
         continue;
       }
-      if (!entry.isFile()) continue;
+      if (!freshStat.isFile()) continue;
       if (options.snapshotSqlite !== undefined && isSqliteFile(abs)) {
         const backup = await options.snapshotSqlite(abs, Math.max(0, maxUncompressed - accountedBytes));
         if (backup !== undefined) {
@@ -212,17 +221,16 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
               backup,
             ),
           );
-          skipDiskPaths.add(normalizeKey(rel, true));
-          skipDiskPaths.add(normalizeKey(`${rel}-wal`, true));
-          skipDiskPaths.add(normalizeKey(`${rel}-shm`, true));
+          skipDiskPaths.add(rel);
+          skipDiskPaths.add(`${rel}-wal`);
+          skipDiskPaths.add(`${rel}-shm`);
           continue;
         }
       }
-      const stat = lstatOrUndefined(abs);
-      if (stat !== undefined && stat.nlink > 1) {
-        const inodeKey = `${String(stat.dev)}:${String(stat.ino)}`;
+      if (freshStat.nlink > 1) {
+        const inodeKey = `${String(freshStat.dev)}:${String(freshStat.ino)}`;
         if (seenHardLinkInodes.has(inodeKey)) {
-          accountedBytes += stat.size;
+          accountedBytes += freshStat.size;
           if (accountedBytes > maxUncompressed) {
             throw new EngineError('ENGINE_FAILURE', 'app data container exceeds the session state limit', { retryable: false });
           }
@@ -231,13 +239,13 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
               {
                 path: rel,
                 type: 'File',
-                mode: stat.mode & 0o777,
-                mtime: stat.mtime,
+                mode: freshStat.mode & 0o777,
+                mtime: freshStat.mtime,
               },
               readFileSync(abs),
             ),
           );
-          skipDiskPaths.add(normalizeKey(rel, true));
+          skipDiskPaths.add(rel);
         } else {
           seenHardLinkInodes.add(inodeKey);
         }
@@ -271,7 +279,7 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
         const base = path.posix.basename(rel);
         if (base.startsWith(SQLITE_BACKUP_PREFIX)) return false;
         if (matchesPrefix(rel, excludeKeys, true)) return false;
-        if (skipDiskPaths.has(normalizeKey(rel, true))) return false;
+        if (skipDiskPaths.has(rel)) return false;
         if ('isSymbolicLink' in stat && typeof stat.isSymbolicLink === 'function' && stat.isSymbolicLink()) {
           try {
             const target = readlinkSync(path.join(canonicalRoot, rel));

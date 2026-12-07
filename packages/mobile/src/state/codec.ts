@@ -70,7 +70,7 @@ export async function gunzipFromBase64(
   maxUncompressedBytes = MAX_STATE_UNCOMPRESSED_BYTES,
   maxCompressedBytes = MAX_STATE_COMPRESSED_BYTES,
 ): Promise<Buffer> {
-  if (maxUncompressedBytes <= 0) {
+  if (maxUncompressedBytes < 0) {
     throw invalidState(`${label} exceeds the session state limit`);
   }
   if (encoded.length > Math.ceil(maxCompressedBytes / 3) * 4) {
@@ -81,8 +81,13 @@ export async function gunzipFromBase64(
     throw invalidState(`${label} exceeds the compressed session state limit`);
   }
   try {
-    return await gunzipAsync(compressed, { maxOutputLength: maxUncompressedBytes });
+    const output = await gunzipAsync(compressed, { maxOutputLength: Math.max(1, maxUncompressedBytes) });
+    if (output.length > maxUncompressedBytes) {
+      throw invalidState(`${label} exceeds the session state limit`);
+    }
+    return output;
   } catch (cause) {
+    if (cause instanceof EngineError) throw cause;
     if (typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === 'ERR_BUFFER_TOO_LARGE') {
       throw invalidState(`${label} exceeds the session state limit`);
     }
