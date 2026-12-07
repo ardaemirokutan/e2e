@@ -163,11 +163,11 @@ lists.
 Observations leave out child frames from other sites, and `data:` frames.
 The browser engine compares hostnames without a public suffix list, so a
 shared hosting domain such as `vercel.app` counts as one site. On a target
-whose `app.url` is a file, which has no site, only blank and `srcdoc`
-frames and frames at the file the page is on (as a frame the page wrote is)
-are read. The check applies to the document the engine read and to the frame's
-URL after the read, so a frame that moves to another file during the read
-stays out. A query or fragment change does not count as another file.
+whose `app.url` is a file, which has no site, only frames the browser shows
+blank or `srcdoc` are read, including a blank frame the page wrote into
+(Firefox shows such a frame at the page's URL, so there it stays out). The
+check applies to the document the engine read and to the frame's URL after
+the read, so a frame that moves to another file during the read stays out.
 
 ### Secret fills
 

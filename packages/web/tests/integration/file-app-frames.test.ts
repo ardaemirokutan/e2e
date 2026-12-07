@@ -5,10 +5,11 @@
  * showed before the read.
  */
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { firefox } from 'playwright-core';
 import type { Browser, BrowserContext, Frame, Page } from 'playwright-core';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { OperationContext } from '@e2e-dev/core/engine';
@@ -55,6 +56,7 @@ beforeAll(async () => {
   mkdirSync(path.join(root, 'app'));
   writeFileSync(path.join(root, 'secret.txt'), SECRET);
   writeFileSync(path.join(root, 'outside.html'), `<p>outside page</p><script>${FORGE_HREF('about:blank')}</script>`);
+  writeFileSync(path.join(root, 'renamed.html'), `<p>renamed page</p><script>history.replaceState(null, '', ${JSON.stringify(appUrl())})</script>`);
   writeFileSync(
     path.join(root, 'app', 'index.html'),
     '<h1>File app</h1>' +
@@ -286,5 +288,31 @@ describe('frames of a file app', () => {
 
     expect(tree).toContain('other page');
     expect(tree).not.toContain('framed page');
+  });
+});
+
+describe.skipIf(!existsSync(firefox.executablePath()))('frames of a file app in Firefox', () => {
+  it('leaves out a frame on another local file that renames itself the app page', async () => {
+    const browser = await firefox.launch();
+    try {
+      const page = await browser.newPage();
+      await page.goto(appUrl(), { waitUntil: 'load' });
+      await page.evaluate((src) => new Promise<void>((resolve) => {
+        const frame = document.createElement('iframe');
+        frame.addEventListener('load', () => resolve(), { once: true });
+        frame.src = src;
+        document.body.append(frame);
+      }), '../renamed.html');
+      // Firefox lets a local file take another file's URL with `history.replaceState`.
+      expect(page.frames().at(-1)!.url()).toBe(appUrl());
+
+      const { tree } = await observe(page);
+
+      expect(tree).toContain('inline content');
+      expect(tree).not.toContain('renamed page');
+      expect(tree).not.toContain(SECRET);
+    } finally {
+      await browser.close();
+    }
   });
 });

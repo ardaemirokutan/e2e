@@ -48,7 +48,11 @@ export type DocumentHost = Pick<Frame, 'evaluateHandle' | 'url'>;
 /** What one capture needs from the surface that owns the generation. */
 export interface CaptureDeps {
   readonly testIdAttribute: string;
-  /** The app's site; a child frame off it stays a boundary node. Undefined (a file app) admits only blank and `srcdoc` frames, and one at the main document. */
+  /**
+   * The app's site; a child frame off it stays a boundary node. Undefined (a
+   * file app, or a target with no `app.url`) admits only frames the browser
+   * shows blank or `srcdoc`.
+   */
   readonly site: string | undefined;
   /** Reserves a disjoint range before the reader can stamp any element, including on timeout. */
   reserveIds(count: number): number;
@@ -193,8 +197,9 @@ async function captureInto(
   const location = framePath.length === 0 ? observedLocation(href, host.url(), deps.site) : href;
   const main = mainDocument ?? documentOf(location);
   // A frame can navigate between the check on its URL and its read: it stays
-  // in only if the document read and the browser's URL after it are both the app's.
-  if (framePath.length > 0 && !(admitsFrame(href, deps.site, main) && admitsFrame(host.url(), deps.site, main))) {
+  // in only if the document read is the app's and the browser still shows it
+  // on the site, blank, or `srcdoc`.
+  if (framePath.length > 0 && !(admitsFrame(href, deps.site, main) && isOnSiteFrame(host.url(), deps.site))) {
     throw new OffSiteDocument();
   }
   if (!Array.isArray(ids) || ids.length !== nodes.length) {
@@ -227,7 +232,7 @@ async function captureInto(
     // on - and a stalled ad frame must not tax the capture. They stay
     // boundary nodes by design, so leaving them out is not truncation.
     // The read checks the document it found again (`OffSiteDocument`).
-    if (!admitsFrame(frame.url(), deps.site, main)) continue;
+    if (!isOnSiteFrame(frame.url(), deps.site)) continue;
     // A frame whose navigation has not committed shows nothing yet.
     if (!(await scope.read(() => hasReadableDocument(frame, element)))) continue;
     // From here the frame's document is content the model should see: any
@@ -281,11 +286,13 @@ function observedLocation(href: string, shown: string, site: string | undefined)
 }
 
 /**
- * True when a frame document is the app's own: on its site, or, in a file app,
- * which has no site, the main document again (see `CaptureOptions.mainDocument`).
+ * True when the document a frame's read walked is the app's own: on its site,
+ * or the main document again, as a blank frame the page wrote into is (see
+ * `CaptureOptions.mainDocument`). The browser's URL for the frame is held to
+ * `isOnSiteFrame` alone, so a frame showing a file is never admitted by it.
  */
 function admitsFrame(url: string, site: string | undefined, mainDocument: string): boolean {
-  return isOnSiteFrame(url, site) || (site === undefined && documentOf(url) === mainDocument);
+  return isOnSiteFrame(url, site) || documentOf(url) === mainDocument;
 }
 
 /**
