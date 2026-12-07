@@ -215,10 +215,11 @@ keyboard input.
 and storage in browsers, or app data and keychain on local mobile simulators,
 emulators, and `DeviceProvider`s implementing `state`) so you can pass it to
 `newSession({ state })` after closing the first session. On mobile, closing a
-session that saved or restored state clears the app's persisted data (and on
-local iOS simulators, also resets the simulator keychain; a `DeviceProvider`
-with `state` defines its own cleanup through `clear`) so the next session
-starts clean. (The built-in
+session that saved or restored state clears the app's persisted data (on local
+iOS simulators, this also resets the simulator keychain; on local Android
+devices, cleanup clears `/data/data/<package>` only, not app-specific external
+storage; a `DeviceProvider` with `state` defines its own cleanup through
+`clear`) so the next session starts clean. (The built-in
 local backend does not support physical iOS devices; a `DeviceProvider` with
 `state` determines its own device support, and hosted providers without `state`
 cannot save sessions.)

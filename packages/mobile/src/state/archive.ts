@@ -246,8 +246,9 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
             }
             data = readFileSync(fd);
           } catch (cause) {
-            if (cause instanceof EngineError) throw cause;
-            continue;
+            const code = typeof cause === 'object' && cause !== null ? (cause as { code?: unknown }).code : undefined;
+            if (code === 'ENOENT' || code === 'ELOOP' || code === 'EISDIR' || code === 'ENOTDIR') continue;
+            throw cause;
           } finally {
             if (fd !== undefined) closeSync(fd);
           }

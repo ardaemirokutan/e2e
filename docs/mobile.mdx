@@ -891,10 +891,12 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   device beforehand (do not pass `{ reinstall: true }` in a fixture after
   restore).
 - Both saving (`session.save()`) and restoring (`{ session }`) clear the
-  app's persisted state when the attempt ends (and on local iOS simulators,
-  also reset the simulator keychain; a `DeviceProvider` with `state` defines
-  its own cleanup through `clear`), so signed-in credentials do not carry into
-  a later sessionless test on that worker.
+  app's persisted state when the attempt ends (on local iOS simulators, this
+  also resets the simulator keychain; on local Android devices, cleanup clears
+  `/data/data/<package>` only, so clear app-specific external storage
+  separately if your app stores credentials there; a `DeviceProvider` with
+  `state` defines its own cleanup through `clear`), so signed-in credentials do
+  not carry into a later sessionless test on that worker.
 - On Android, Android Keystore keys are device-bound and cannot be exported:
   apps using `expo-secure-store`, `EncryptedSharedPreferences`, or
   `react-native-keychain` only decrypt restored sessions on the same emulator
