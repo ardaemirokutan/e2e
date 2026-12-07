@@ -77,6 +77,10 @@ describe('TraceRecorder', () => {
     const known = makeRecorder({ secrets: new Map([['deployToken', token]]) });
     known.record({ name: 'tap', node: icon, within: 'Deploy key <secret:deployToken>' });
     expect(known.finalize(conclusion)?.truncated).toBeUndefined();
+    // A secret past the key's 80 characters leaves the key replay compares as it was.
+    const past = makeRecorder({ secrets: new Map([['deployToken', token]]) });
+    past.record({ name: 'tap', node: icon, within: `Deploy key ${'x'.repeat(80)} ${token}` });
+    expect(past.finalize(conclusion)?.truncated).toBeUndefined();
   });
 
   it('records durable descriptors and readable summaries', () => {

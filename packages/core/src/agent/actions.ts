@@ -299,7 +299,10 @@ export function describeAction(action: RecordableAction, redaction: NodeRedactio
     action.name === 'drag' ? [action.destination.node, action.destination] : 'to' in action ? [action.to.under, action.to] : [];
   const target = targetPlace === undefined ? undefined : describePlaced(targetNode, targetPlace, redaction);
   const destination = destinationPlace === undefined ? undefined : describePlaced(destinationNode, destinationPlace, redaction);
-  const regrouped = [targetPlace, destinationPlace].some((place) => place?.within !== undefined && redaction.redact(place.within) !== place.within);
+  // Compared as replay compares keys: a secret past the cut leaves the key, and so the twins counted on it, as they were.
+  const regrouped = [targetPlace, destinationPlace].some(
+    (place) => place?.within !== undefined && withinKey(redaction.redact(place.within)) !== withinKey(place.within),
+  );
   const where = describeForSummary(target);
   const safe = (value: string) => quote(redaction.redact(sanitizeText(value)));
   const prose = (() => {
