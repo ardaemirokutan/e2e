@@ -599,8 +599,8 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
   private where: string | undefined;
   /** The agent-device session this worker drives and the device `init` booted under it. */
   private bound: BoundDevice | undefined;
-  /** App id whose persisted state was captured or restored during an attempt and must be cleared before reuse. */
-  private dirtyStateAppId: string | undefined;
+  /** App ids whose persisted state was captured or restored during an attempt and must be cleared before reuse. */
+  private readonly dirtyStateAppIds = new Set<string>();
   /** How this worker's device records through its provider: set in init when the pool's provider records and the slot rides one of its leases. */
   private leaseRecorder: LeaseRecorder | undefined;
   /** How this worker's device captures/restores session state through its provider: set in init when the pool's provider implements `state`. */
@@ -611,7 +611,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
    * work ends; agent-device owns its bounded drain and device-request ordering.
    */
   private readonly inflight = new Set<Promise<unknown>>();
-  /** Session state hooks still running, drained before checking `dirtyStateAppId` in cleanup/dispose. */
+  /** Session state hooks still running, drained before checking `dirtyStateAppIds` in cleanup/dispose. */
   private readonly inflightState = new Set<Promise<unknown>>();
 
   /** The target's devices, one per worker slot; `init` takes this worker's from it. */
@@ -821,7 +821,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
     // If an earlier attempt's session cleanup failed, scrub the dirty device
     // before handing it to the next test (failing the launch if cleanup still fails).
-    if (this.dirtyStateAppId !== undefined) {
+    if (this.dirtyStateAppIds.size > 0) {
       await this.scrubDirtySessionState(context.attemptId, 30_000, context.signal);
     }
     // Nothing is launched here: the app is where the last test, or the
@@ -854,23 +854,22 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       await this.settleInflight(context.signal).catch(() => undefined);
       await this.stopScreenRecording(dangling, context.signal).catch(() => undefined);
     }
-    // Drain any timed-out capture/restore/clear hook before checking dirtyStateAppId
+    // Drain any timed-out capture/restore/clear hook before checking dirtyStateAppIds
     // so a late `onMutate` (or late completion) is observed and cleanup never races it.
     if (this.inflightState.size > 0) {
       await this.settleInflightState(context);
     }
     // Captured or restored session state belongs to one attempt: clear it
-    // before the worker runs a later sessionless test, keeping the dirty flag
-    // set if cleanup fails so the next `startAttempt` retries or blocks reuse.
-    if (this.dirtyStateAppId !== undefined) {
+    // before the worker runs a later sessionless test, keeping dirty entries
+    // if cleanup fails so the next `startAttempt` retries or blocks reuse.
+    if (this.dirtyStateAppIds.size > 0) {
       await this.scrubDirtySessionState(attemptId, context.timeoutMs, context.signal);
     }
   }
 
-  /** Clears dirty session state and resets the marker only after cleanup succeeds. */
+  /** Drains pending device commands and clears every dirty app's session state, removing each id only after its clear succeeds. */
   private async scrubDirtySessionState(attemptId: string, timeoutMs: number, signal: AbortSignal): Promise<void> {
-    const dirtyApp = this.dirtyStateAppId;
-    if (dirtyApp === undefined || this.bound === undefined || this.leaseState === undefined) return;
+    if (this.dirtyStateAppIds.size === 0 || this.bound === undefined || this.leaseState === undefined) return;
     const cleanupOp: OperationContext = {
       runId: 'cleanup',
       attemptId,
@@ -878,22 +877,29 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       signal,
       origin: 'test',
     };
+    if (this.inflight.size > 0) {
+      await withOperationBudget(cleanupOp, 'settling in-flight device commands before clearing session state', (budgetSignal) =>
+        this.settleInflight(budgetSignal),
+      );
+    }
     const { provider, lease, runId, targetName, env } = this.leaseState;
     try {
-      await withOperationBudget(cleanupOp, 'clearing restored mobile session state', (budgetSignal) =>
-        this.trackState(
-          clearLeaseState(provider, lease, {
-            platform: this.options.platform,
-            appId: dirtyApp,
-            runId,
-            targetName,
-            env,
-            timeoutMs,
-            signal: budgetSignal,
-          }),
-        ),
-      );
-      this.dirtyStateAppId = undefined;
+      for (const dirtyApp of [...this.dirtyStateAppIds]) {
+        await withOperationBudget(cleanupOp, 'clearing restored mobile session state', (budgetSignal) =>
+          this.trackState(
+            clearLeaseState(provider, lease, {
+              platform: this.options.platform,
+              appId: dirtyApp,
+              runId,
+              targetName,
+              env,
+              timeoutMs,
+              signal: budgetSignal,
+            }),
+          ),
+        );
+        this.dirtyStateAppIds.delete(dirtyApp);
+      }
     } finally {
       this.launching = false;
       this.screenReplaced();
@@ -1027,7 +1033,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       if (this.inflightState.size > 0) {
         await this.settleInflightState(context);
       }
-      if (this.dirtyStateAppId !== undefined && this.bound !== undefined) {
+      if (this.dirtyStateAppIds.size > 0 && this.bound !== undefined) {
         await this.scrubDirtySessionState('dispose', context.timeoutMs, context.signal);
       }
     } catch (cause) {
@@ -1037,7 +1043,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     const recording = this.recording;
     this.client = undefined;
     this.bound = undefined;
-    this.dirtyStateAppId = undefined;
+    this.dirtyStateAppIds.clear();
     this.leaseState = undefined;
     this.attempt = undefined;
     this.screenSink = undefined;
@@ -2214,10 +2220,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
           timeoutMs: operation.timeoutMs,
           signal: budgetSignal,
           onMutate: () => {
-            if (this.bound !== undefined) this.dirtyStateAppId = appId;
+            if (this.bound !== undefined) this.dirtyStateAppIds.add(appId);
           },
         }).then((result) => {
-          if (this.bound !== undefined) this.dirtyStateAppId = appId;
+          if (this.bound !== undefined) this.dirtyStateAppIds.add(appId);
           return result;
         }),
       ),
@@ -2236,7 +2242,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     let mutated = false;
     const markMutated = (): void => {
       mutated = true;
-      if (this.bound !== undefined) this.dirtyStateAppId = appId;
+      if (this.bound !== undefined) this.dirtyStateAppIds.add(appId);
     };
     try {
       await withOperationBudget(operation, 'restoring mobile session state', (budgetSignal) =>

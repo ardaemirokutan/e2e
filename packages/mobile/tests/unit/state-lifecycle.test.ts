@@ -267,4 +267,63 @@ describe('DeviceProvider.state seam', () => {
     expect(closedSessions).toBe(1);
     expect(events).toEqual(['restore-late-mutate', 'clear']);
   });
+
+  it('drains in-flight device commands before clearing and clears every app touched in an attempt', async () => {
+    const events: string[] = [];
+    let releaseOpen: (() => void) | undefined;
+
+    const provider: DeviceProvider = {
+      name: 'multi-app-farm',
+      acquire: async () => ({ id: 'lease-multi', daemon: { baseUrl: 'https://farm.example.test' } }),
+      release: async () => {},
+      state: {
+        capture: async (_lease, ctx) => ({ format: 'farm', version: 1, data: { appId: ctx.appId } }),
+        restore: async (_lease, _state, ctx) => {
+          ctx.onMutate?.();
+        },
+        clear: async (_lease, ctx) => {
+          events.push(`clear:${ctx.appId}`);
+        },
+      },
+    };
+
+    const h = harness({ platform: 'ios', device: provider, appPath: '/builds/app.app' }, false);
+    const prepared = await h.prepare({ runId: 'run-multi', targetName: 'cloud', slots: 1, projectRoot: '/project', env: {}, headed: false, log: () => undefined, signal: new AbortController().signal });
+    h.fake.respond('devices.boot', () => ({ platform: 'ios', target: 'mobile', device: 'iPhone', id: 'r-multi', kind: 'simulator', booted: true }));
+    let installCount = 0;
+    h.fake.respond('apps.install', () => {
+      installCount += 1;
+      return { packageName: installCount === 1 ? 'com.example.a' : 'com.example.b', bundleId: installCount === 1 ? 'com.example.a' : 'com.example.b' };
+    });
+    h.fake.respond('apps.open', () =>
+      new Promise((resolve) => {
+        releaseOpen = () => {
+          events.push('open-settled');
+          resolve({ appName: 'A', bundleId: 'com.example.a' });
+        };
+      }),
+    );
+    await boot(h, 'cloud', 0, prepared?.env ?? {});
+    await startAttempt(h, 'att-multi');
+
+    // Touch app A (restore), then install a different build from appPath (app B) and capture app B.
+    await h.surface.installApp('/builds/app.app', {}, new AbortController().signal);
+    await h.engine.state!.restore({ format: 'farm', version: 1, data: {} }, operation());
+    await h.surface.installApp('/builds/app.app', {}, new AbortController().signal);
+    await h.engine.state!.capture(operation());
+
+    // Leave a timed-out device command in `inflight`.
+    const openAbort = new AbortController();
+    const pendingOpen = h.surface.openApp('com.example.b', {}, openAbort.signal);
+    openAbort.abort();
+    await expect(pendingOpen).rejects.toMatchObject({ code: 'CANCELLED' });
+
+    // endAttempt waits for the in-flight device command before clearing BOTH com.example.a and com.example.b.
+    const ending = endAttempt(h);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(events).toEqual([]);
+    releaseOpen?.();
+    await ending;
+    expect(events).toEqual(['open-settled', 'clear:com.example.a', 'clear:com.example.b']);
+  });
 });
