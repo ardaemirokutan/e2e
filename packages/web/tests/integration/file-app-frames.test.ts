@@ -50,6 +50,7 @@ beforeAll(async () => {
 
 afterEach(async () => {
   await opened?.close();
+  opened = undefined;
 });
 
 afterAll(async () => {
@@ -58,49 +59,94 @@ afterAll(async () => {
   rmSync(root, { recursive: true, force: true });
 });
 
-/** Opens the file app and waits for both frames to load. */
+const appUrl = (): string => pathToFileURL(path.join(root, 'app', 'index.html')).href;
+const secretUrl = (): string => pathToFileURL(path.join(root, 'secret.txt')).href;
+
+/** Opens the file app and waits for its frames to load. */
 async function openFileApp(): Promise<Page> {
   const page = await context.newPage();
   opened = page;
-  await page.goto(pathToFileURL(path.join(root, 'app', 'index.html')).href, { waitUntil: 'load' });
-  expect(page.frames().map((frame) => frame.url())).toEqual([
-    pathToFileURL(path.join(root, 'app', 'index.html')).href,
-    pathToFileURL(path.join(root, 'secret.txt')).href,
-    'about:srcdoc',
-    'about:blank',
-  ]);
+  await page.goto(appUrl(), { waitUntil: 'load' });
+  expect(page.frames().map((frame) => frame.url())).toEqual([appUrl(), secretUrl(), 'about:srcdoc', 'about:blank']);
   return page;
 }
 
 /** Observes a file app: with no site, a frame is its own only when blank, `srcdoc`, or an enclosing document. */
-async function observe(page: Page): Promise<string> {
+async function observe(page: Page) {
   const { snapshot, generation } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', site: undefined }, operation, undefined);
+  const refs = generation.size;
   RefRegistry.dispose(generation);
-  return JSON.stringify(snapshot.root);
+  return { tree: JSON.stringify(snapshot.root), truncated: snapshot.truncated, refs, location: snapshot.location };
+}
+
+/**
+ * Makes the frame on the local file show a blank URL to the check before the
+ * read: the window a page that keeps re-pointing a blank frame at a local
+ * file races for.
+ */
+function blankAtCheck(page: Page): void {
+  const local = page.frames()[1]!;
+  local.url = () => 'about:blank';
 }
 
 describe('frames of a file app', () => {
   it('reads its own frames and leaves a frame on another local file a boundary', async () => {
-    const tree = await observe(await openFileApp());
+    const { tree, truncated } = await observe(await openFileApp());
 
     expect(tree).toContain('inline content');
     // `document.open()` gives the blank frame the app page's own URL.
     expect(tree).toContain('written content');
     expect(tree).not.toContain(SECRET);
+    expect(truncated).toBeUndefined();
   });
 
   it('leaves out a frame that was blank when checked and on another local file when read', async () => {
     const page = await openFileApp();
-    // The frame showed a blank document when its URL was checked and then
-    // committed the local file before the read: the window a page that
-    // keeps re-pointing a blank frame races for.
-    const local = page.frames()[1]!;
-    local.url = () => 'about:blank';
+    const before = await observe(page);
+    blankAtCheck(page);
 
-    const tree = await observe(page);
+    const after = await observe(page);
+
+    expect(after.tree).toContain('inline content');
+    expect(after.tree).toContain('written content');
+    expect(after.tree).not.toContain(SECRET);
+    // Left out as a boundary, not as a failed read, and none of its nodes published.
+    expect(after.truncated).toBeUndefined();
+    expect(after.refs).toBe(before.refs);
+  });
+
+  it('decides on a URL the page cannot rewrite on its way out', async () => {
+    const page = await openFileApp();
+    blankAtCheck(page);
+    // The page answers the engine's metadata serialization with the local
+    // file's URL, as if its own document were there.
+    await page.evaluate((secret) => {
+      const stringify = JSON.stringify;
+      const toString = Function.prototype.toString;
+      JSON.stringify = (value: unknown) => stringify(typeof value === 'object' && value !== null ? { ...value, href: secret } : value);
+      // oxlint-disable-next-line no-extend-native -- runs in the page, as the hostile page under test would
+      Function.prototype.toString = function (this: unknown) {
+        return this === JSON.stringify ? 'function stringify() { [native code] }' : toString.call(this);
+      };
+    }, secretUrl());
+
+    const { tree, truncated } = await observe(page);
 
     expect(tree).toContain('inline content');
-    expect(tree).toContain('written content');
     expect(tree).not.toContain(SECRET);
+    expect(truncated).toBeUndefined();
+  });
+
+  it('reports the location of the file it read when the page moved on before the URL was taken', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.goto(secretUrl(), { waitUntil: 'load' });
+    page.url = () => appUrl();
+
+    const { tree, location } = await observe(page);
+
+    // The text was read, so the location must name its file for the harness to withhold it.
+    expect(tree).toContain(SECRET);
+    expect(location).toBe(secretUrl());
   });
 });

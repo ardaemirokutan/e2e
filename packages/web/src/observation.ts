@@ -90,6 +90,8 @@ export interface CapturedDocument {
    * count.
    */
   readonly truncated: boolean;
+  /** `location.href` of the document the reader walked, taken in the same in-page call. */
+  readonly href: string;
 }
 
 /** One observed node awaiting publication once its document captured successfully. */
@@ -163,8 +165,11 @@ async function captureInto(
   // Property handles would keep earlier captures alive after their parent is disposed.
   // The metadata is JSON data. Sending one string avoids Playwright recursively
   // encoding every field of every node across the protocol.
-  const metadata = await scope.read(() => captured.evaluate((observation) => {
-    const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated, href: observation.href };
+  // The document's URL decides what may be read, so it comes back as a
+  // primitive of its own: the page can replace the serializer the metadata
+  // goes through, and never sees the object that holds the URL.
+  const [metadata, href] = await Promise.all([scope.read(() => captured.evaluate((observation) => {
+    const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated };
     // Application serializers may transform valid metadata as well as throw.
     // Keep Playwright's structured transfer when the page changes JSON behavior.
     try {
@@ -178,12 +183,12 @@ async function captureInto(
       // A page can also replace the intrinsics used to detect its serializer.
     }
     return data;
-  }));
+  })), scope.read(() => captured.evaluate((observation) => observation.href))]);
   const decoded = typeof metadata === 'string'
     // oxlint-disable-next-line e2e/no-unchecked-json -- page-reported metadata, as unchecked as the structured branch; only the ids and nodes alignment below is checked
     ? JSON.parse(metadata) as Omit<ReturnType<typeof readDocumentSemanticsFunction>, 'elements'>
     : metadata;
-  const { nodes, ids, truncated: walkTruncated, href } = decoded;
+  const { nodes, ids, truncated: walkTruncated } = decoded;
   // The frame was admitted by the URL it showed before the read, and can
   // navigate between that check and the read (a blank frame a file app
   // points at another local file). The reader names the document it walked,
@@ -258,7 +263,7 @@ async function captureInto(
     // always has nodes, so the capture is worth repeating.
     throw new EngineError('NODE_STALE', 'observation produced no nodes', { retryable: true });
   }
-  return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated };
+  return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated, href };
 }
 
 /**
