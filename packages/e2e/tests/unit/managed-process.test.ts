@@ -622,6 +622,45 @@ describe('ManagedProcess stall diagnostics', () => {
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
   });
 
+  it('keeps a value out of the quote when the read of the end starts inside a long terminal sequence that splits it', async () => {
+    const keyLines = Array.from({ length: 6 }, (_, i) => `L${String(i)}${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}`);
+    // A hyperlink sequence inside the key's first line: stripped whole, the key reads as written.
+    const first = `${keyLines[0]!.slice(0, 6)}\u001b]8;;https://example.test/${'u'.repeat(5000)}\u0007${keyLines[0]!.slice(6)}`;
+    const block = [first, ...keyLines.slice(1)].join('\n');
+    // The tail read starts 1000 characters into the sequence, past its introducer.
+    const offset = block.indexOf('u') + 1000;
+    const empty = 1_048_576 + offset - block.length - 13;
+    fs.writeFileSync(path.join(dir, 'tail.txt'), `${block}\n${'\n'.repeat(empty)}fatal: done\n`);
+    const script = [
+      `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
+      `process.stdout.write(require('node:fs').readFileSync('tail.txt', 'utf8'))`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
+    for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
+  });
+
+  it('matches a command.env value whole when it holds the marker text of a secret the run shares', async () => {
+    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: 'shared-deploy-key-7731' }]]));
+    try {
+      const app = new ManagedProcess(
+        'service "compose"',
+        stalled(`process.stdout.write('token=' + process.env.TOKEN + '\\n'); setInterval(() => {}, 1000);`, {
+          log,
+          env: { TOKEN: 'prefix-4410 <secret:deployKey> suffix-9921' },
+        }),
+        dir,
+        { waitForExit: true },
+      );
+      const failure = await failureOf(app, 'token=');
+      expect(failure.message.split('\n').slice(2)).toEqual(['  token=<secret:TOKEN>']);
+    } finally {
+      withdraw();
+    }
+  });
+
   it('reads a log past 2 MiB at its ends, and redacts a value the read of its end starts inside', async () => {
     // The key's first lines sit before the last MiB, where the tail read starts; the empty lines after it quote as nothing,
     // so its last lines would reach the quote if redaction started where the read does.

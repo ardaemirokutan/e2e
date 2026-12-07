@@ -31,7 +31,7 @@ const OUTPUT_WINDOW_LINES = 20;
 const OUTPUT_WINDOW_BYTES = 4_096;
 /** How much of each end of a long log the quote reads; a log within twice this is read whole. */
 const OUTPUT_SCAN_BYTES = 1_048_576;
-/** Room for a terminal sequence a read starts inside, which stripping no longer recognizes, so it stays as text. */
+/** Room for a terminal sequence a read starts inside, which stripping no longer recognizes, so it stays as text; an OSC payload runs on to its terminator. */
 const CUT_SEQUENCE_SLACK = 1_024;
 /** How much of the log one read takes in as the quote streams through it. */
 const READ_CHUNK_BYTES = 65_536;
@@ -384,8 +384,7 @@ export class ManagedProcess {
     try {
       fd = fs.openSync(this.logPath(), 'r');
       const end = fs.fstatSync(fd).size;
-      // Every secret the process knows besides the command's own values: the quote's indentation keeps a later pass from matching one that spans lines.
-      const ledger = new SecretLedger([...this.envSecrets, ...processSecrets.entries()], processSecretsBeside);
+      const ledger = this.quoteLedger();
       const quote = new OutputQuote();
       if (end - offset <= OUTPUT_SCAN_BYTES * 2) {
         readQuoted(fd, offset, end, ledger, quote, 'whole');
@@ -400,6 +399,19 @@ export class ManagedProcess {
     } finally {
       if (fd !== undefined) fs.closeSync(fd);
     }
+  }
+
+  /**
+   * What the quote redacts with: the command's own values, and every secret
+   * the process knows, since the quote's indentation keeps a later pass from
+   * matching one that spans lines. A ledger leaves the markers of the names
+   * it knows as they are, so a command value that holds marker text is
+   * matched by its own values alone, which is all such a value can be
+   * matched whole by.
+   */
+  private quoteLedger(): SecretLedger {
+    if (this.envSecrets.some(([, value]) => value.includes('<secret:'))) return new SecretLedger(this.envSecrets);
+    return new SecretLedger([...this.envSecrets, ...processSecrets.entries()], processSecretsBeside);
   }
 
   private logPath(): string {
@@ -531,17 +543,19 @@ function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, 
  * started before the read runs on at most `maxFormLength` characters, past
  * any deeper indentation of a continued string (`reachFrom`), plus whatever
  * the read cut into that stripping no longer recognizes (part of a terminal
- * sequence, half a character): the cut is the earliest past that which no
+ * sequence, through its terminator however long, or half a character): the
+ * cut is the earliest past that which no
  * occurrence runs across (`holdFrom` of a prefix holds whatever follows
  * it), wherever lines break. Undefined until there is enough text to tell.
  */
 function alignedStart(ledger: SecretLedger, text: string): number | undefined {
-  if (!ledger.spansLines) {
-    const firstLine = text.indexOf('\n');
-    return firstLine === -1 ? undefined : firstLine + 1;
-  }
+  const firstLine = text.indexOf('\n');
+  if (firstLine === -1) return undefined;
+  if (!ledger.spansLines) return firstLine + 1;
+  // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator: a payload holds no line break.
+  const cutSequence = Math.max(CUT_SEQUENCE_SLACK, text.slice(0, firstLine).search(/\u0007|\u001b\\/) + 1);
   const reach = ledger.maxFormLength;
-  const least = ledger.reachFrom(text, reach + CUT_SEQUENCE_SLACK);
+  const least = ledger.reachFrom(text, reach + cutSequence);
   for (let span = Math.max(reach - 1, 1); ; span *= 2) {
     const end = least + span;
     const cut = ledger.holdFrom(text.slice(0, end));
