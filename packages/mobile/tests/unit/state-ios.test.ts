@@ -230,7 +230,6 @@ describe('iOS simulator state capture and restore', () => {
       deviceId: 'UDID-LIM',
       appId: 'com.example.app',
       env: {},
-      operation: operation(),
     };
     const signal = new AbortController().signal;
 

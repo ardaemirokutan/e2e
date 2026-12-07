@@ -49,7 +49,7 @@ const androidStateDataSchema = z.strictObject({
 const mobileStateDataSchema = z.discriminatedUnion('platform', [iosStateDataSchema, androidStateDataSchema]);
 
 /** Captures the persisted app state of a local iOS simulator or Android device. */
-export function captureMobileState(context: MobileStateContext, signal: AbortSignal): Promise<EngineState> {
+export async function captureMobileState(context: MobileStateContext, signal: AbortSignal): Promise<EngineState> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   return context.platform === 'ios'
@@ -58,7 +58,7 @@ export function captureMobileState(context: MobileStateContext, signal: AbortSig
 }
 
 /** Replaces the persisted app state of a local iOS simulator or Android device from `state`. */
-export function restoreMobileState(state: EngineState, context: MobileStateContext, signal: AbortSignal): Promise<void> {
+export async function restoreMobileState(state: EngineState, context: MobileStateContext, signal: AbortSignal): Promise<void> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   const data = parseMobileAppState(state, context.platform, context.appId);
@@ -72,7 +72,7 @@ export function restoreMobileState(state: EngineState, context: MobileStateConte
  * that captured or restored a session, so credentials cannot leak into a
  * subsequent sessionless attempt on the same worker.
  */
-export function clearMobileState(context: MobileStateContext, signal: AbortSignal): Promise<void> {
+export async function clearMobileState(context: MobileStateContext, signal: AbortSignal): Promise<void> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   return context.platform === 'ios'

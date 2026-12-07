@@ -56,7 +56,6 @@ export interface MobileStateContext {
   readonly appId: string;
   readonly hasAppPath?: boolean | undefined;
   readonly env: Readonly<Record<string, string | undefined>>;
-  readonly operation: OperationContext;
   readonly runner?: StateCommandRunner;
   /** Called right before mutating device state during restore so attempt cleanup knows state was applied. */
   readonly onMutate?: () => void;
@@ -261,9 +260,9 @@ export async function withOperationBudget<T>(
     };
     controller.signal.addEventListener('abort', onAbort, { once: true });
   });
-  const work = run(controller.signal);
-  void work.catch(() => undefined);
   try {
+    const work = run(controller.signal);
+    void work.catch(() => undefined);
     return await Promise.race([work, aborted]);
   } catch (cause) {
     if (operation.signal.aborted) throw cancelled(`${label} cancelled`);
