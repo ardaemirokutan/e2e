@@ -867,7 +867,7 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     }
   }
 
-  /** Drains pending device commands and clears every dirty app's session state, removing each id only after its clear succeeds. */
+  /** Drains pending device commands and clears every dirty app's session state under one cleanup budget. */
   private async scrubDirtySessionState(attemptId: string, timeoutMs: number, signal: AbortSignal): Promise<void> {
     if (this.dirtyStateAppIds.size === 0 || this.bound === undefined || this.leaseState === undefined) return;
     const cleanupOp: OperationContext = {
@@ -877,16 +877,15 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
       signal,
       origin: 'test',
     };
-    if (this.inflight.size > 0) {
-      await withOperationBudget(cleanupOp, 'settling in-flight device commands before clearing session state', (budgetSignal) =>
-        this.settleInflight(budgetSignal),
-      );
-    }
     const { provider, lease, runId, targetName, env } = this.leaseState;
     try {
-      for (const dirtyApp of [...this.dirtyStateAppIds]) {
-        await withOperationBudget(cleanupOp, 'clearing restored mobile session state', (budgetSignal) =>
-          this.trackState(
+      await withOperationBudget(cleanupOp, 'clearing restored mobile session state', async (budgetSignal) => {
+        if (this.inflight.size > 0) {
+          await this.settleInflight(budgetSignal);
+        }
+        for (const dirtyApp of this.dirtyStateAppIds) {
+          if (budgetSignal.aborted) return;
+          await this.trackState(
             clearLeaseState(provider, lease, {
               platform: this.options.platform,
               appId: dirtyApp,
@@ -896,10 +895,10 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
               timeoutMs,
               signal: budgetSignal,
             }),
-          ),
-        );
-        this.dirtyStateAppIds.delete(dirtyApp);
-      }
+          );
+          this.dirtyStateAppIds.delete(dirtyApp);
+        }
+      });
     } finally {
       this.launching = false;
       this.screenReplaced();
