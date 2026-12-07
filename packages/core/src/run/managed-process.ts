@@ -404,15 +404,18 @@ export class ManagedProcess {
   }
 
   /**
-   * What the quote redacts with, in order: the command's own values, then
-   * every secret the process knows, since the quote's indentation keeps a
-   * later pass from matching one that spans lines. A ledger leaves the
-   * markers of the names it knows as they are, so the command's values go
-   * first, on their own: one that holds another secret's marker text is
-   * still matched whole.
+   * What the quote redacts with, in order. One ledger holds every value the
+   * quote masks: the command's own values, and every secret the process
+   * knows, since the quote's indentation keeps a later pass from matching
+   * one that spans lines. Holding them together, where two overlap the
+   * longer one wins, as it does anywhere else. A ledger leaves the markers
+   * of the names it knows as they are, so a command value that holds marker
+   * text is matched first, on its own, and stays whole.
    */
   private quoteLedgers(): readonly SecretLedger[] {
-    return [new SecretLedger(this.envSecrets), new SecretLedger(processSecrets.entries(), processSecretsBeside)];
+    const all = new SecretLedger([...this.envSecrets, ...processSecrets.entries()], processSecretsBeside);
+    const marked = this.envSecrets.filter(([, value]) => value.includes('<secret:'));
+    return marked.length === 0 ? [all] : [new SecretLedger(marked), all];
   }
 
   private logPath(): string {

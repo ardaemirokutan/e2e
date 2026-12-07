@@ -663,6 +663,28 @@ describe('ManagedProcess stall diagnostics', () => {
     }
   });
 
+  it('redacts a secret the run shares whole when a command.env value is part of it', async () => {
+    const header = '-----BEGIN PRIVATE KEY-----';
+    const key = [header, 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
+    fs.writeFileSync(path.join(dir, 'key.pem'), key);
+    const withdraw = shareStaticSecrets(new Map([['deployKey', { name: 'deployKey', purpose: 'generic-secret', value: key }]]));
+    try {
+      const app = new ManagedProcess(
+        'service "compose"',
+        stalled(
+          `process.stdout.write('header=' + process.env.HEADER + '\\n' + require('node:fs').readFileSync('key.pem', 'utf8') + '\\n'); setInterval(() => {}, 1000);`,
+          { log, env: { HEADER: header } },
+        ),
+        dir,
+        { waitForExit: true },
+      );
+      const failure = await failureOf(app, 'END PRIVATE KEY');
+      expect(failure.message.split('\n').slice(2)).toEqual(['  header=<secret:HEADER>', '  <secret:deployKey>']);
+    } finally {
+      withdraw();
+    }
+  });
+
   it('reads a log past 2 MiB at its ends, and redacts a value the read of its end starts inside', async () => {
     // The key's first lines sit before the last MiB, where the tail read starts; the empty lines after it quote as nothing,
     // so its last lines would reach the quote if redaction started where the read does.
