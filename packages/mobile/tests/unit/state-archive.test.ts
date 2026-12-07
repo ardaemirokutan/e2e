@@ -1,6 +1,6 @@
 /** Unit tests for node-tar container packing/unpacking and Android tar validation. */
 
-import { existsSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -59,6 +59,7 @@ describe('archive validation and extraction', () => {
 
     const roDir = path.join(rootDir, 'readonly-dir');
     expect(readFileSync(path.join(roDir, 'child.txt'), 'utf8')).toBe('hello');
+    chmodSync(roDir, 0o555);
 
     await unpackDirectory(rootDir, undefined, { clearDirs: ['tmp'], ensureDirs: ['tmp'] });
     expect(existsSync(roDir)).toBe(false);
@@ -107,5 +108,31 @@ describe('archive validation and extraction', () => {
     const dest = makeTempDir('e2e-limit-dest-');
     await unpackDirectory(dest, await parseTarArchive(packed));
     expect(readFileSync(path.join(dest, 'big.bin')).length).toBe(2048);
+  });
+
+  it('packs empty/all-excluded containers, @-prefixed names, and hard-linked files cleanly', async () => {
+    // Empty / all-excluded directory (e.g. a newly created iOS App Group with only metadata plist).
+    const emptyGroup = makeTempDir('e2e-empty-group-');
+    writeFileSync(path.join(emptyGroup, '.com.apple.mobile_container_manager.metadata.plist'), 'meta');
+    const emptyGz = await packDirectory(emptyGroup, {
+      exclude: new Set(['.com.apple.mobile_container_manager.metadata.plist']),
+    });
+    const emptyTar = await parseTarArchive(emptyGz);
+    expect(emptyTar.length).toBe(0);
+
+    // Top-level `@notes` filename must be archived as a regular file, not opened as a tar archive.
+    // Hard-linked files must be materialized as regular `File` entries so `parseTarArchive` accepts them.
+    const src = makeTempDir('e2e-edge-pack-');
+    writeFileSync(path.join(src, '@notes'), 'at-file');
+    writeFileSync(path.join(src, 'original.txt'), 'shared-body');
+    linkSync(path.join(src, 'original.txt'), path.join(src, 'hardlink.txt'));
+
+    const packed = await packDirectory(src);
+    const parsed = await parseTarArchive(packed);
+    const dest = makeTempDir('e2e-edge-unpack-');
+    await unpackDirectory(dest, parsed);
+    expect(readFileSync(path.join(dest, '@notes'), 'utf8')).toBe('at-file');
+    expect(readFileSync(path.join(dest, 'original.txt'), 'utf8')).toBe('shared-body');
+    expect(readFileSync(path.join(dest, 'hardlink.txt'), 'utf8')).toBe('shared-body');
   });
 });

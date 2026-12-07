@@ -331,8 +331,9 @@ export default {
   `workers: 1`), and any `DeviceProvider` implementing `state`. Requires a
   reverse-DNS `app.bundleId` with the app installed on each worker device
   beforehand; saved and restored state is cleared at attempt end. Omitted for
-  hosted `DeviceProvider`s without `state` and unavailable on physical iOS
-  devices (topic `writing-tests`, "Sign-in sessions").
+  hosted `DeviceProvider`s without `state`; the built-in local backend does not
+  support physical iOS devices, while a `DeviceProvider` with `state` determines
+  its own device support (topic `writing-tests`, "Sign-in sessions").
 - `test` from `@e2e-dev/mobile` types the `device` fixture (`installApp`,
   `openLink`, `setPermission`, `setNetwork`, `clearKeychain`, and more).
   Portable suites declare `platforms: ['ios', 'android']`; a check for one

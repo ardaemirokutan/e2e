@@ -20,7 +20,7 @@ import {
   MOBILE_STATE_VERSION,
 } from './codec.ts';
 import { captureIosState, clearIosState, restoreIosState, type IosAppStateData } from './ios.ts';
-import { defaultStateCommandRunner, withOperationBudget, type MobileStateContext } from './runner.ts';
+import { defaultStateCommandRunner, type MobileStateContext } from './runner.ts';
 
 export { isValidAppId } from './codec.ts';
 export { withOperationBudget, type MobileStateContext, type StateCommandRunner } from './runner.ts';
@@ -49,26 +49,22 @@ const androidStateDataSchema = z.strictObject({
 const mobileStateDataSchema = z.discriminatedUnion('platform', [iosStateDataSchema, androidStateDataSchema]);
 
 /** Captures the persisted app state of a local iOS simulator or Android device. */
-export function captureMobileState(context: MobileStateContext): Promise<EngineState> {
+export function captureMobileState(context: MobileStateContext, signal: AbortSignal): Promise<EngineState> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
-  return withOperationBudget(context.operation, 'capturing mobile session state', (signal) =>
-    context.platform === 'ios'
-      ? captureIosState(context, runner, signal)
-      : captureAndroidState(context, runner, signal),
-  );
+  return context.platform === 'ios'
+    ? captureIosState(context, runner, signal)
+    : captureAndroidState(context, runner, signal);
 }
 
 /** Replaces the persisted app state of a local iOS simulator or Android device from `state`. */
-export function restoreMobileState(state: EngineState, context: MobileStateContext): Promise<void> {
+export function restoreMobileState(state: EngineState, context: MobileStateContext, signal: AbortSignal): Promise<void> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
   const data = parseMobileAppState(state, context.platform, context.appId);
-  return withOperationBudget(context.operation, 'restoring mobile session state', (signal) =>
-    data.platform === 'ios'
-      ? restoreIosState(data, context, runner, signal)
-      : restoreAndroidState(data, context, runner, signal),
-  );
+  return data.platform === 'ios'
+    ? restoreIosState(data, context, runner, signal)
+    : restoreAndroidState(data, context, runner, signal);
 }
 
 /**
@@ -76,14 +72,12 @@ export function restoreMobileState(state: EngineState, context: MobileStateConte
  * that captured or restored a session, so credentials cannot leak into a
  * subsequent sessionless attempt on the same worker.
  */
-export function clearMobileState(context: MobileStateContext): Promise<void> {
+export function clearMobileState(context: MobileStateContext, signal: AbortSignal): Promise<void> {
   const runner = context.runner ?? defaultStateCommandRunner;
   assertSafeAppId(context.appId);
-  return withOperationBudget(context.operation, 'clearing restored mobile session state', (signal) =>
-    context.platform === 'ios'
-      ? clearIosState(context, runner, signal)
-      : clearAndroidState(context, runner, signal),
-  );
+  return context.platform === 'ios'
+    ? clearIosState(context, runner, signal)
+    : clearAndroidState(context, runner, signal);
 }
 
 /** Validates an `EngineState` envelope with Zod and checks platform/appId match. */

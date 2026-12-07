@@ -8,7 +8,7 @@
 import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { EngineError, type EngineState } from '@e2e-dev/core/engine';
-import { invalidState, unsupported } from '../support.ts';
+import { cancelled, invalidState, unsupported } from '../support.ts';
 import {
   gunzipFromBase64,
   isValidGroupId,
@@ -297,10 +297,12 @@ export async function restoreIosState(
     }
   }
 
+  if (signal.aborted) throw cancelled('restoring mobile session state cancelled');
   context.onMutate?.();
 
   // Stop the app first so open file handles and cached UserDefaults do not overwrite restored files.
   await terminateIosApp(context.deviceId, context.appId, runner, execOpts);
+  if (signal.aborted) throw cancelled('restoring mobile session state cancelled');
 
   const existingContainerPlists = listContainerPlists(dataDir, `${context.appId}.plist`);
   await unpackDirectory(dataDir, containerTar, {

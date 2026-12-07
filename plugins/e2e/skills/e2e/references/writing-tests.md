@@ -535,7 +535,7 @@ Full reference: docs/authentication.mdx.
 
 Begin each test as close to its screen as the app allows:
 
-- Declare `session` for auth on web, local iOS simulators, local Android emulators/devices, and `DeviceProvider`s implementing `state` (physical iOS devices and hosted providers without `state` still sign in per test), open routes directly (`app.open('/projects/42/settings')`; on devices use `app.linkBase` or `device.openLink(...)`), and seed data via the app's API in a `test.extend` fixture (`browser.cookies(url)` returns only the cookies the browser sends to that URL; check create and delete statuses).
+- Declare `session` for auth on web, local iOS simulators, local Android emulators/devices, and `DeviceProvider`s implementing `state` (physical iOS devices on the built-in local backend and hosted providers without `state` still sign in per test), open routes directly (`app.open('/projects/42/settings')`; on devices use `app.linkBase` or `device.openLink(...)`), and seed data via the app's API in a `test.extend` fixture (`browser.cookies(url)` returns only the cookies the browser sends to that URL; check create and delete statuses).
 
 ```ts
 import { randomUUID } from 'node:crypto';

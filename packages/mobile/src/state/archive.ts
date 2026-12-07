@@ -10,6 +10,7 @@ import {
   mkdirSync,
   openSync,
   readdirSync,
+  readFileSync,
   readlinkSync,
   readSync,
   realpathSync,
@@ -23,6 +24,7 @@ import { create, entries, extract, WriteEntry, type PackInput } from 'tar';
 import { invalidState } from '../support.ts';
 import {
   gunzipFromBase64,
+  gzipToBase64,
   isEnoent,
   MAX_STATE_COMPRESSED_BYTES,
   MAX_STATE_UNCOMPRESSED_BYTES,
@@ -165,68 +167,97 @@ export async function packDirectory(rootDir: string, options: PackDirectoryOptio
   const maxUncompressed = options.maxUncompressedBytes ?? MAX_STATE_UNCOMPRESSED_BYTES;
   const maxCompressed = options.maxCompressedBytes ?? MAX_STATE_COMPRESSED_BYTES;
 
-  const sqliteEntries: WriteEntry[] = [];
+  const syntheticEntries: WriteEntry[] = [];
   const skipDiskPaths = new Set<string>();
+  const seenHardLinkInodes = new Set<string>();
   let accountedBytes = 0;
 
-  // Walk once to take consistent online SQLite backups and skip their racy -wal/-shm companions.
-  if (options.snapshotSqlite !== undefined) {
-    const visit = async (dirAbs: string, relPrefix: string): Promise<void> => {
-      let dirents;
-      try {
-        dirents = readdirSync(dirAbs, { withFileTypes: true });
-      } catch (cause) {
-        if (isEnoent(cause)) return;
-        throw cause;
+  // Walk once to take consistent online SQLite backups (skipping racy -wal/-shm)
+  // and materialize duplicate hard links as regular File entries so `tar` never emits `Link`.
+  const visit = async (dirAbs: string, relPrefix: string): Promise<void> => {
+    let dirents;
+    try {
+      dirents = readdirSync(dirAbs, { withFileTypes: true });
+    } catch (cause) {
+      if (isEnoent(cause)) return;
+      throw cause;
+    }
+    for (const entry of dirents) {
+      if (entry.name.startsWith(SQLITE_BACKUP_PREFIX)) continue;
+      const rel = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
+      if (matchesPrefix(rel, excludeKeys, true)) continue;
+      const abs = path.join(dirAbs, entry.name);
+      if (entry.isSymbolicLink()) continue;
+      if (entry.isDirectory()) {
+        await visit(abs, rel);
+        continue;
       }
-      for (const entry of dirents) {
-        if (entry.name.startsWith(SQLITE_BACKUP_PREFIX)) continue;
-        const rel = relPrefix === '' ? entry.name : `${relPrefix}/${entry.name}`;
-        if (matchesPrefix(rel, excludeKeys, true)) continue;
-        const abs = path.join(dirAbs, entry.name);
-        if (entry.isSymbolicLink()) continue;
-        if (entry.isDirectory()) {
-          await visit(abs, rel);
+      if (!entry.isFile()) continue;
+      if (options.snapshotSqlite !== undefined && isSqliteFile(abs)) {
+        const backup = await options.snapshotSqlite(abs, Math.max(0, maxUncompressed - accountedBytes));
+        if (backup !== undefined) {
+          accountedBytes += backup.length;
+          if (accountedBytes > maxUncompressed) {
+            throw new EngineError('ENGINE_FAILURE', 'app data container exceeds the session state limit', { retryable: false });
+          }
+          const stat = lstatOrUndefined(abs);
+          syntheticEntries.push(
+            new WriteEntry(
+              {
+                path: rel,
+                type: 'File',
+                mode: stat ? stat.mode & 0o777 : 0o644,
+                ...(stat?.mtime === undefined ? {} : { mtime: stat.mtime }),
+              },
+              backup,
+            ),
+          );
+          skipDiskPaths.add(normalizeKey(rel, true));
+          skipDiskPaths.add(normalizeKey(`${rel}-wal`, true));
+          skipDiskPaths.add(normalizeKey(`${rel}-shm`, true));
           continue;
         }
-        if (!entry.isFile() || !isSqliteFile(abs)) continue;
-        const backup = await options.snapshotSqlite!(abs, Math.max(0, maxUncompressed - accountedBytes));
-        if (backup === undefined) continue;
-        accountedBytes += backup.length;
-        if (accountedBytes > maxUncompressed) {
-          throw new EngineError('ENGINE_FAILURE', 'app data container exceeds the session state limit', { retryable: false });
-        }
-        const stat = lstatOrUndefined(abs);
-        sqliteEntries.push(
-          new WriteEntry(
-            {
-              path: rel,
-              type: 'File',
-              mode: stat ? stat.mode & 0o777 : 0o644,
-              ...(stat?.mtime === undefined ? {} : { mtime: stat.mtime }),
-            },
-            backup,
-          ),
-        );
-        skipDiskPaths.add(normalizeKey(rel, true));
-        skipDiskPaths.add(normalizeKey(`${rel}-wal`, true));
-        skipDiskPaths.add(normalizeKey(`${rel}-shm`, true));
       }
-    };
-    await visit(rootDir, '');
-  }
+      const stat = lstatOrUndefined(abs);
+      if (stat !== undefined && stat.nlink > 1) {
+        const inodeKey = `${String(stat.dev)}:${String(stat.ino)}`;
+        if (seenHardLinkInodes.has(inodeKey)) {
+          accountedBytes += stat.size;
+          if (accountedBytes > maxUncompressed) {
+            throw new EngineError('ENGINE_FAILURE', 'app data container exceeds the session state limit', { retryable: false });
+          }
+          syntheticEntries.push(
+            new WriteEntry(
+              {
+                path: rel,
+                type: 'File',
+                mode: stat.mode & 0o777,
+                mtime: stat.mtime,
+              },
+              readFileSync(abs),
+            ),
+          );
+          skipDiskPaths.add(normalizeKey(rel, true));
+        } else {
+          seenHardLinkInodes.add(inodeKey);
+        }
+      }
+    }
+  };
+  await visit(rootDir, '');
 
   const topLevelDiskPaths: string[] = [];
   for (const name of readdirSync(canonicalRoot)) {
     if (name.startsWith(SQLITE_BACKUP_PREFIX)) continue;
     if (matchesPrefix(name, excludeKeys, true)) continue;
-    topLevelDiskPaths.push(name);
+    // Prefix with `./` so top-level names starting with `@` are never treated as archive inputs by `tar`.
+    topLevelDiskPaths.push(`./${name}`);
   }
 
-  const inputs: PackInput[] = [...topLevelDiskPaths, ...sqliteEntries];
+  const inputs: PackInput[] = [...topLevelDiskPaths, ...syntheticEntries];
   if (inputs.length === 0) {
-    const empty = await readStreamToBuffer(create({ gzip: true, portable: true }, []), maxCompressed, 'app data container');
-    return empty.toString('base64');
+    options.onUncompressedBytes?.(0);
+    return gzipToBase64(Buffer.alloc(0), 'app data container', maxUncompressed, maxCompressed);
   }
 
   const stream = create(

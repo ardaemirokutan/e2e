@@ -424,8 +424,10 @@ simulator; use dedicated test simulators rather than simulators holding
 personal accounts. After a mobile attempt that saved or restored a session
 ends, the engine clears the app's persisted state (and resets the iOS simulator
 keychain) so credentials do not carry into a subsequent sessionless test on the
-same worker. On Android, Android Keystore keys remain device-bound and are
-never exported.
+same worker. If cleanup fails, the engine reports the error and retries before
+reusing the device; if retries also fail, app state or keychain credentials can
+remain on the simulator or device, so clear it before reusing it. On Android,
+Android Keystore keys remain device-bound and are never exported.
 
 ### Cache trust
 
