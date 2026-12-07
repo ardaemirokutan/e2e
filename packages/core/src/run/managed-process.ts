@@ -553,7 +553,8 @@ function alignedStart(ledger: SecretLedger, text: string): number | undefined {
   if (firstLine === -1) return undefined;
   if (!ledger.spansLines) return firstLine + 1;
   // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator: a payload holds no line break.
-  const cutSequence = Math.max(CUT_SEQUENCE_SLACK, text.slice(0, firstLine).search(/\u0007|\u001b\\/) + 1);
+  const lineZero = text.slice(0, firstLine);
+  const cutSequence = Math.max(CUT_SEQUENCE_SLACK, lineZero.indexOf('\u0007') + 1, lineZero.indexOf('\u001b\\') + 2);
   const reach = ledger.maxFormLength;
   const least = ledger.reachFrom(text, reach + cutSequence);
   for (let span = Math.max(reach - 1, 1); ; span *= 2) {
