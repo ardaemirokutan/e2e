@@ -87,6 +87,7 @@ describe('DeviceProvider.state seam', () => {
   it('retries failed clear on startAttempt and dispose, and honors cancellation/timeout', async () => {
     let failClearsRemaining = 2;
     let clearCalls = 0;
+    let releaseRestore: (() => void) | undefined;
 
     const provider: DeviceProvider = {
       name: 'flaky-clear-farm',
@@ -97,7 +98,10 @@ describe('DeviceProvider.state seam', () => {
           if (ctx.signal.aborted) throw new Error('aborted');
           return { format: 'farm', version: 1, data: { ok: true } };
         },
-        restore: async () => new Promise(() => undefined),
+        restore: async () =>
+          new Promise<void>((resolve) => {
+            releaseRestore = resolve;
+          }),
         clear: async () => {
           clearCalls += 1;
           if (failClearsRemaining > 0) {
@@ -126,6 +130,7 @@ describe('DeviceProvider.state seam', () => {
     await expect(h.engine.state!.restore({ format: 'farm', version: 1, data: {} }, operation(25))).rejects.toMatchObject({
       code: 'OPERATION_TIMEOUT',
     });
+    releaseRestore?.();
 
     // Failed endAttempt retries clear during dispose; if dispose scrub still fails, session reuse is revoked.
     failClearsRemaining = 2;
