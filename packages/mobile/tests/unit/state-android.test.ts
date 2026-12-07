@@ -27,7 +27,7 @@ describe('Android state capture and restore', () => {
     const h = await bootStateHarness({ platform: 'android', bundleId: 'com.example.app', runner: mock.runner });
 
     const state = await h.engine.state!.capture(operation());
-    const stopIdx = mock.calls.findIndex((c) => c.includes('am force-stop com.example.app'));
+    const stopIdx = mock.calls.findIndex((c) => c.includes('am force-stop --user 0 com.example.app'));
     const captureIdx = mock.calls.findIndex((c) => c.includes('tar -cf -'));
     expect(stopIdx).toBeGreaterThanOrEqual(0);
     expect(captureIdx).toBeGreaterThan(stopIdx);
@@ -36,12 +36,18 @@ describe('Android state capture and restore', () => {
     expect(captureCall).toContain('./$e');
     expect(captureCall).toContain('--exclude="*-shm"');
 
+    const callsBeforeRestore = mock.calls.length;
     await h.engine.state!.restore(state, operation());
+    const restoreCalls = mock.calls.slice(callsBeforeRestore);
     expect(mock.getRestoredTar()?.includes(Buffer.from('ext-link'))).toBe(false);
     expect(mock.getRestoredTar()?.includes(Buffer.from('shared_prefs/auth.xml'))).toBe(true);
-    expect(mock.calls.some((c) => c.includes('am force-stop com.example.app'))).toBe(true);
+    const restoreStopIdx = restoreCalls.findIndex((c) => c.includes('am force-stop --user 0 com.example.app'));
+    const restoreClearIdx = restoreCalls.findIndex((c) => c.includes('rm -rf'));
+    const restoreExtractIdx = restoreCalls.findIndex((c) => c.includes('shell -T run-as com.example.app tar -xof -'));
+    expect(restoreStopIdx).toBeGreaterThanOrEqual(0);
+    expect(restoreClearIdx).toBeGreaterThan(restoreStopIdx);
+    expect(restoreExtractIdx).toBeGreaterThan(restoreClearIdx);
     expect(mock.calls.some((c) => c.includes('pm clear'))).toBe(false);
-    expect(mock.calls.some((c) => c.includes('shell -T run-as com.example.app tar -xof -'))).toBe(true);
 
     const clearsBeforeEnd = mock.calls.filter((c) => c.includes('rm -rf')).length;
     await endAttempt(h);

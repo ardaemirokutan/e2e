@@ -212,15 +212,19 @@ keyboard input.
 ## Keep a signed-in state
 
 `session.saveState()` captures a session's persisted state in memory (cookies
-and storage in browsers, or app data and keychain on local mobile simulators,
-emulators, and `DeviceProvider`s implementing `state`) so you can pass it to
-`newSession({ state })` after closing the first session. On mobile, closing a
-session that saved or restored state clears the app's persisted data (on local
-iOS simulators, this also resets the simulator keychain; on local Android
-devices, capture and cleanup cover `/data/data/<package>` only — not
-app-specific external storage, `/data/user_de/0/<package>`, or `AccountManager`
-accounts; a `DeviceProvider` with `state` defines its own cleanup through
-`clear`) so the next session starts clean. (The built-in
+and storage in browsers; on mobile, app data and simulator keychain on local
+iOS simulators, `/data/data/<package>` app data on local Android emulators and
+devices — Android Keystore keys remain on the original device, so
+Keystore-encrypted sessions cannot be decrypted on another emulator — and
+`DeviceProvider`s implementing `state`) so you can pass it to
+`newSession({ state })` after closing the first session. Mobile state support
+is available from `@e2e-dev/mobile` 0.14.0. On mobile, closing a session that
+saved or restored state clears the covered persisted data (on local iOS
+simulators, this also resets the simulator keychain; on local Android devices,
+capture and cleanup cover `/data/data/<package>` only — not app-specific
+external storage, `/data/user_de/0/<package>`, or `AccountManager` accounts; a
+`DeviceProvider` with `state` defines its own cleanup through `clear`) so
+credentials stored there do not carry into the next session. (The built-in
 local backend does not support physical iOS devices; a `DeviceProvider` with
 `state` determines its own device support, and hosted providers without `state`
 cannot save sessions.)

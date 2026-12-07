@@ -205,8 +205,6 @@ export async function restoreAndroidState(
   await assertAndroidInstalled(adb, context.deviceId, context.appId, runner, execOpts, context.hasAppPath);
   const mode = await probeAndroidAccess(adb, context.deviceId, context.appId, runner, execOpts);
 
-  context.onMutate?.();
-
   await forceStopAndroidApp(adb, context.deviceId, context.appId, 'before session restore', runner, execOpts);
 
   let owner: string | undefined;
@@ -224,6 +222,8 @@ export async function restoreAndroidState(
     }
     owner = parsedOwner;
   }
+
+  context.onMutate?.();
 
   const clearCmd = wrapAndroidCommand(mode, context.appId, ANDROID_CLEAR_BODY);
   const cleared = await runner.execText(adb, ['-s', context.deviceId, 'shell', clearCmd], execOpts);
@@ -310,7 +310,7 @@ async function forceStopAndroidApp(
   runner: StateCommandRunner,
   options: CommandExecOptions,
 ): Promise<void> {
-  const stop = await runner.execText(adb, ['-s', deviceId, 'shell', 'am', 'force-stop', appId], options);
+  const stop = await runner.execText(adb, ['-s', deviceId, 'shell', 'am', 'force-stop', '--user', '0', appId], options);
   if (stop.exitCode !== 0) {
     const detail = stop.stderr.trim();
     throw new EngineError(

@@ -33,6 +33,41 @@ it.each([false, true])('keeps an explicit provider binding when ambient daemon s
   expect(process.env.AGENT_DEVICE_DAEMON_BASE_URL).toBe('http://127.0.0.1:1');
 });
 
+it.each([false, true])('resolves remote daemon settings once for both client creation and local state gating, fromProcessEnv=%s', async (fromProcessEnv) => {
+  if (fromProcessEnv) {
+    vi.stubEnv('AGENT_DEVICE_DAEMON_BASE_URL', 'https://ambient.example');
+    vi.stubEnv('AGENT_DEVICE_DAEMON_AUTH_TOKEN', 'ambient-token');
+  }
+  const env = fromProcessEnv
+    ? {}
+    : { AGENT_DEVICE_DAEMON_BASE_URL: 'https://env.example', AGENT_DEVICE_DAEMON_AUTH_TOKEN: 'env-token' };
+  const engine = mobile({ platform: 'android', device: 'emulator-5554' });
+  await engine.init!({
+    runId: 'run', targetName: 'android', projectRoot: '/project', app: { bundleId: 'com.example.app' },
+    env,
+    headed: false, workerSlot: 0, log() {}, signal: new AbortController().signal,
+  });
+  expect(created).toHaveBeenCalledWith({
+    session: 'e2e-android-0',
+    daemonBaseUrl: fromProcessEnv ? 'https://ambient.example' : 'https://env.example',
+    daemonAuthToken: fromProcessEnv ? 'ambient-token' : 'env-token',
+  });
+  await engine.startAttempt!({
+    attemptId: 'attempt-1', artifactsDir: '/tmp/artifacts',
+    signal: new AbortController().signal,
+    resolveSecret: async () => '',
+    appLog: () => undefined,
+    navigation: () => undefined,
+    environment: () => undefined,
+  });
+  await expect(
+    engine.state!.capture({
+      runId: 'run', attemptId: 'attempt-1', origin: 'test',
+      timeoutMs: 5_000, signal: new AbortController().signal,
+    }),
+  ).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY' });
+});
+
 it('carries a slot\'s kept session through the worker environment, and reads a binding with any other session as not its own', () => {
   const kept: SlotBinding[] = [{ deviceId: 'B', session: 'e2e-ios-1' }];
   expect(decodeBindings(encodeBindings(kept))).toEqual(kept);
