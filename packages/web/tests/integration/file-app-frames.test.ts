@@ -97,8 +97,8 @@ async function openFileApp(): Promise<Page> {
 }
 
 /** Observes a file app: with no site, a frame is its own only when blank, `srcdoc`, or at the app's page. */
-async function observe(page: Page) {
-  const { snapshot, generation } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', site: undefined }, operation, undefined);
+async function observe(page: Page, site?: string) {
+  const { snapshot, generation } = await captureObservation(page, new RefRegistry(), { testIdAttribute: 'data-testid', site }, operation, undefined);
   const refs = generation.size;
   RefRegistry.dispose(generation);
   return { tree: JSON.stringify(snapshot.root), truncated: snapshot.truncated, refs, location: snapshot.location };
@@ -122,6 +122,7 @@ describe('frames of a file app', () => {
     // `document.open()` gives the blank frame the app page's own URL.
     expect(tree).toContain('written content');
     expect(tree).not.toContain(SECRET);
+    expect(tree).not.toContain('outside page');
     expect(truncated).toBeUndefined();
   });
 
@@ -229,5 +230,39 @@ describe('frames of a file app', () => {
 
     expect(await forged(page.mainFrame())).toBe(true);
     expect(location).toBe(outsideUrl());
+  });
+
+  it('admits no frame at a URL the page names for itself', async () => {
+    const page = await openFileApp();
+    const embedded = 'data:text/html,<p>embedded page</p>';
+    await page.evaluate(FORGE_HREF(embedded));
+    await page.evaluate((src) => new Promise<void>((resolve) => {
+      const frame = document.createElement('iframe');
+      frame.addEventListener('load', () => resolve(), { once: true });
+      frame.src = src;
+      document.body.append(frame);
+    }), embedded);
+
+    const { tree, location } = await observe(page);
+
+    expect(await forged(page.mainFrame())).toBe(true);
+    expect(tree).toContain('inline content');
+    expect(tree).not.toContain('embedded page');
+    expect(location).toBe(appUrl());
+  });
+
+  it('takes no file location from a page on a site', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.route('https://app.test/', (route) => route.fulfill({
+      contentType: 'text/html',
+      body: `<p>site page</p><script>${FORGE_HREF(secretUrl())}</script>`,
+    }));
+    await page.goto('https://app.test/', { waitUntil: 'load' });
+
+    const { location } = await observe(page, 'app.test');
+
+    expect(await forged(page.mainFrame())).toBe(true);
+    expect(location).toBe('https://app.test/');
   });
 });

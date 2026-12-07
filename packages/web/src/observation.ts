@@ -60,9 +60,9 @@ export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
   /**
-   * The main document's URL without its fragment, as its read named it;
-   * unset when reading the main document itself. A frame the page filled
-   * with `document.open()` has this URL, and its content is the page's own.
+   * The main document's location without its fragment; unset when reading
+   * the main document itself. A frame the page filled with `document.open()`
+   * has this URL, and its content is the page's own.
    */
   readonly mainDocument?: string;
   /** Remaining node budget shared across every document of the observation. */
@@ -89,8 +89,11 @@ export interface CapturedDocument {
    * count.
    */
   readonly truncated: boolean;
-  /** `location.href` of the document the reader walked, taken in the same in-page call. */
-  readonly href: string;
+  /**
+   * Where the main document was when it was read (see `observedLocation`); a
+   * frame's own `location.href`.
+   */
+  readonly location: string;
 }
 
 /** One observed node awaiting publication once its document captured successfully. */
@@ -186,7 +189,9 @@ async function captureInto(
     : metadata;
   const { nodes, ids, truncated: walkTruncated, href } = decoded;
   if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
-  const main = mainDocument ?? withoutFragment(href);
+  // Decided before anything else is read, while the browser still shows the document read.
+  const location = framePath.length === 0 ? observedLocation(href, host.url(), deps.site) : href;
+  const main = mainDocument ?? withoutFragment(location);
   // A frame can navigate between the check on its URL and its read: it stays
   // in only if the document read and the browser's URL after it are both the app's.
   if (framePath.length > 0 && !(admitsFrame(href, deps.site, main) && admitsFrame(host.url(), deps.site, main))) {
@@ -259,18 +264,18 @@ async function captureInto(
     // always has nodes, so the capture is worth repeating.
     throw new EngineError('NODE_STALE', 'observation produced no nodes', { retryable: true });
   }
-  return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated, href };
+  return { tree: assembleTree(nodes, ids, framePath, frameChildren), nodeCount, truncated, location };
 }
 
 /**
- * The location of an observation: the browser's URL `shown` after the read,
- * unless the read walked a `file:` document the browser no longer shows.
- * Then it names that file, so a file app's directory bound judges what was
- * read. When the browser shows another file, the read cannot say which one
- * it walked.
+ * Where the main document was when it was read: the browser's URL `shown`,
+ * unless a file app's read walked a local file the browser no longer shows.
+ * Then it names that file, so the app's directory bound judges what was read;
+ * a page on a site never reads a file. When the browser shows another file,
+ * the read cannot say which one it walked.
  */
-export function observedLocation(href: string, shown: string): string {
-  if (withoutFragment(href) === withoutFragment(shown) || !href.startsWith('file:')) return shown;
+function observedLocation(href: string, shown: string, site: string | undefined): string {
+  if (site !== undefined || !href.startsWith('file:') || withoutFragment(href) === withoutFragment(shown)) return shown;
   if (shown.startsWith('file:')) throw new EngineError('NODE_STALE', 'the page moved to another file while it was read', { retryable: true });
   return href;
 }

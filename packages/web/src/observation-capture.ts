@@ -3,7 +3,7 @@
 import type { Page } from 'playwright-core';
 import { EngineError, type EngineObserveOptions, type EngineSnapshot, type OperationContext } from '@e2e-dev/core/engine';
 import { CaptureScope } from './capture-scope.ts';
-import { captureDocument, observedLocation, ROOT_NODE_ID } from './observation.ts';
+import { captureDocument, ROOT_NODE_ID } from './observation.ts';
 import { capturePixels } from './observe.ts';
 import { RefRegistry, type CapturedObservation, type ListedTarget } from './refs.ts';
 import { cancelled, currentViewport } from './support.ts';
@@ -63,7 +63,7 @@ export async function captureObservation(
         pixelCapture,
       ]);
       snapshot = {
-        location: observedLocation(captured.href, page.url()),
+        location: captured.location,
         root: captured.tree,
         viewport: { width: viewport.width, height: viewport.height },
         ...(captured.truncated ? { truncated: true } : {}),
