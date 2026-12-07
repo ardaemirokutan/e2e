@@ -45,7 +45,7 @@ function document(stalled?: ReadStage) {
     // Runs the engine's page function on the read's result, as the page would.
     evaluate: vi.fn(async (read: (observation: unknown) => unknown) => {
       await checkpoint('metadata');
-      return read({ nodes: [{ ...raw, ...(stalled === 'frame' || stalled === 'element' ? { frameSelector: '#child', frameInset: { x: 0, y: 0, width: 100, height: 80 } } : {}) }], ids: ['n1'], truncated: false, href: 'https://app.test/' });
+      return read({ nodes: [{ ...raw, ...(stalled === 'frame' || stalled === 'element' ? { frameSelector: '#child', frameInset: { x: 0, y: 0, width: 100, height: 80 } } : {}) }], ids: ['n1'], truncated: false, href: 'https://app.test' });
     }),
     getProperty: vi.fn(async () => { await checkpoint('elements'); return elements; }),
   };

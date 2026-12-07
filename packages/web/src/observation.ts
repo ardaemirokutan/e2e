@@ -60,11 +60,12 @@ export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
   /**
-   * The main document's URL without its fragment, when its read and the
-   * browser agreed on it; unset for the main document itself. A frame at it
-   * shows content already observed: a blank frame the page filled with
-   * `document.open()` takes the URL of the page that wrote it. Every other
-   * URL a frame below the main document can name is on the site already.
+   * The main document's URL without its fragment, when the browser showed
+   * the same URL after its read; unset for the main document itself. A
+   * frame at it shows content already observed: a blank frame the page
+   * filled with `document.open()` takes the URL of the page that wrote it.
+   * Every other URL a frame below the main document can name is on the site
+   * already.
    */
   readonly mainDocument?: string;
   /** Remaining node budget shared across every document of the observation. */
@@ -91,7 +92,11 @@ export interface CapturedDocument {
    * count.
    */
   readonly truncated: boolean;
-  /** `location.href` of the document the reader walked, taken in the same in-page call. */
+  /**
+   * `location.href` of the document the reader walked, taken in the same
+   * in-page call. For the main document the browser still showed it after
+   * the read, so this is the observation's location.
+   */
   readonly href: string;
 }
 
@@ -198,13 +203,17 @@ async function captureInto(
   // answer is its own.
   if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
   if (framePath.length > 0 && !admitsFrame(href, deps.site, mainDocument)) throw new OffSiteDocument();
-  // A page can make its own realm answer any URL, so the main document's
-  // URL admits frames only when the browser shows the same document after
-  // the read. A page that navigates away to make the browser agree loses
-  // the context the frames below are read through.
-  const main = framePath.length > 0
-    ? mainDocument
-    : withoutFragment(href) === withoutFragment(host.url()) ? withoutFragment(href) : undefined;
+  // The page can navigate between the read and any later look at its URL,
+  // and can make its own realm answer any URL. The read stands only when
+  // the browser shows its document after it: at the same URL, or at
+  // `about:blank`, which Chromium keeps for a document the page wrote (whose
+  // own URL is the writer's). Only a URL the browser shows vouches for
+  // frames at it.
+  const shown = framePath.length === 0 ? withoutFragment(host.url()) : undefined;
+  if (shown !== undefined && shown !== withoutFragment(href) && shown !== 'about:blank') {
+    throw new EngineError('NODE_STALE', 'the page navigated while it was read', { retryable: true });
+  }
+  const main = framePath.length > 0 ? mainDocument : shown === withoutFragment(href) ? shown : undefined;
   if (!Array.isArray(ids) || ids.length !== nodes.length) {
     throw new EngineError('ENGINE_FAILURE', 'observation ids do not align with its nodes', {
       retryable: false,

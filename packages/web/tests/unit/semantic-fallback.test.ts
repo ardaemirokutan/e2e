@@ -80,7 +80,7 @@ describe('semantic capture fallback', () => {
     const dispose = vi.fn(async () => undefined);
     vi.mocked(captureDocument).mockImplementationOnce(async (deps) => {
       deps.commit('old', { kind: 'listed', list: new ElementList({ dispose } as unknown as JSHandle), index: 0 });
-      return { tree: { ref: { id: ROOT_NODE_ID, revision: '' } }, truncated: false, nodeCount: 1, href: 'https://app.test/' };
+      return { tree: { ref: { id: ROOT_NODE_ID, revision: '' } }, truncated: false, nodeCount: 1, href: 'https://app.test/current' };
     });
     await surface.observe(operation());
     const result = await surface.observe(operation(), { pixels: true, pixelFallback: true });

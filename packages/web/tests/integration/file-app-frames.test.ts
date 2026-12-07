@@ -137,22 +137,30 @@ describe('frames of a file app', () => {
       window.eval = (source: string) => (typeof source === 'string' && source.includes('=> observation.href') ? () => secret : evaluate(source));
     }, secretUrl());
 
-    const { tree, truncated } = await observe(page);
-
-    expect(tree).toContain('inline content');
-    expect(tree).not.toContain(SECRET);
-    expect(truncated).toBeUndefined();
+    // The browser shows another document than the page claims, so nothing of the read is kept.
+    await expect(observe(page)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
   });
 
-  it('reports the location of the file it read when the page moved on before the URL was taken', async () => {
+  it('keeps no read of a page that moved on before the browser was asked for its URL', async () => {
     const page = await context.newPage();
     opened = page;
     await page.goto(secretUrl(), { waitUntil: 'load' });
     page.url = () => appUrl();
 
+    // The tree read the local file; a location naming the app would let it past the harness.
+    await expect(observe(page)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true });
+  });
+
+  it('names the file it read when the browser shows a blank page after the read', async () => {
+    const page = await context.newPage();
+    opened = page;
+    await page.goto(secretUrl(), { waitUntil: 'load' });
+    // Chromium shows `about:blank` for a page the app wrote, so a blank page does not make the read stale.
+    page.url = () => 'about:blank';
+
     const { tree, location } = await observe(page);
 
-    // The text was read, so the location must name its file for the harness to withhold it.
+    // The location names the file whose text was read, so the harness withholds it.
     expect(tree).toContain(SECRET);
     expect(location).toBe(secretUrl());
   });
