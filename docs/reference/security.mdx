@@ -162,7 +162,10 @@ lists.
 
 Observations leave out child frames from other sites, and `data:` frames.
 The browser engine compares hostnames without a public suffix list, so a
-shared hosting domain such as `vercel.app` counts as one site.
+shared hosting domain such as `vercel.app` counts as one site. On a target
+whose `app.url` is a file, which has no site, only blank, `srcdoc`, and
+page-written frames are read. The check applies to the document the engine
+read, so a frame that navigates during the read stays out.
 
 ### Secret fills
 

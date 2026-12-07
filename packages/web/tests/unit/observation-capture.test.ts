@@ -44,7 +44,7 @@ function document(stalled?: ReadStage) {
     dispose: vi.fn(async () => undefined),
     evaluate: vi.fn(async () => {
       await checkpoint('metadata');
-      return JSON.stringify({ nodes: [{ ...raw, ...(stalled === 'frame' || stalled === 'element' ? { frameSelector: '#child', frameInset: { x: 0, y: 0, width: 100, height: 80 } } : {}) }], ids: ['n1'], truncated: false });
+      return JSON.stringify({ nodes: [{ ...raw, ...(stalled === 'frame' || stalled === 'element' ? { frameSelector: '#child', frameInset: { x: 0, y: 0, width: 100, height: 80 } } : {}) }], ids: ['n1'], truncated: false, href: 'https://app.test/' });
     }),
     getProperty: vi.fn(async () => { await checkpoint('elements'); return elements; }),
   };

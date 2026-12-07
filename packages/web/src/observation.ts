@@ -48,7 +48,7 @@ export type DocumentHost = Pick<Frame, 'evaluateHandle'>;
 /** What one capture needs from the surface that owns the generation. */
 export interface CaptureDeps {
   readonly testIdAttribute: string;
-  /** The app's site; a child frame off it stays a boundary node. Undefined admits no child frame. */
+  /** The app's site; a child frame off it stays a boundary node. Undefined (a file app) admits only blank and `srcdoc` frames, and one at an enclosing document. */
   readonly site: string | undefined;
   /** Reserves a disjoint range before the reader can stamp any element, including on timeout. */
   reserveIds(count: number): number;
@@ -59,6 +59,13 @@ export interface CaptureDeps {
 export interface CaptureOptions {
   /** Enclosing frame selectors, outermost first; empty for the main document. */
   readonly framePath: readonly string[];
+  /**
+   * URLs of the enclosing documents as their reads found them, outermost
+   * first. A frame document at one of them is content already observed: a
+   * blank frame its parent filled with `document.open()` takes the parent's
+   * URL.
+   */
+  readonly enclosingDocuments?: readonly string[];
   /** Remaining node budget shared across every document of the observation. */
   readonly budget: number;
   /**
@@ -89,6 +96,13 @@ export interface CapturedDocument {
 type StagedRef = readonly [id: string, target: ListedTarget];
 
 /**
+ * A child frame's read found a document off the app's site: the frame
+ * navigated after its URL was checked. Thrown before any of the document's
+ * nodes are staged, so nothing of it is published or stitched in.
+ */
+class OffSiteDocument extends Error {}
+
+/**
  * Captures one document's semantic tree, then descends into each observed
  * iframe boundary node via its content frame and stitches the child
  * document under it. Frame capture is best-effort: a detached or unloaded
@@ -100,7 +114,7 @@ export async function captureDocument(
   host: DocumentHost,
   options: CaptureOptions,
 ): Promise<CapturedDocument> {
-  const { framePath, budget, signal } = options;
+  const { framePath, enclosingDocuments = [], budget, signal } = options;
   const cap = framePath.length === 0 ? DOCUMENT_CAPTURE_TIMEOUT_MS : FRAME_CAPTURE_TIMEOUT_MS;
   const deadline = Math.min(options.deadline, Date.now() + cap);
   const scope = new CaptureScope(deadline, signal);
@@ -117,7 +131,7 @@ export async function captureDocument(
     if (owned) staged.push([id, target]);
   };
   return scope.run(async () => {
-    const captured = await captureInto(deps, scope, stage, host, framePath, budget, signal);
+    const captured = await captureInto(deps, scope, stage, host, { framePath, enclosingDocuments, budget, signal });
     scope.check();
     for (const [id, target] of staged) {
       deps.commit(id, target);
@@ -133,9 +147,7 @@ async function captureInto(
   scope: CaptureScope,
   stage: (id: string, target: ListedTarget) => void,
   host: DocumentHost,
-  framePath: readonly string[],
-  budget: number,
-  signal: AbortSignal,
+  { framePath, enclosingDocuments, budget, signal }: Pick<Required<CaptureOptions>, 'framePath' | 'enclosingDocuments' | 'budget' | 'signal'>,
 ): Promise<CapturedDocument> {
   const captured = await scope.read(() => host.evaluateHandle(readDocumentSemanticsFunction, {
     testIdAttribute: deps.testIdAttribute,
@@ -152,7 +164,7 @@ async function captureInto(
   // The metadata is JSON data. Sending one string avoids Playwright recursively
   // encoding every field of every node across the protocol.
   const metadata = await scope.read(() => captured.evaluate((observation) => {
-    const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated };
+    const data = { nodes: observation.nodes, ids: observation.ids, truncated: observation.truncated, href: observation.href };
     // Application serializers may transform valid metadata as well as throw.
     // Keep Playwright's structured transfer when the page changes JSON behavior.
     try {
@@ -171,7 +183,13 @@ async function captureInto(
     // oxlint-disable-next-line e2e/no-unchecked-json -- page-reported metadata, as unchecked as the structured branch; only the ids and nodes alignment below is checked
     ? JSON.parse(metadata) as Omit<ReturnType<typeof readDocumentSemanticsFunction>, 'elements'>
     : metadata;
-  const { nodes, ids, truncated: walkTruncated } = decoded;
+  const { nodes, ids, truncated: walkTruncated, href } = decoded;
+  // The frame was admitted by the URL it showed before the read, and can
+  // navigate between that check and the read (a blank frame a file app
+  // points at another local file). The reader names the document it walked,
+  // in the same call, so the bound holds for what was read.
+  if (typeof href !== 'string') throw new EngineError('ENGINE_FAILURE', 'observation names no document', { retryable: false });
+  if (framePath.length > 0 && !isOnSiteFrame(href, deps.site) && !enclosingDocuments.includes(href)) throw new OffSiteDocument();
   if (!Array.isArray(ids) || ids.length !== nodes.length) {
     throw new EngineError('ENGINE_FAILURE', 'observation ids do not align with its nodes', {
       retryable: false,
@@ -201,6 +219,8 @@ async function captureInto(
     // frames (ads, trackers, embeds) are not the agent's to read or act
     // on - and a stalled ad frame must not tax the capture. They stay
     // boundary nodes by design, so leaving them out is not truncation.
+    // This check spares the read of a frame already off the site; the read
+    // checks the document it walked again (`OffSiteDocument`).
     if (!isOnSiteFrame(frame.url(), deps.site)) continue;
     // A frame whose navigation has not committed shows nothing yet.
     if (!(await scope.read(() => hasReadableDocument(frame, element)))) continue;
@@ -218,10 +238,13 @@ async function captureInto(
     }
     const child = await scope.read(() => captureDocument({ ...deps, commit: stage }, frame, {
       framePath: [...framePath, selector],
+      enclosingDocuments: [...enclosingDocuments, href],
       budget: remaining,
       deadline: scope.deadline,
       signal,
-    }).catch(() => undefined));
+    }).catch((cause: unknown) => (cause instanceof OffSiteDocument ? 'off-site' as const : undefined)));
+    // Off the site by the time it was read: a boundary like any off-site frame.
+    if (child === 'off-site') continue;
     if (child === undefined) {
       truncated = true;
       continue;
