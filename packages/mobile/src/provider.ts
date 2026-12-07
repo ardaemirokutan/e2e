@@ -279,7 +279,7 @@ function wrapLeaseStateError(
     typeof candidateCode === 'string' && KNOWN_ENGINE_ERROR_CODES.has(candidateCode)
       ? (candidateCode as EngineErrorCode)
       : 'ENGINE_FAILURE';
-  return new EngineError(code, `device provider "${provider.name}" ${action} failed for lease ${lease.id}: ${message(cause)}`, {
+  return new EngineError(code, `device provider "${provider.name}" ${action} failed for lease ${lease.id}`, {
     retryable: false,
     cause,
   });
