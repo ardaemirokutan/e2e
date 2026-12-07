@@ -2,4 +2,4 @@
 '@e2e-dev/core': patch
 ---
 
-Check agent upload paths against canonical on-disk spellings (`realpathSync.native`) and pass the canonical path to the engine.
+An agent `upload` checks each path as the filesystem spells it (see `onDiskPath`), with symlinks resolved and each name in its on-disk form.

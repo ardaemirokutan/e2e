@@ -29,7 +29,16 @@ export function realpathOfExisting(target: string): string {
  * missing tail as written.
  */
 export function onDiskPath(target: string): string {
-  return resolveThroughLinks(target, 0, (value) => realpathSync.native(value));
+  return resolveThroughLinks(target, 0, nativeRealpath);
+}
+
+/** `realpathSync.native`, or `realpathSync` on a volume where the OS call fails for a path that exists. */
+function nativeRealpath(existing: string): string {
+  try {
+    return realpathSync.native(existing);
+  } catch {
+    return realpathSync(existing);
+  }
 }
 
 /** `realpathOfExisting` or `onDiskPath`, having followed `hops` dangling symlinks so far. */

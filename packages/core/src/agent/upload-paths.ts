@@ -9,7 +9,7 @@
  * `sample:<name>` path names one of e2e's own sample files instead.
  */
 
-import { realpathSync, statSync } from 'node:fs';
+import { statSync } from 'node:fs';
 import path from 'node:path';
 import { MAX_TRACE_UPLOAD_PATHS } from '../cache/trace.ts';
 import { TestError } from '../internal/errors.ts';
@@ -31,10 +31,10 @@ export interface AuthorizedUpload {
 /**
  * Authorizes the paths of one upload against the project root, recording
  * every refusal and the final allow as an `upload.path` policy decision.
- * Checks run on canonical on-disk spellings (`realpathSync.native`), and the
- * engine receives those canonical paths. Malformed input and a path that
- * names no regular file are `INVALID_ARGUMENT`, the ordinary failure a model
- * reads and corrects; a path the policy refuses is `POLICY_DENIED`.
+ * The policy reads each path as the filesystem spells it (`onDiskPath`).
+ * Malformed input and a path that names no regular file are
+ * `INVALID_ARGUMENT`, the ordinary failure a model reads and corrects; a
+ * path the policy refuses is `POLICY_DENIED`.
  */
 export function authorizeUploadPaths(host: UploadPolicyHost, paths: unknown, projectRoot: string): AuthorizedUpload {
   if (!Array.isArray(paths) || paths.length === 0 || !paths.every((entry): entry is string => typeof entry === 'string' && entry.trim() !== '')) {
@@ -47,48 +47,28 @@ export function authorizeUploadPaths(host: UploadPolicyHost, paths: unknown, pro
     host.recordPolicy('upload.path', 'denied', 'POLICY_DENIED');
     throw new AgentError('POLICY_DENIED', reason);
   };
-  let canonicalRoot: string | undefined;
-  const resolveRoot = (): string => {
-    canonicalRoot ??= realpathSync.native(projectRoot);
-    return canonicalRoot;
-  };
+  const root = onDiskPath(projectRoot);
   const resolved = paths.map((entry) => {
     if (entry.startsWith(SAMPLE_PREFIX)) return sample(entry.slice(SAMPLE_PREFIX.length));
     const absolute = path.resolve(projectRoot, entry);
-    const checkPolicy = (root: string, target: string): void => {
-      if (!isStrictlyInside(root, target)) {
-        deny(`${JSON.stringify(entry)} is outside the project root; only files inside the project can be uploaded`);
-      }
-      if (hasHiddenSegment(path.relative(root, target))) {
-        deny(`${JSON.stringify(entry)} is a hidden file or sits under a hidden directory; those are never uploaded`);
-      }
-    };
-    let root: string;
-    let canonical: string;
-    try {
-      root = resolveRoot();
-      canonical = realpathSync.native(absolute);
-    } catch {
-      checkPolicy(onDiskPath(path.resolve(projectRoot)), onDiskPath(absolute));
-      throw new TestError('INVALID_ARGUMENT', `no file at ${JSON.stringify(entry)} under the project root`);
+    const onDisk = onDiskPath(absolute);
+    if (!isStrictlyInside(root, onDisk)) {
+      return deny(`${JSON.stringify(entry)} is outside the project root; only files inside the project can be uploaded`);
     }
-    checkPolicy(root, canonical);
+    if (path.relative(root, onDisk).split(path.sep).some((segment) => segment.startsWith('.'))) {
+      return deny(`${JSON.stringify(entry)} is a hidden file or sits under a hidden directory; those are never uploaded`);
+    }
     let file;
     try {
-      file = statSync(canonical);
+      file = statSync(absolute);
     } catch {
       throw new TestError('INVALID_ARGUMENT', `no file at ${JSON.stringify(entry)} under the project root`);
     }
     if (!file.isFile()) throw new TestError('INVALID_ARGUMENT', `${JSON.stringify(entry)} is not a regular file`);
-    return canonical;
+    return absolute;
   });
   host.recordPolicy('upload.path', 'allowed');
   return { given: paths, resolved };
-}
-
-/** Whether any segment of a project-relative path starts with `.`. */
-function hasHiddenSegment(relative: string): boolean {
-  return relative.split(path.sep).some((segment) => segment.startsWith('.'));
 }
 
 /** Where a named sample is; a name that is no sample is the model's to correct. */

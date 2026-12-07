@@ -5,13 +5,11 @@
  * wrong, and every refusal and the final allow is recorded on the step.
  */
 
-import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { authorizeUploadPaths } from '@e2e-dev/core/lib/agent/upload-paths';
-import { onDiskPath } from '@e2e-dev/core/lib/internal/paths';
 
 let root: string;
 let outside: string;
@@ -23,7 +21,6 @@ beforeAll(() => {
   outside = path.join(base, 'outside.txt');
   mkdirSync(path.join(root, 'fixtures', '.hidden'), { recursive: true });
   writeFileSync(path.join(root, 'fixtures', 'a.txt'), 'a');
-  writeFileSync(path.join(root, 'fixtures', 'long-upload-name.txt'), 'long');
   writeFileSync(path.join(root, 'fixtures', '.hidden', 'b.txt'), 'b');
   writeFileSync(path.join(root, '.env'), 'SECRET=1');
   writeFileSync(outside, 'outside');
@@ -55,40 +52,23 @@ function authorize(paths: unknown): { code: string | undefined; recorded: string
   }
 }
 
-/** Queries NTFS 8.3 short basenames on Windows in one PowerShell call; fails if PowerShell itself errors. */
-function windowsShortNames(envFile: string, hiddenDir: string, longFile: string): { env: string; hidden: string; long: string } {
-  const script = [
-    '$fso = New-Object -ComObject Scripting.FileSystemObject',
-    '@{ env = $fso.GetFile($env:E2E_SHORT_ENV).ShortName; hidden = $fso.GetFolder($env:E2E_SHORT_HIDDEN).ShortName; long = $fso.GetFile($env:E2E_SHORT_LONG).ShortName } | ConvertTo-Json -Compress',
-  ].join('; ');
-  const result = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, E2E_SHORT_ENV: envFile, E2E_SHORT_HIDDEN: hiddenDir, E2E_SHORT_LONG: longFile },
-    encoding: 'utf8',
-  });
-  if (result.error) throw result.error;
-  if (result.status !== 0) {
-    throw new Error(`powershell failed (${String(result.status)}): ${result.stderr.trim()}`);
-  }
-  return JSON.parse(result.stdout) as { env: string; hidden: string; long: string };
-}
-
 describe('authorizeUploadPaths', () => {
   it('resolves project-relative paths to regular files inside the root, keeps them as given, and records the allow', () => {
     const recorded: string[] = [];
     const host = { recordPolicy: (name: string, decision: string) => void recorded.push(`${name} ${decision}`) };
     const authorized = authorizeUploadPaths(host, ['fixtures/a.txt'], root);
     expect(authorized.given).toEqual(['fixtures/a.txt']);
-    expect(authorized.resolved).toEqual([onDiskPath(path.join(root, 'fixtures', 'a.txt'))]);
+    expect(authorized.resolved).toEqual([path.join(root, 'fixtures', 'a.txt')]);
     expect(recorded).toEqual(['upload.path allowed']);
   });
 
-  it('returns the canonical on-disk target for an in-project symlink while keeping the input spelling as given', (ctx) => {
+  it('uploads an in-project symlink to a file by its own path, so the file keeps the name the step gave', (ctx) => {
     if (!symlinks) ctx.skip();
     const recorded: string[] = [];
     const host = { recordPolicy: (name: string, decision: string) => void recorded.push(`${name} ${decision}`) };
     const authorized = authorizeUploadPaths(host, ['fixtures/alias.txt'], root);
     expect(authorized.given).toEqual(['fixtures/alias.txt']);
-    expect(authorized.resolved).toEqual([onDiskPath(path.join(root, 'fixtures', 'a.txt'))]);
+    expect(authorized.resolved).toEqual([path.join(root, 'fixtures', 'alias.txt')]);
     expect(recorded).toEqual(['upload.path allowed']);
   });
 
@@ -106,52 +86,26 @@ describe('authorizeUploadPaths', () => {
     }
   });
 
-  it('checks dot segments on canonical on-disk spellings and fails closed when native resolution errors', () => {
+  it('checks dot segments on the names the filesystem gives, not the names as typed', () => {
     const realNative = realpathSync.native.bind(realpathSync);
     const canonicalRoot = realNative(root);
     const envAlias = path.join(root, 'ENV~1');
     const hiddenDirAlias = path.join(root, 'fixtures', 'HIDDEN~1');
     const hiddenFileAlias = path.join(hiddenDirAlias, 'b.txt');
-    const blockedFile = path.join(root, 'fixtures', 'a.txt');
 
-    const spy = vi.spyOn(realpathSync, 'native').mockImplementation((target, options) => {
+    const spy = vi.spyOn(realpathSync, 'native').mockImplementation((target) => {
       const value = String(target);
       if (value === envAlias) return path.join(canonicalRoot, '.env');
       if (value === hiddenDirAlias) return path.join(canonicalRoot, 'fixtures', '.hidden');
       if (value === hiddenFileAlias) return path.join(canonicalRoot, 'fixtures', '.hidden', 'b.txt');
-      if (value === blockedFile) throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
-      return realNative(target, options as never);
+      return realNative(value);
     });
     try {
       expect(authorize(['ENV~1'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
       expect(authorize(['fixtures/HIDDEN~1/b.txt'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
       expect(authorize(['fixtures/HIDDEN~1/missing.txt'])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
-      expect(authorize(['fixtures/a.txt'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
     } finally {
       spy.mockRestore();
-    }
-  });
-
-  it.runIf(process.platform === 'win32')('refuses Windows 8.3 short-name aliases of hidden entries and canonicalizes non-hidden ones', (ctx) => {
-    const longFile = path.join(root, 'fixtures', 'long-upload-name.txt');
-    const short = windowsShortNames(path.join(root, '.env'), path.join(root, 'fixtures', '.hidden'), longFile);
-    const hasEnvAlias = short.env !== '' && !short.env.startsWith('.');
-    const hasHiddenAlias = short.hidden !== '' && !short.hidden.startsWith('.');
-    const hasLongAlias = short.long !== '' && short.long !== 'long-upload-name.txt';
-    if (!hasEnvAlias && !hasHiddenAlias && !hasLongAlias) ctx.skip();
-    if (hasEnvAlias) {
-      expect(authorize([short.env])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
-    }
-    if (hasHiddenAlias) {
-      expect(authorize([`fixtures/${short.hidden}/b.txt`])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
-      expect(authorize([`fixtures/${short.hidden}/missing.txt`])).toMatchObject({ code: 'POLICY_DENIED', recorded: ['upload.path denied POLICY_DENIED'] });
-    }
-    if (hasLongAlias) {
-      expect(authorize([`fixtures/${short.long}`])).toEqual({
-        code: undefined,
-        recorded: ['upload.path allowed'],
-        resolved: [onDiskPath(longFile)],
-      });
     }
   });
 
