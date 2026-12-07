@@ -289,7 +289,7 @@ const providerStateSchema = z.object({
   format: z.string().trim().min(1),
   version: z.number().int().min(1),
   data: z.unknown(),
-  expiresAt: z.string().optional(),
+  expiresAt: z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'expiresAt must be a valid timestamp').optional(),
 });
 
 /** Validates an `EngineState` returned by a device provider before handing it to the harness. */
@@ -299,8 +299,8 @@ function validateProviderState(provider: DeviceProvider, lease: DeviceLease, val
       retryable: false,
     });
   const parsed = providerStateSchema.safeParse(value);
-  if (!parsed.success || !('data' in (value as Record<string, unknown>))) {
-    const detail = parsed.success ? 'missing data field' : (parsed.error.issues[0]?.message ?? 'invalid shape');
+  if (!parsed.success || parsed.data.data === undefined) {
+    const detail = parsed.success ? 'data must be defined' : (parsed.error.issues[0]?.message ?? 'invalid shape');
     throw invalid(detail);
   }
   try {

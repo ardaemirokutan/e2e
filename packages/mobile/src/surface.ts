@@ -107,7 +107,7 @@ function isValidAppId(value: string): boolean {
   return SAFE_BUNDLE_ID.test(value) && value.includes('.') && !value.includes('..');
 }
 
-/** Bounds a session state operation by its timeout and caller abort signal. */
+/** Bounds a session state operation by its timeout and caller abort signal, even if a provider ignores `signal`. */
 async function withOperationBudget<T>(
   operation: OperationContext,
   label: string,
@@ -121,13 +121,27 @@ async function withOperationBudget<T>(
     timeout.abort();
   }, Math.max(1, operation.timeoutMs));
   const combined = AbortSignal.any([operation.signal, timeout.signal]);
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      reject(
+        didTimeout
+          ? new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms`, { retryable: false })
+          : cancelled(`${label} cancelled`),
+      );
+    };
+    combined.addEventListener('abort', onAbort, { once: true });
+  });
+  const work = run(combined);
+  void work.catch(() => undefined);
   try {
-    return await run(combined);
+    return await Promise.race([work, aborted]);
   } catch (cause) {
     if (didTimeout) throw new EngineError('OPERATION_TIMEOUT', `${label} timed out after ${operation.timeoutMs}ms`, { retryable: false });
     if (operation.signal.aborted) throw cancelled(`${label} cancelled`);
     throw cause;
   } finally {
+    if (onAbort !== undefined) combined.removeEventListener('abort', onAbort);
     clearTimeout(timer);
   }
 }
@@ -1004,7 +1018,12 @@ export class AgentDeviceSurface<Platform extends MobilePlatform = MobilePlatform
     };
     const reuse = context.reuseSignal;
     reuse?.addEventListener('abort', close, { once: true });
-    const canKeepSession = this.device?.leaseId !== undefined && recording?.kind !== 'screen' && reuse !== undefined && !reuse.aborted;
+    const canKeepSession =
+      scrubError === undefined &&
+      this.device?.leaseId !== undefined &&
+      recording?.kind !== 'screen' &&
+      reuse !== undefined &&
+      !reuse.aborted;
     if (!canKeepSession) close();
     try {
       const stopping = recording?.kind === 'lease' ? this.stopLeaseRecording(recording, context.signal).catch(() => undefined) : undefined;

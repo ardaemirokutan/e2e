@@ -657,6 +657,7 @@ export interface DeviceProvider {
   acquire(request: DeviceRequest): Promise<DeviceLease>;
   release(lease: DeviceLease, context: DeviceReleaseContext): Promise<void>;
   record?(lease: DeviceLease, context: ProviderRecordContext): Promise<ProviderRecording>;
+  readonly state?: DeviceStateProvider;
 }
 
 export interface DeviceLease {
@@ -726,10 +727,12 @@ leased devices, enabling `test.setup`, `session.save()`, `{ session }`, and
 `@e2e-dev/core` `saveState()` / `newSession({ state })`. Like `record`, these
 hooks run in the worker process with only the travelled `DeviceLease` fields,
 plus a `DeviceStateContext` carrying `platform`, `appId`, `runId`, `targetName`,
-`env`, `timeoutMs`, `signal`, and `onMutate`. Call `context.onMutate?.()`
-before mutating device state so the engine calls `clear()` before reusing the
-device if an attempt fails; leaving `state` out omits the capability on that
-provider's leases.
+`env`, `timeoutMs`, `signal`, and `onMutate`. The engine calls `clear()` at
+the end of every attempt that captured or restored state (retrying on reuse or
+disposal if cleanup fails) so credentials never leak into later sessionless
+tests; call `context.onMutate?.()` before mutating device state so an aborted
+or partially failed restore is cleared too. Leaving `state` out omits the
+capability on that provider's leases.
 </Accordion>
 
 <Accordion title="Example: a provider for a session API">

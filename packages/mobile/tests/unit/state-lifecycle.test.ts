@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { EngineError, type OperationContext } from '@e2e-dev/core/engine';
+import { EngineError, type EngineState, type OperationContext } from '@e2e-dev/core/engine';
 import type { DeviceLease, DeviceProvider, DeviceStateContext } from '../../src/provider.ts';
 import { boot, harness, type Harness } from '../helpers/harness.ts';
 
@@ -97,8 +97,7 @@ describe('DeviceProvider.state seam', () => {
           if (ctx.signal.aborted) throw new Error('aborted');
           return { format: 'farm', version: 1, data: { ok: true } };
         },
-        restore: async (_lease, _state, ctx) =>
-          new Promise((_res, rej) => ctx.signal.addEventListener('abort', () => rej(new Error('aborted')), { once: true })),
+        restore: async () => new Promise(() => undefined),
         clear: async () => {
           clearCalls += 1;
           if (failClearsRemaining > 0) {
@@ -128,12 +127,21 @@ describe('DeviceProvider.state seam', () => {
       code: 'OPERATION_TIMEOUT',
     });
 
-    // Failed endAttempt retries clear during dispose.
-    failClearsRemaining = 1;
+    // Failed endAttempt retries clear during dispose; if dispose scrub still fails, session reuse is revoked.
+    failClearsRemaining = 2;
+    let closedSessions = 0;
+    h.fake.respond('sessions.close', () => {
+      closedSessions += 1;
+      return { closed: true };
+    });
     await h.engine.state!.capture(operation());
     await expect(endAttempt(h)).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
-    await h.engine.dispose!({ timeoutMs: 10_000, signal: new AbortController().signal });
+    const reuse = new AbortController();
+    await expect(
+      h.engine.dispose!({ timeoutMs: 10_000, signal: new AbortController().signal, reuseSignal: reuse.signal }),
+    ).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
     expect(clearCalls).toBe(5);
+    expect(closedSessions).toBe(1);
   });
 
   it('validates provider.state shape, rejects invalid returned EngineState, preserves INVALID_STATE without clearing, and rejects invalid bundleIds', async () => {
@@ -144,12 +152,18 @@ describe('DeviceProvider.state seam', () => {
     expect(harness({ platform: 'ios', device: stateless }).engine.capabilities.has('state')).toBe(false);
 
     let clearCalls = 0;
+    const badCaptures: unknown[] = [
+      { format: '', version: 1, data: {} },
+      { format: 'farm', version: 1, data: undefined },
+      { format: 'farm', version: 1, data: {}, expiresAt: 'not-a-timestamp' },
+    ];
+    let captureIdx = 0;
     const provider: DeviceProvider = {
       name: 'bad-payload-farm',
       acquire: async () => ({ id: 'lease-bad', daemon: { baseUrl: 'https://farm.example.test' } }),
       release: async () => {},
       state: {
-        capture: async () => ({ format: '', version: 1, data: {} }),
+        capture: async () => badCaptures[captureIdx++] as EngineState,
         restore: async () => {
           throw new EngineError('INVALID_STATE', 'snapshot rejected before mutation', { retryable: false });
         },
@@ -165,7 +179,9 @@ describe('DeviceProvider.state seam', () => {
     await boot(h, 'cloud', 0, prepared?.env ?? {});
     await startAttempt(h);
 
-    await expect(h.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    for (let i = 0; i < badCaptures.length; i++) {
+      await expect(h.engine.state!.capture(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE' });
+    }
     await expect(h.engine.state!.restore({ format: 'bad', version: 1, data: {} }, operation())).rejects.toMatchObject({ code: 'INVALID_STATE' });
     await endAttempt(h);
     expect(clearCalls).toBe(0);
