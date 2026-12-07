@@ -95,8 +95,8 @@ export interface AttemptIdentity {
 
 /** What a policy's `reserve` publishes for the attempt, withdrawn by `release`. */
 export interface AttemptPublication {
-  /** Failures the publication holds at close, such as soft assertions; called once. */
-  close(): unknown;
+  /** Failures the publication holds at close, such as soft assertions, redacted with the attempt's `redact`; called once. */
+  close(redact: (text: string) => string): unknown;
   readonly secondaryErrors?: readonly E2EError[];
   release(): void;
 }
@@ -328,7 +328,7 @@ export async function launchAttempt<Sessions extends EngineSessions, Extra>(
         steps.nameRunning(reason, options.cancelsOnClose.cut);
       }
       end.abort(reason);
-      for (const error of [abandonedStep, abandonedPoll, reservation.publication?.close()]) if (error !== undefined) recordFailure(error, 'body');
+      for (const error of [abandonedStep, abandonedPoll, reservation.publication?.close(redact)]) if (error !== undefined) recordFailure(error, 'body');
       const secondaryErrors = reservation.publication?.secondaryErrors;
       if (timedOut && secondaryErrors !== undefined) {
         // Let cancelled retries record their last failures before closing the report.

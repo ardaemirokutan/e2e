@@ -248,7 +248,12 @@ export function registerProviderKeys(env: Readonly<Record<string, string | undef
   for (const name of PROVIDER_KEY_VARIABLES) registerKey(name, env[name]);
 }
 
-const beside: SecretsBeside = {
+/**
+ * What every session in this process shares and the provider keys, for a
+ * ledger of the process's own text to redact beside its own values
+ * (`processSecrets`, an app command's quoted log).
+ */
+export const processSecretsBeside: SecretsBeside = {
   get revision() {
     return shared().revision + providerKeys().values.size;
   },
@@ -262,7 +267,7 @@ const besideStatic: SecretsBeside = {
     return providerKeys().values.size;
   },
   values: () => [],
-  providerKeys: beside.providerKeys,
+  providerKeys: processSecretsBeside.providerKeys,
 };
 
 /**
@@ -271,7 +276,7 @@ const besideStatic: SecretsBeside = {
  * the worker through here. Holds the static values as they are declared;
  * provider-backed values join as they resolve.
  */
-export const processSecrets = new SecretLedger([], beside);
+export const processSecrets = new SecretLedger([], processSecretsBeside);
 
 /**
  * `processSecrets.redact` for an error with no session to redact it. Reads
@@ -448,7 +453,7 @@ export function sessionLedger(
   let ledger = ledgerBySession.get(session);
   if (ledger === undefined) {
     const own = seedProcess(secrets);
-    ledger = new SecretLedger(own, beside);
+    ledger = new SecretLedger(own, processSecretsBeside);
     sharingByLedger.set(ledger, share(own));
     ledgerBySession.set(session, ledger);
   }

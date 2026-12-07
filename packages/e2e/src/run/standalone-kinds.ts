@@ -63,7 +63,7 @@ export function openStandaloneHost(options: StandaloneHostOptions): Promise<Stan
       }, publication.signal);
       // The live attempt's secrets resolve against its own config while other hosts hold theirs.
       const releaseRegistry = holdSecretRegistry(config, { live: true });
-      return { close: () => soft.close(), secondaryErrors, release: () => { publication.abort(); releaseRegistry(); } };
+      return { close: (redact) => soft.close(redact), secondaryErrors, release: () => { publication.abort(); releaseRegistry(); } };
     },
     launched: () => ({ report: undefined }),
     closed: async ({ worker, extra, identity, agent, options: opened, tracePath, redact, record }) => {

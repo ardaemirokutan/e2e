@@ -534,8 +534,41 @@ describe('ManagedProcess stall diagnostics', () => {
     const failure = await failureOf(app, 'fatal: done');
     const quoted = failure.message.split('\n').slice(2);
     expect(quoted).toContain('  [startup output omitted]');
+    expect(quoted.filter((line) => line === '  <secret:KEY>')).toHaveLength(2);
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(1, 20));
     expect(fs.readFileSync(path.join(dir, log), 'utf8')).toContain(keyLines.join('\n'));
+  });
+
+  it('redacts values the app colors, a line at a time or inside the value, before the colors are stripped', async () => {
+    const key = ['-----BEGIN PRIVATE KEY-----', 'MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7', '-----END PRIVATE KEY-----'].join('\n');
+    const script = [
+      `const red = (text) => '\\u001b[31m' + text + '\\u001b[0m'`,
+      `process.stdout.write(process.env.KEY.split('\\n').map(red).join('\\n') + '\\n')`,
+      `const token = process.env.TOKEN`,
+      `process.stdout.write('token=' + token.slice(0, 6) + '\\u001b[1m' + token.slice(6) + '\\u001b[0m\\n')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: key, TOKEN: 'hunter2-hunter2' } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'token=');
+    expect(failure.message.split('\n').slice(2)).toEqual(['  <secret:KEY>', '  token=<secret:TOKEN>']);
+  });
+
+  it('reads a log past 2 MiB at its ends, and redacts a value the read of its end starts inside', async () => {
+    // The key's first lines sit before the last MiB, where the tail read starts; the empty lines after it quote as nothing,
+    // so its last lines would reach the quote if redaction started where the read does.
+    const keyLines = Array.from({ length: 6 }, (_, i) => `${String(i)}${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}`);
+    const script = [
+      `const key = process.env.KEY`,
+      `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
+      `process.stdout.write(key + '\\n' + '\\n'.repeat(1_047_968) + key + '\\nfatal: done\\n')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    const quoted = failure.message.split('\n').slice(2);
+    expect(quoted.slice(-3)).toEqual(['  [startup output omitted]', '  <secret:KEY>', '  fatal: done']);
+    expect(quoted[0]).toMatch(/^ {2}filler 0001 f+$/);
+    for (const line of keyLines) expect(failure.message).not.toContain(line.slice(1, 20));
   });
 
   it('redacts inheritEnv values from the quoted output too', async () => {

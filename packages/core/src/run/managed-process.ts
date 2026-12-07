@@ -3,11 +3,13 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 import { stripVTControlCharacters } from 'node:util';
 import type { Readiness, SpawnedCommand } from '../config/command.ts';
 import { InfrastructureError } from '../internal/errors.ts';
 import { SecretLedger, StreamRedactor } from '../internal/redact.ts';
 import { sleep } from '../internal/time.ts';
+import { processSecretsBeside } from './secrecy.ts';
 
 const INHERITED_ENV = ['PATH', 'HOME', 'TMPDIR', 'TMP', 'TEMP', 'SystemRoot', 'COMSPEC'] as const;
 
@@ -27,6 +29,8 @@ const PROGRESS_NOTICE_MIN_MS = 5_000;
 /** How much of the process's own output a startup failure quotes, from each end of it. */
 const OUTPUT_WINDOW_LINES = 20;
 const OUTPUT_WINDOW_BYTES = 4_096;
+/** How much of each end of a long log the quote reads; a log within twice this is read whole. */
+const OUTPUT_SCAN_BYTES = 1_048_576;
 /** How much of the log one read takes in as the quote streams through it. */
 const READ_CHUNK_BYTES = 65_536;
 /** Every line break a log may hold, `\r\n` first so it counts once. */
@@ -166,9 +170,13 @@ export class ManagedProcess {
   private watching = false;
   private reusedExisting = false;
   private spawnedProcess = false;
-  /** Hides `command.env` and `inheritEnv` values in a quoted startup failure; built at spawn. */
-  /** The `command.env` and `inheritEnv` values a quote of the log redacts, built at spawn. */
-  private envSecrets = new SecretLedger();
+  /**
+   * What a quote of the log redacts: the `command.env` and `inheritEnv`
+   * values, built at spawn, and what the process's sessions share, since
+   * the quote's indentation keeps a later pass from matching a value that
+   * spans lines.
+   */
+  private envSecrets = new SecretLedger([], processSecretsBeside);
 
   constructor(
     private readonly label: string,
@@ -245,6 +253,7 @@ export class ManagedProcess {
     const { env, inherited } = childEnv(this.command, this.hooks.env ?? process.env);
     this.envSecrets = new SecretLedger(
       [...inherited, ...Object.entries(this.command.env ?? {})].filter(([, value]) => value.length >= REDACTED_ENV_MIN_LENGTH),
+      processSecretsBeside,
     );
 
     const logFd = this.openLog();
@@ -369,26 +378,26 @@ export class ManagedProcess {
   /**
    * The lines appended to the log past `offset`, redacted, terminal controls
    * stripped, bounded so a chatty process cannot turn the message into the
-   * whole log (see `OutputQuote`). Everything appended is read through one
-   * redactor before any line is split, dropped, or cut, so a value that
-   * spans lines, or one a bound falls inside, is a marker in every line it
-   * reached. That reads the whole of it, once, and only on a failure.
+   * whole log (`OutputQuote`). What is read passes through the redactor
+   * before any line is dropped or cut (`readQuoted`), so a value that spans
+   * lines, or one a bound falls inside, is a marker in every line it
+   * reached. A log past twice `OUTPUT_SCAN_BYTES` is read at its two ends
+   * only, so a failure never reads more than that however long the process
+   * logged; the gap is one line the quote never shows.
    */
   private outputSince(offset: number): string[] {
     let fd: number | undefined;
     try {
       fd = fs.openSync(this.logPath(), 'r');
       const end = fs.fstatSync(fd).size;
-      const redactor = new StreamRedactor(this.envSecrets);
       const quote = new OutputQuote();
-      const buffer = Buffer.alloc(Math.min(READ_CHUNK_BYTES, Math.max(end - offset, 0)));
-      for (let at = offset; at < end; ) {
-        const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, end - at), at);
-        if (read === 0) break;
-        at += read;
-        quote.push(redactor.push(buffer.subarray(0, read)));
+      if (end - offset <= OUTPUT_SCAN_BYTES * 2) {
+        readQuoted(fd, offset, end, this.envSecrets, quote, 'whole');
+      } else {
+        readQuoted(fd, offset, offset + OUTPUT_SCAN_BYTES, this.envSecrets, quote, 'head');
+        quote.skip();
+        readQuoted(fd, end - OUTPUT_SCAN_BYTES, end, this.envSecrets, quote, 'tail');
       }
-      quote.push(redactor.flush());
       return quote.finish();
     } catch {
       return [];
@@ -478,18 +487,89 @@ export class ManagedProcess {
 }
 
 /**
+ * Reads `[from, to)` of the log into `quote`: decoded, each line stripped of
+ * terminal controls, then redacted as one stream, so a control sequence
+ * inside a value cannot hide it and a value split across reads or lines is
+ * still matched whole. A `head` read stops where the log runs on past it:
+ * what the redactor holds there may continue, and is never released. A
+ * `tail` read starts partway into the log, where an occurrence that began
+ * before it may still run, so redaction starts past its reach
+ * (`alignedStart`).
+ */
+function readQuoted(fd: number, from: number, to: number, ledger: SecretLedger, quote: OutputQuote, part: 'whole' | 'head' | 'tail'): void {
+  const decoder = new StringDecoder('utf8');
+  const lines = new StrippedLines();
+  const redactor = new StreamRedactor(ledger);
+  // The tail's text until it is aligned; undefined once redaction has started.
+  let unaligned: string | undefined = part === 'tail' ? '' : undefined;
+  const take = (text: string): void => {
+    if (unaligned === undefined) {
+      quote.push(redactor.push(text));
+      return;
+    }
+    unaligned += text;
+    const start = alignedStart(ledger, unaligned);
+    if (start === undefined) return;
+    const aligned = unaligned.slice(start);
+    unaligned = undefined;
+    quote.push(redactor.push(aligned));
+  };
+  const buffer = Buffer.alloc(Math.max(Math.min(READ_CHUNK_BYTES, to - from), 0));
+  for (let at = from; at < to; ) {
+    const read = fs.readSync(fd, buffer, 0, Math.min(buffer.length, to - at), at);
+    if (read === 0) break;
+    at += read;
+    take(lines.push(decoder.write(buffer.subarray(0, read))));
+  }
+  if (part === 'head') return;
+  take(lines.end(decoder.end()));
+  if (unaligned === undefined) quote.push(redactor.flush());
+}
+
+/**
+ * Where text read from partway into the log can start to be redacted: past
+ * the first `maxFormLength` characters, which an occurrence the read began
+ * inside may still reach, at a cut no occurrence in the text runs across
+ * (`holdFrom`), so what follows redacts as it does in the whole log.
+ * Undefined until there is enough text to tell.
+ */
+function alignedStart(ledger: SecretLedger, text: string): number | undefined {
+  const reach = ledger.maxFormLength;
+  if (reach === 0) return 0;
+  const cut = ledger.holdFrom(text);
+  return cut >= reach ? cut : undefined;
+}
+
+/** Text arriving in pieces, as whole lines with terminal controls stripped, each ended by `\n`; an unfinished line waits for its end. */
+class StrippedLines {
+  private partial = '';
+
+  push(text: string): string {
+    const lines = (this.partial + text).split(LINE_BREAK);
+    this.partial = lines.pop() ?? '';
+    return lines.map((line) => `${stripVTControlCharacters(line)}\n`).join('');
+  }
+
+  /** What is left once nothing more follows, the unfinished line included. */
+  end(text: string): string {
+    const rest = (this.partial + text).split(LINE_BREAK).map((line) => stripVTControlCharacters(line)).join('\n');
+    this.partial = '';
+    return rest;
+  }
+}
+
+/**
  * The lines a startup failure quotes, taken from redacted text that arrives
- * in pieces: every non-empty line, trailing whitespace and terminal controls
- * gone. A log of up to `2 * OUTPUT_WINDOW_LINES` lines inside two byte
- * windows is quoted whole, and a longer one as its first and last
- * `OUTPUT_WINDOW_LINES`. Past two windows the quote is the complete lines
- * that fit the first window and the last, with `OUTPUT_OMITTED` between
- * them even when one huge line leaves nothing to quote at an end: a service
- * that fails early and then keeps logging, a watcher for instance, would
- * otherwise bury the error that matters under its own tail. Bytes are
- * counted on the quoted lines, a line break each, and a line longer than
- * both windows is never kept, so what is held stays bounded however long
- * the log runs.
+ * in pieces: every non-empty line, trailing whitespace gone. A log of up to
+ * `2 * OUTPUT_WINDOW_LINES` lines inside two byte windows is quoted whole,
+ * and a longer one as its first and last `OUTPUT_WINDOW_LINES`. Past two
+ * windows the quote is the complete lines that fit the first window and the
+ * last, with `OUTPUT_OMITTED` between them even when one huge line leaves
+ * nothing to quote at an end: a service that fails early and then keeps
+ * logging, a watcher for instance, would otherwise bury the error that
+ * matters under its own tail. Bytes are counted on the quoted lines, a line
+ * break each, and a line longer than both windows is never kept, so what is
+ * held stays bounded however long the log runs.
  */
 class OutputQuote {
   private line = '';
@@ -516,6 +596,12 @@ class OutputQuote {
     });
   }
 
+  /** The gap between the two ends of a log read only at its ends: the line it falls in is cut on both sides, and never quoted. */
+  skip(): void {
+    this.line = '';
+    this.lineTooLong = true;
+  }
+
   /** The quote, the unfinished last line included; nothing more will follow. */
   finish(): string[] {
     this.endLine();
@@ -526,7 +612,7 @@ class OutputQuote {
   }
 
   private endLine(): void {
-    const line = this.lineTooLong ? undefined : stripVTControlCharacters(this.line).trimEnd();
+    const line = this.lineTooLong ? undefined : this.line.trimEnd();
     this.line = '';
     this.lineTooLong = false;
     if (line === '') return;

@@ -19,7 +19,7 @@ import { clampToViewport, requireFinitePoint, requireViewportSize, viewportShare
 import { resolveNavigationUrl } from '../internal/urls.ts';
 import type { ActionEvent, ActionHook, BeforeActionHook, ClickOptions, JsonValue, Momentum, ScrollDirection, Secret } from '../types.ts';
 import { PROJECT_TOOL_EVENT_PREFIX, READ_ONLY_GRAMMAR, type GrammarActionName } from './action-names.ts';
-import { actionEvent, containerKey, describeAction, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
+import { actionEvent, containerText, describeAction, withinKey, type PlacedPoint, type Placement, type RecordableAction } from './actions.ts';
 import { describePosition, hasTwinsWithoutTestId } from '../cache/relocate.ts';
 import { appNavigation } from '../cache/route.ts';
 import { isTapActionName, type NodeActionName, type PointActionName, type PointPathActionName, type RecordedAction } from '../cache/trace.ts';
@@ -980,12 +980,13 @@ export class ActionDispatcher {
    * ran from is marked: that action may have changed the twins.
    */
   private placementOf({ node, observation }: Resolved): Placement {
-    const within = containerKey(node.ref.id, observation.nodes, observation.parents);
+    const whole = containerText(node.ref.id, observation.nodes, observation.parents);
+    const within = whole === undefined ? undefined : withinKey(whole);
     const position = describePosition(node, within, observation.nodes);
     const twinned = hasTwinsWithoutTestId(node, within, observation.nodes);
     const earlier = (position !== undefined || twinned) && observation === this.actedFrom;
     return {
-      ...(within === undefined ? {} : { within }),
+      ...(whole === undefined ? {} : { within: whole }),
       ...(position === undefined ? {} : { position }),
       ...(twinned ? { twinsWithoutTestId: true } : {}),
       ...(earlier ? { countedOnEarlierLook: true } : {}),

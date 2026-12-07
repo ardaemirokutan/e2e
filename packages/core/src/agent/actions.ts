@@ -24,7 +24,7 @@ import {
 } from '../cache/trace.ts';
 import { sanitizeText } from '../internal/errors.ts';
 import type { KeyModifier } from '../engine/contract.ts';
-import { bound, boundIsAmbiguous, collapseText } from '../internal/text.ts';
+import { bound, collapseText } from '../internal/text.ts';
 import type { ActionDetails, ActionEvent, ScrollDirection } from '../types.ts';
 
 /** One committed grammar action, addressed by the node it actually ran against. */
@@ -89,6 +89,12 @@ export type RecordableAction =
 
 /** Where the node sat when it was acted on: its container's key and its place among identical twins. */
 export interface Placement {
+  /**
+   * The container's key whole (`containerText`): describing the action
+   * redacts it with the ledger as it is then, and only then cuts it to the
+   * length `containerKey` gives, so a secret learned after the look is
+   * matched whole.
+   */
   readonly within?: string;
   readonly position?: TracePosition;
   /** Other controls matched the node's fields apart from its test id (`TraceTargetDescriptor.twinsWithoutTestId`). */
@@ -109,6 +115,11 @@ const CONTAINER_ROLES: ReadonlySet<string> = new Set(['row', 'listitem', 'articl
 /** Longest container key kept. */
 const MAX_WITHIN_CHARS = 80;
 
+/** A container key as the trace keeps it and replay compares it: `containerText` cut to its length. */
+export function withinKey(text: string): string {
+  return bound(text, MAX_WITHIN_CHARS);
+}
+
 /**
  * The key of the nearest named container a node sits in, the first text of
  * its row or list item or else the container's own label, when that key says
@@ -128,6 +139,16 @@ export function containerKey(
   nodes: ReadonlyMap<string, RedactedNode>,
   parents: ReadonlyMap<string, string>,
 ): string | undefined {
+  const text = containerText(id, nodes, parents);
+  return text === undefined ? undefined : withinKey(text);
+}
+
+/** `containerKey` before it is cut to length, for the trace to redact whole. */
+export function containerText(
+  id: string,
+  nodes: ReadonlyMap<string, RedactedNode>,
+  parents: ReadonlyMap<string, string>,
+): string | undefined {
   const node = nodes.get(id);
   const own = node === undefined ? '' : squash(node.name ?? node.text ?? '');
   let came = id;
@@ -136,8 +157,8 @@ export function containerKey(
     const container = nodes.get(cursor);
     if (container !== undefined && CONTAINER_ROLES.has(container.role ?? '')) {
       const key = (namedAfterTwinOf(container, nodes.get(came)) ? undefined : firstLeafText(container)) ?? ownLabel(container);
-      const clean = key === undefined ? '' : bound(collapseText(key), MAX_WITHIN_CHARS);
-      return clean === '' || squash(clean) === own ? undefined : clean;
+      const clean = key === undefined ? '' : collapseText(key);
+      return clean === '' || squash(withinKey(clean)) === own ? undefined : clean;
     }
     came = cursor;
     cursor = parents.get(cursor);
@@ -360,23 +381,11 @@ function describePlaced(
   if (described === undefined) return undefined;
   return {
     ...described,
-    ...(placement.within === undefined ? {} : { within: redactWithin(placement.within, redaction) }),
+    ...(placement.within === undefined ? {} : { within: withinKey(redaction.redact(placement.within)) }),
     ...(placement.position === undefined ? {} : { position: placement.position }),
     ...(placement.twinsWithoutTestId === undefined ? {} : { twinsWithoutTestId: placement.twinsWithoutTestId }),
     ...(placement.countedOnEarlierLook === undefined ? {} : { countedOnEarlierLook: placement.countedOnEarlierLook }),
   };
-}
-
-/**
- * A container key through the ledger as it is now. `containerKey` cut a long
- * key at `MAX_WITHIN_CHARS` before a secret learned since could be matched,
- * so a cut key passes through `redactCut` without its ellipsis: a value the
- * cut stopped partway through leaves a leading part that no whole value
- * matches. The key is not cut again, which would cut into a marker: a marker
- * longer than the text it replaced may take it past the bound.
- */
-function redactWithin(within: string, redaction: NodeRedaction): string {
-  return boundIsAmbiguous(within, MAX_WITHIN_CHARS) ? `${redaction.redactCut(within.slice(0, -1))}…` : redaction.redact(within);
 }
 
 /**

@@ -342,13 +342,13 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
           } catch (cause) {
             const notAwaited = await abandonNotAwaited();
             if (isRuntimeSkip(cause)) throw cause;
-            for (const secondary of [...notAwaited, soft.close()]) if (secondary !== undefined) secondaryErrors.push(serialize(secondary, 'body'));
+            for (const secondary of [...notAwaited, soft.close(env.redact)]) if (secondary !== undefined) secondaryErrors.push(serialize(secondary, 'body'));
             throw cause;
           }
           const [notAwaited, ...moreNotAwaited] = await abandonNotAwaited();
           for (const secondary of moreNotAwaited) secondaryErrors.push(serialize(secondary, 'body'));
           if (notAwaited !== undefined) throw notAwaited;
-          const softFailure = soft.close();
+          const softFailure = soft.close(env.redact);
           if (softFailure !== undefined) throw softFailure;
         };
         const work = runInPollScope(polls, mainWork);
@@ -382,7 +382,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         await withTimeout(work, config.cleanupTimeout, () => new Error('the test body did not stop')).catch(() => undefined);
         // A rejection the body left unawaited lands once the microtasks drain.
         await new Promise<void>((resolve) => setImmediate(resolve));
-        const lateSoft = soft.close();
+        const lateSoft = soft.close(env.redact);
         if (lateSoft !== undefined) fail(lateSoft, 'body');
         // A callback the engine ran for the body (a route handler) fails on a path no step awaits.
         try {
@@ -482,7 +482,7 @@ export function createStandaloneTestRun(env: StandaloneTestEnvironment, test: St
         strayInTurn = (cause) => errors.push(serialize(cause, 'afterEach'));
         const soft = new SoftFailures();
         // As after a run's body: a soft matcher in a teardown hook finds the collection closed.
-        soft.close();
+        soft.close(env.redact);
         const publication = new AbortController();
         const leaveWorkerFixtures = started.fixtures?.enter();
         try {

@@ -204,7 +204,7 @@ async function runCode(options: RunCodeOptions, args: RunCodeArgs, signal: Abort
   clearTimeout(deadline);
   end();
   const notes = unawaited === 0 ? [] : [`Note: ${String(unawaited)} call(s) on the app were not awaited when the code ended. Lines without await start together and do not run in order; await each one.`];
-  const softFailure = soft.close();
+  const softFailure = soft.close(redact);
   // What the code threw first; then a failure it never waited on, which reached nothing in it.
   const failure = thrown ?? lost ?? stray[0] ?? (softFailure === undefined ? undefined : { cause: softFailure });
   const ended: Ended = { value: failure === undefined ? plain(value) : undefined, error: failure === undefined ? undefined : describe(failure.cause, Object.keys(scope)), logs, notes };
@@ -414,9 +414,10 @@ function render(result: Ended, outcomes: readonly Outcome[], screen: string, red
   } else {
     lines.push(result.value === undefined ? 'Ran; the code returned nothing.' : `Returned: ${show(result.value)}`);
   }
-  // Indented text no longer holds a value that spans lines as written, so each piece is redacted before it is indented.
+  // Indented text no longer holds a value that spans lines as written, so the text is redacted before it is indented:
+  // the console as a whole, since a value logged a line at a time spans several logs.
   const quoted = (text: string): string => indent(redact(text));
-  if (result.logs.length > 0) lines.push('console:', ...result.logs.map(quoted));
+  if (result.logs.length > 0) lines.push('console:', quoted(result.logs.join('\n')));
   lines.push(...result.notes);
   const spoke = result.value !== undefined || result.logs.length > 0;
   const listed = spoke ? outcomes.filter((outcome) => 'error' in outcome || !outcome.read) : outcomes;

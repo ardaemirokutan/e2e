@@ -828,7 +828,7 @@ describe('resolves and rejects inside a test', () => {
       await e2eExpect.soft(Promise.resolve(1)).rejects.toThrow();
       await e2eExpect.soft(Promise.resolve(1)).resolves.toBe(1);
       vexpect(await e2eExpect.soft(Promise.resolve('x')).resolves.toMatchSchema(z.number())).toBeUndefined();
-      vexpect(soft.close()?.message.split('\n').slice(0, 4)).toEqual([
+      vexpect(soft.close(String)?.message.split('\n').slice(0, 4)).toEqual([
         '4 soft assertions failed',
         '1. expected 1 to be 2',
         '2. expected 1 not to be 1',

@@ -469,17 +469,23 @@ await expect(screen.getByTestId('plain')).toHaveText('nothing yet');`, 300);
       expect(page.text).toMatch(/^Returned: \[.*"<secret:apiKey>".*\]\n/);
     });
 
-    it('redacts a secret that spans lines from what the code logs and from a failed line, both of which the result indents', async () => {
+    it('redacts a secret that spans lines from what the code logs, a failed line, and a soft failure, all of which the result indents', async () => {
       // The code builds the value itself, so no line of it is in the source the result quotes.
       const key = `const key = ${JSON.stringify(DEPLOY_KEY_LINES.map((line) => [...line]))}.map((characters) => characters.join('')).join('\\n');`;
       const logged = await runCode(`${key}
 console.log(key);
 console.log('key:', key);
+for (const line of key.split('\\n')) console.log(line);
 await browser.evaluate((text) => { throw new Error(text); }, key);`);
       expect(logged.isError).toBe(true);
-      expect(logged.text).toContain('console:\n   <secret:deployKey>\n   key: <secret:deployKey>\n');
+      expect(logged.text).toContain('console:\n   <secret:deployKey>\n   key: <secret:deployKey>\n   <secret:deployKey>\n');
       expect(logged.text).toMatch(/\n1\. failed: .*\n   [A-Z_]+: <secret:deployKey>\n/);
       for (const line of DEPLOY_KEY_LINES) expect(logged.text).not.toContain(line);
+      const soft = await runCode(`${key}
+expect.soft(1, key).toBe(2);`);
+      expect(soft.isError).toBe(true);
+      expect(soft.text).toMatch(/^Failed: ASSERTION_FAILED: 1 soft assertion failed\n1\. .*<secret:deployKey>/);
+      for (const line of DEPLOY_KEY_LINES) expect(soft.text).not.toContain(line);
     });
 
     it('compares and finds by the real text, as a test does, so a line that passes here passes there', async () => {

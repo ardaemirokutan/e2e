@@ -4,6 +4,7 @@ import { publishAttempt } from '@e2e-dev/core/lib/expect/attempt';
 import { expect as e2eExpect } from '../../src/expect/index.ts';
 import { SoftFailures, soften } from '@e2e-dev/core/lib/expect/soft';
 import { TestError } from '@e2e-dev/core/lib/internal/errors';
+import { SecretLedger } from '@e2e-dev/core/lib/internal/redact';
 import { Deadline } from '@e2e-dev/core/lib/internal/time';
 import { AttemptBudget } from '@e2e-dev/core/lib/run/budget';
 
@@ -49,7 +50,7 @@ describe('expect.soft', () => {
       e2eExpect.soft('a', 'the label').not.toBe('a');
       e2eExpect.soft(3).toBe(3);
       e2eExpect.soft({ a: 1 }).toMatchObject({ b: 2 });
-      const error = live.soft.close();
+      const error = live.soft.close(String);
       vexpect(error).toBeInstanceOf(TestError);
       vexpect(error?.code).toBe('ASSERTION_FAILED');
       vexpect(error?.message.split('\n')).toEqual([
@@ -67,14 +68,14 @@ describe('expect.soft', () => {
     const live = attempt();
     try {
       e2eExpect.soft(1).toBe(1);
-      vexpect(live.soft.close()).toBeUndefined();
+      vexpect(live.soft.close(String)).toBeUndefined();
     } finally {
       live.end();
     }
     const again = attempt();
     try {
       e2eExpect.soft(1).toBe(2);
-      vexpect(again.soft.close()?.message).toMatch(/^1 soft assertion failed\n1\. expected 1 to be 2$/);
+      vexpect(again.soft.close(String)?.message).toMatch(/^1 soft assertion failed\n1\. expected 1 to be 2$/);
     } finally {
       again.end();
     }
@@ -84,9 +85,21 @@ describe('expect.soft', () => {
     const live = attempt();
     try {
       live.soft.keep(new TestError('ASSERTION_FAILED', 'expect.toHaveText failed\nlocator: getByRole(\'status\')'));
-      vexpect(live.soft.close()?.message).toBe(
+      vexpect(live.soft.close(String)?.message).toBe(
         "1 soft assertion failed\n1. expect.toHaveText failed\n   locator: getByRole('status')",
       );
+    } finally {
+      live.end();
+    }
+  });
+
+  it('redacts each message before indenting it, so a secret that spans lines is still matched whole', () => {
+    const key = '-----BEGIN KEY-----\nMIIBOgIBAAJBAKj34GkxFhD9\n-----END KEY-----';
+    const ledger = new SecretLedger([['deployKey', key]]);
+    const live = attempt();
+    try {
+      live.soft.keep(new TestError('ASSERTION_FAILED', `expected "${key}" to be "x"`));
+      vexpect(live.soft.close(ledger.redact)?.message).toBe('1 soft assertion failed\n1. expected "<secret:deployKey>" to be "x"');
     } finally {
       live.end();
     }
@@ -97,7 +110,7 @@ describe('expect.soft', () => {
     try {
       e2eExpect.soft(1).toBe(2);
       e2eExpect.soft(2).toBe(3);
-      const error = live.soft.close();
+      const error = live.soft.close(String);
       vexpect(error?.stack?.startsWith(`TestError: ${error.message}\n`)).toBe(true);
       vexpect(error?.stack).toContain('expect-soft.test.ts');
     } finally {
@@ -108,7 +121,7 @@ describe('expect.soft', () => {
   it('throws once the collection is closed, as an afterEach hook finds it', () => {
     const live = attempt();
     try {
-      live.soft.close();
+      live.soft.close(String);
       const error = thrownBy(() => e2eExpect.soft(1).toBe(2));
       vexpect((error as TestError).message).toBe('expected 1 to be 2');
     } finally {
@@ -120,8 +133,8 @@ describe('expect.soft', () => {
     const live = attempt();
     try {
       e2eExpect.soft(1).toBe(2);
-      vexpect(live.soft.close()?.message).toContain('expected 1 to be 2');
-      vexpect(live.soft.close()).toBeUndefined();
+      vexpect(live.soft.close(String)?.message).toContain('expected 1 to be 2');
+      vexpect(live.soft.close(String)).toBeUndefined();
     } finally {
       live.end();
     }
@@ -131,7 +144,7 @@ describe('expect.soft', () => {
     const live = attempt();
     try {
       e2eExpect.soft(42 as unknown as string).toContain('x');
-      vexpect(live.soft.close()?.message).toContain('toContain requires a string or collection');
+      vexpect(live.soft.close(String)?.message).toContain('toContain requires a string or collection');
     } finally {
       live.end();
     }
@@ -144,14 +157,14 @@ describe('expect.soft', () => {
       toBeVisible: () => new Promise<void>((_resolve, fail) => { reject = fail; }),
     });
     const pending = matcher.toBeVisible();
-    first.soft.close();
+    first.soft.close(String);
     first.end();
     const second = attempt();
     try {
       const rejected = vexpect(pending).rejects.toMatchObject({ code: 'ASSERTION_FAILED' });
       reject(new TestError('ASSERTION_FAILED', 'late first attempt failure'));
       await rejected;
-      vexpect(second.soft.close()).toBeUndefined();
+      vexpect(second.soft.close(String)).toBeUndefined();
     } finally {
       second.end();
     }
@@ -185,7 +198,7 @@ describe('expect.soft', () => {
       vexpect(soft.label).toBe('plain');
       vexpect(thrownBy(() => soft.boom())).toMatchObject({ message: 'not an assertion' });
       vexpect(calls).toEqual(['not', 'toBeVisible', 'toHaveCount 3']);
-      vexpect(live.soft.close()?.message).toBe('1 soft assertion failed\n1. expect.toBeVisible failed');
+      vexpect(live.soft.close(String)?.message).toBe('1 soft assertion failed\n1. expect.toBeVisible failed');
     } finally {
       live.end();
     }
@@ -198,7 +211,7 @@ describe('expect.soft toMatchSchema', () => {
     try {
       vexpect(e2eExpect.soft<unknown>(1).toMatchSchema(z.number())).toBe(1);
       vexpect(e2eExpect.soft<unknown>('1').toMatchSchema(z.number())).toBeUndefined();
-      vexpect(live.soft.close()?.message).toMatch(/^1 soft assertion failed\n1\. expected "1" to match the schema:/);
+      vexpect(live.soft.close(String)?.message).toMatch(/^1 soft assertion failed\n1\. expected "1" to match the schema:/);
     } finally {
       live.end();
     }
