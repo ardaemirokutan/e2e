@@ -113,6 +113,7 @@ function readActionTrace(document: unknown): ActionTrace | undefined {
   // A location is a replay precondition, kept whole like a typed value.
   const startPath = readOptional(raw, 'startPath', readInputText);
   const endPath = readOptional(raw, 'endPath', readInputText);
+
   const truncated = readOptional(raw, 'truncated', accept((value): value is boolean => typeof value === 'boolean'));
   const endWaitMs = readOptional(raw, 'endWaitMs', accept((value): value is number => isCount(value) && value <= MAX_TRACE_END_WAIT_MS));
   if (startPath === undefined || endPath === undefined || truncated === undefined || endWaitMs === undefined) return undefined;
@@ -268,7 +269,7 @@ function readRecordedAction(document: unknown): RecordedAction | undefined {
     case 'switchTab':
     case 'closeTab': {
       const tab = raw['tab'];
-      return isSafeCount(tab) ? { name, summary, tab } : undefined;
+      return isIndex(tab) ? { name, summary, tab } : undefined;
     }
     case 'typeText': {
       const value = readTypedValue(raw['value']);
@@ -325,9 +326,9 @@ function isCount(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0;
 }
 
-/** A count small enough to be exact: an index. */
-function isSafeCount(value: unknown): value is number {
-  return isCount(value) && Number.isSafeInteger(value);
+/** A position in a list: a safe integer from zero up. */
+function isIndex(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 /** A reader from a check: the value when it passes, undefined otherwise. */
@@ -345,8 +346,9 @@ function readOptional<Key extends string, T>(
   key: Key,
   read: (value: unknown) => T | undefined,
 ): { readonly [Field in Key]?: T } | undefined {
-  if (raw[key] === undefined) return {};
-  const value = read(raw[key]);
+  const field = raw[key];
+  if (field === undefined) return {};
+  const value = read(field);
   return value === undefined ? undefined : ({ [key]: value } as { readonly [Field in Key]: T });
 }
 
@@ -405,6 +407,7 @@ function readPosition(document: unknown): TracePosition | undefined {
   return { index: index as number, of: of as number };
 }
 
+/** A SHA-256 digest in hex. */
 function isDigest(value: unknown): value is string {
   return typeof value === 'string' && SHA256_HEX.test(value);
 }
@@ -418,7 +421,7 @@ function readProvenance(document: unknown): TraceProvenance | undefined {
   if (testId === undefined || targetId === undefined) return undefined;
   if (!isDigest(instructionDigest)) return undefined;
   const paramsDigest = readOptional(raw, 'paramsDigest', accept(isDigest));
-  const callIndex = readOptional(raw, 'callIndex', accept(isSafeCount));
+  const callIndex = readOptional(raw, 'callIndex', accept(isIndex));
   const agent = readOptional(raw, 'agent', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
   const actor = readOptional(raw, 'actor', (value) => readBoundedText(value, MAX_TRACE_DESCRIPTOR_CHARS));
   const identityDigest = readOptional(raw, 'identityDigest', accept(isDigest));
