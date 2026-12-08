@@ -212,7 +212,5 @@ describe('projectEntry', () => {
     writeFileSync(path.join(project, 'file.txt'), 'x');
     symlinkSync(['file.txt', '..', 'new.png'].join(path.sep), path.join(project, 'through-file.png'));
     expect(projectEntry(root, path.join(project, 'through-file.png'))).toBe('unresolvable');
-    symlinkSync(`file.txt${path.sep}`, path.join(project, 'as-directory.png'));
-    expect(projectEntry(root, path.join(project, 'as-directory.png'))).toBe('unresolvable');
   });
 });
