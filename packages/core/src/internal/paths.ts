@@ -42,6 +42,15 @@ function nativeRealpath(existing: string): string {
 }
 
 /**
+ * `nativeRealpath` of a path the OS can open, throwing where it cannot. macOS
+ * resolves a link to `file/` to `file`, though opening it fails with ENOTDIR.
+ */
+function openableRealpath(existing: string): string {
+  statSync(existing);
+  return nativeRealpath(existing);
+}
+
+/**
  * How a resolution follows a dangling symlink. `realpath` spells what
  * exists. Where the OS would refuse the link (a target ending in a
  * separator, a `..` after something that is no directory), a `strict`
@@ -153,7 +162,7 @@ export function joinInside(directory: string, relative: string): string | undefi
  */
 export function projectEntry(projectRoot: string, target: string): { readonly onDisk: string; readonly relative: string } | 'outside' | 'hidden' | 'unresolvable' {
   const root = onDiskPath(projectRoot);
-  const onDisk = resolveThroughLinks(target, 0, { realpath: nativeRealpath, strict: true });
+  const onDisk = resolveThroughLinks(target, 0, { realpath: openableRealpath, strict: true });
   const relative = strictlyRelative(path.relative(root, onDisk));
   if (relative === undefined) return 'outside';
   // A link left in the result means resolution gave up, so where a write

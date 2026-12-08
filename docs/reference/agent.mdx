@@ -395,7 +395,8 @@ click, as a Shift-click extends a selection.
 - A path outside the project (through a symlink too), or one that names a
   hidden file or a file under a hidden directory such as `.env`, `.git`, or
   `.e2e`, is refused with `POLICY_DENIED`.
-- A path that names no regular file is `INVALID_ARGUMENT`.
+- A path that names no regular file, or one the filesystem cannot resolve
+  (a symlink loop, an unreadable directory), is `INVALID_ARGUMENT`.
 - `sample:photo.png`, `sample:photo.jpg`, `sample:document.pdf`,
   `sample:notes.txt`, `sample:table.csv`, and `sample:empty.txt` name small
   files e2e ships, so the agent can try an upload when the project has no

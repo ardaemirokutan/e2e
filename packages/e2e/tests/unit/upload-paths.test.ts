@@ -5,7 +5,8 @@
  * wrong, and every refusal and the final allow is recorded on the step.
  */
 
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import fs, { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -54,8 +55,8 @@ function authorize(paths: unknown): { code: string | undefined; recorded: string
 }
 
 /**
- * Runs `check` while `realpathSync.native` answers as NTFS does for 8.3
- * short names: `ENV~1` is `.env` and `fixtures/HIDDEN~1` is
+ * Runs `check` while `realpathSync.native` and `statSync` answer as NTFS
+ * does for 8.3 short names: `ENV~1` is `.env` and `fixtures/HIDDEN~1` is
  * `fixtures/.hidden`, so the test runs on every OS.
  */
 function withShortNames(check: () => void): void {
@@ -66,11 +67,18 @@ function withShortNames(check: () => void): void {
     [path.join(root, 'fixtures', 'HIDDEN~1'), path.join(canonicalRoot, 'fixtures', '.hidden')],
     [path.join(root, 'fixtures', 'HIDDEN~1', 'b.txt'), path.join(canonicalRoot, 'fixtures', '.hidden', 'b.txt')],
   ]);
-  const spy = vi.spyOn(realpathSync, 'native').mockImplementation((target) => aliases.get(String(target)) ?? realNative(String(target)));
+  const realStat = fs.statSync;
+  const spies = [
+    vi.spyOn(realpathSync, 'native').mockImplementation((target) => aliases.get(String(target)) ?? realNative(String(target))),
+    vi.spyOn(fs, 'statSync').mockImplementation((target) => realStat(aliases.get(String(target)) ?? target)),
+  ];
+  // The modules under test import `statSync` by name; this updates that binding.
+  syncBuiltinESMExports();
   try {
     check();
   } finally {
-    spy.mockRestore();
+    for (const spy of spies) spy.mockRestore();
+    syncBuiltinESMExports();
   }
 }
 
