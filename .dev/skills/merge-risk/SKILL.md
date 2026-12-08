@@ -113,9 +113,9 @@ safest one requires.
   changed path, not only that they are green. A `<workflow> gate` check passes over a suite that
   `.github/filters.yml` skipped, and the PR's testbed check runs only the
   tests the decision filter picked: look for `skipping` rows in
-  `gh pr checks`. The agentic suites need the model key, so they are
-  skipped on fork and Dependabot PRs and first run in the merge queue
-  (web) or on main after the merge (mobile). A
+  `gh pr checks`. The agentic suites need the model key, so a fork's or
+  Dependabot's PR skips them, and they first run on its change in the merge
+  queue (web) or on main after the merge (mobile). A
   strict-cache suite covers a replay change only
   if a committed recording contains the changed action. A unit test on a
   fake engine does not show a real browser or device. Look for swallowed errors,

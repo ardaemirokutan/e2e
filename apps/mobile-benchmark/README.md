@@ -74,10 +74,12 @@ on the CI simulator only, and strict mode waits on them.
   names the photo by its capture time, `Photo, October 15, 10:27 AM`.
 - Permission Prompt (CI only): every recorded action replays, but the
   recorded end state, `Microphone enabled`, does not show.
-Each job posts its first pass to the pull request as one comment (`e2e ios:
+Each job posts its run to the pull request as one comment (`e2e ios:
 44 passed`, `e2e android agent: ...`) through `@e2e-dev/github`, like the web
-benchmark's two; on main it writes the job summary. The second pass over failed tests posts nothing, so a green
-job whose comment lists failures is one that pass recovered.
+benchmark's two. A fork's pull request has a read-only token and main has no
+pull request, so there the run goes to the job summary only. The second pass
+over failed tests updates the same report, so a test it recovered reads as
+flaky.
 
 ## Running
 
