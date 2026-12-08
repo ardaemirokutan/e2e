@@ -40,21 +40,25 @@ fn matches(equivalent: &Equivalent, character: char, modifiers: i64) -> bool {
 /// Finds the item of `pid`'s menu bar whose shortcut is Command with `character` and the `modifiers` bits
 /// (`input::MENU_SHIFT`, `MENU_OPTION`, `MENU_CONTROL`): the first enabled one, else the first disabled one, since
 /// AppKit passes a key over a disabled item to the next item that lists it. `None` when no item lists it, the app has
-/// no menu bar, a read fails, or `deadline` passes first: the key is then sent as before, since this check only
-/// explains a key that would do nothing.
+/// no menu bar, a read fails, the menu bar holds more than the walk reads, or `deadline` passes first: the key is then
+/// sent as before, since this check only explains a key that would do nothing.
 pub(super) fn find(pid: i32, character: char, modifiers: i64, deadline: Instant) -> Option<MenuItem> {
-    let bar = Element::application(pid).element("AXMenuBar")?;
-    let mut search = Search { character, modifiers, deadline, disabled: None };
+    let mut search = Search { character, modifiers, deadline, disabled: None, partial: false };
+    let bar = search.read(&Element::application(pid), |app| app.attribute("AXMenuBar")).ok()?.element()?.clone();
+    let tops = search.read(&bar, |bar| bar.elements("AXChildren", MENUS)).ok()?;
+    search.partial |= tops.len() == MENUS;
     // The first item is the Apple menu, which lists no shortcut of the app's.
-    for top in bar.elements("AXChildren", MENUS).ok()?.iter().skip(1) {
-        let mut path = vec![top.text("AXTitle").unwrap_or_default()];
+    for top in tops.iter().skip(1) {
+        let title = search.read(top, |top| top.attribute("AXTitle")).ok();
+        let mut path = vec![title.as_ref().and_then(Value::text).unwrap_or_default().to_string()];
         match search.walk(top, &mut path, DEPTH) {
             Walk::Enabled(found) => return Some(found),
             Walk::Unread => return None,
             Walk::Done => {}
         }
     }
-    search.disabled
+    // A disabled item proves the key does nothing only if no enabled one could be in what the walk did not read.
+    if search.partial { None } else { search.disabled }
 }
 
 /// A walk of the menu bar for one shortcut, holding the first disabled item that lists it.
@@ -63,6 +67,8 @@ struct Search {
     modifiers: i64,
     deadline: Instant,
     disabled: Option<MenuItem>,
+    /// The walk stopped at `DEPTH`, `MENUS`, or `ITEMS` with more to read.
+    partial: bool,
 }
 
 /// How a walk of one menu ended.
@@ -71,17 +77,27 @@ enum Walk {
     Enabled(MenuItem),
     /// A read failed or the deadline passed: what was found so far proves nothing.
     Unread,
-    /// The menu was read whole.
+    /// The menu was read whole, or as deep and as far as the walk goes.
     Done,
 }
 
 impl Search {
+    /// Reads `element` within the time left: an app that answers slowly cannot hold the walk past its deadline, which
+    /// counts as an app that did not answer (`AX_CANNOT_COMPLETE`).
+    fn read<T>(&self, element: &Element, read: impl FnOnce(&Element) -> Result<T, ax::AXError>) -> Result<T, ax::AXError> {
+        let left = self.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ax::AX_CANNOT_COMPLETE);
+        }
+        element.set_timeout(left.as_secs_f32());
+        let result = read(element);
+        element.set_timeout(0.0);
+        result
+    }
+
     /// Looks through the menu `parent` opens, and the submenus below it down to `depth` levels.
     fn walk(&mut self, parent: &Element, path: &mut Vec<String>, depth: usize) -> Walk {
-        if depth == 0 {
-            return Walk::Done;
-        }
-        let menu = match parent.elements("AXChildren", 1) {
+        let menu = match self.read(parent, |parent| parent.elements("AXChildren", 1)) {
             Ok(menus) => menus.into_iter().next(),
             // The app did not answer, or the item went away: what it holds is unknown.
             Err(ax::AX_CANNOT_COMPLETE | ax::AX_INVALID_ELEMENT) => return Walk::Unread,
@@ -89,12 +105,14 @@ impl Search {
             Err(_) => None,
         };
         let Some(menu) = menu else { return Walk::Done };
-        let Ok(items) = menu.elements("AXChildren", ITEMS) else { return Walk::Unread };
+        if depth == 0 {
+            self.partial = true;
+            return Walk::Done;
+        }
+        let Ok(items) = self.read(&menu, |menu| menu.elements("AXChildren", ITEMS)) else { return Walk::Unread };
+        self.partial |= items.len() == ITEMS;
         for item in items {
-            if Instant::now() >= self.deadline {
-                return Walk::Unread;
-            }
-            let Ok(values) = item.attributes(&["AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXEnabled"]) else {
+            let Ok(values) = self.read(&item, |item| item.attributes(&["AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXEnabled"])) else {
                 return Walk::Unread;
             };
             let title = values[0].as_ref().and_then(|value| value.text().map(str::to_string)).unwrap_or_default();

@@ -594,8 +594,9 @@ is not the key window gets none.
   An app in the background disables the items that act on its window's
   content, such as Bold, Close, and Save, so `press` fails with
   `ACTION_FAILED`, names the item, and sends nothing. It reads the menu bar
-  for at most 1 second first, and sends the key when it cannot read it in
-  that time. This is available from
+  for at most 1 second first, and sends the key when it cannot read it whole
+  in that time, or when it has more menus or items than the check reads. This
+  is available from
   `@e2e-dev/desktop` 0.2.0: earlier releases send the key, and `press`
   succeeds with no effect. Run `--headed`, which
   brings the app to the front and leaves your pointer free, or use
