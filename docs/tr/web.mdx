@@ -127,7 +127,7 @@ URL'leri değiştiğinde yeniden oynatma önbelleği anahtarlarını sabit tutar
 worker'ları engeller.
 </Note>
 
-HTTP basic auth için `basicAuth` kullan. `app.url`'den ve `credentialOrigins`
+HTTP basic auth için `basicAuth` kullan. `app.url` adresinden ve `credentialOrigins`
 içindeki her origin'den gelen bir `401` yanıtını karşılar (WebKit'te, bunlardan
 biri varsayılan bir port ya da IPv6 host kullanıyorsa her origin'den). Parolayı
 `secrets` altında tanımla ve `secrets.get(name)` ile geç; böylece e2e onu
@@ -250,16 +250,15 @@ viewport'u yakalar; ekran dışındaki öğeler ise erişilebilirlik ağacında 
 görünebilir (dokunmalar onları otomatik olarak görünüme kaydırır ve ajan tembel
 yüklemeyi tetiklemek için kaydırabilir).
 
-Yerel input'u bir label altında görsel olarak gizlenmiş, stillendirilmiş
-onay kutuları ve radyo düğmeleri, label bir bağlantıyı ya da başka bir
-kontrolü de sarmıyorsa ajan için yine görünür (ve onlara dokunmak label'a
-tıklar). Locator'larda bunları `toBeVisible()` yerine `toBeChecked()` ile
+Yerel input'u bir label altında görsel olarak gizlenmiş, stillendirilmiş onay
+kutuları ve radyo düğmeleri, label bir bağlantıyı ya da başka bir kontrolü de
+sarmıyorsa ajana yine görünür (onlara dokunmak label'a tıklar). Locator'larda bunları `toBeVisible()` yerine `toBeChecked()` ile
 kontrol et.
 
 ### Bir testi tek boyutla sınırla
 
 `platforms` bir viewport seçemez, çünkü her tarayıcı target'ının platformu
-`web`'dir. Bunun yerine bir test ya da `describe` üzerinde
+`web` değerindedir. Bunun yerine bir test ya da `describe` üzerinde
 [`targets`](/reference/test#targets) içinde target'ları adlandır.
 `e2e` 0.27.0'dan itibaren kullanılabilir:
 
@@ -308,7 +307,7 @@ Uygulamanın panoyu kullanabilmesi için izni target üzerinde ver:
 ## Bir popup ya da yeni sekmeyle çalış
 
 `e2e` 0.27.0 ile `@e2e-dev/web` 0.18.0'dan itibaren kullanılabilir: önceki
-sürümler `screen`'i yeni sekmeye taşır.
+sürümlerde `screen` yeni sekmeye geçer.
 
 `screen`, testin tamamı boyunca ilk sekmedir. Uygulamanın açtığı bir sekme kendi
 başına bir screen'dir: `context.waitForScreen()` onu açan adımı çalıştırır ve
@@ -330,8 +329,8 @@ test('pays in the checkout popup', async ({ app, screen, context }) => {
 ```
 
 Popup'ta her `screen` sorgusu ve eylemi ile `title()`, `url()`, `goto()`,
-`evaluate()` ve `close()` bulunur. Arka planda çalışır: hiçbir şey sekme
-değiştirmez. `context.screens()` açık sekmeleri listeler, `context.newScreen()`
+`evaluate()` ve `close()` kullanılabilir. Popup arka planda çalışır; hiçbir
+şey sekme değiştirmez. `context.screens()` açık sekmeleri listeler, `context.newScreen()`
 boş bir sekme açar.
 
 Ajan ve `browser`, hâlâ ilk sekme olan etkin sekmede çalışır. Popup'ta çalışması

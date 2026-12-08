@@ -40,7 +40,7 @@ bir prompt skill'i devreye sokar:
 End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or running one.
 ```
 
-`init` kullanmadan skill'i `npx skills add e2e-inc/e2e` ile kurabilir ve bu satırı
+`init` kullanmadan skill'i `npx skills add e2e-inc/e2e` ile kurup bu satırı
 kendin ekleyebilirsin; ya da skill'i `npx e2e guide [topic]` ile yazdırabilirsin.
 Paket bu dokümanları çevrimdışı olarak `node_modules/e2e/docs/` altında da getirir.
 
@@ -61,7 +61,7 @@ veren bir MCP sunucusudur. Ajan ekranı görür, ekranda işlem yapar ve işini 
 | Başarısız bir testi düzeltmek | Akışı yeniden tıklayarak geçer | Testi çalıştırır ve hatada durur |
 | Bir değişikliği PR'da göstermek | Anlatır | Video kaydeder |
 
-Sunucunun modele ihtiyacı yoktur. Model yalnızca ajan, önbelleğe alınmamış bir
+Sunucu model gerektirmez. Model yalnızca ajan, önbelleğe alınmamış bir
 ajan adımı olan bir testi çalıştırırken gerekir. Bu adımları kodlama ajanının
 kendi girişiyle çalıştırmak için bkz.
 [Kodlama ajanını kullan](/subscriptions#use-your-coding-agent).
@@ -216,7 +216,7 @@ Claude Code'da `/e2e:create-verification-skill`, Codex'te
 `$e2e:create-verification-skill` olur.
 
 Üretilen skill; yapılandırmandaki başlatma ve doctor komutlarını, uygulamayı
-sürmenin iki yolunu (canlı bir `e2e mcp` oturumu ve bir test), bir kanıtın
+yönetmenin iki yolunu (canlı bir `e2e mcp` oturumu ve bir test), bir kanıtın
 sakladığı delilleri ve her özellik için bir `e2e explore` şartnamesi içeren bir
 özellik haritasını barındırır; böylece bir [bug bash](/explore#bug-bashes)
 haritadan dallanır. Bu skill, poteto'nun pstack'indeki

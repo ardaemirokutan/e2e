@@ -52,7 +52,7 @@ Testler başarısız olsa bile bir job'un sonunda `.e2e/` dizinini her zaman yü
 | `junit.xml` | JUnit XML (`--reporter list,junit` ile); filtrelenen testleri atlanmış olarak ve başlatma hatalarını da içerir |
 | `results/` | İz sayfaları, ekran görüntüleri, ekran dökümleri ve videolar (`--video` ile) |
 
-CI sağlayıcının test raporu görünümünü `.e2e/junit.xml` dosyasına yönelt.
+CI sağlayıcısının test raporu görünümünü `.e2e/junit.xml` dosyasına yönelt.
 GitLab'da `junit.xml`, hata ekran görüntülerini satır içinde otomatik olarak
 bağlar. `.e2e/` dizinini [`output`](/reference/config#output) seçeneğiyle
 taşıyabilirsin.
@@ -176,7 +176,7 @@ Bu kurallar her serviste geçerlidir:
   runtime'da simülatör oluşturur ve onu UDID ile açar. `iOS-26-5` yerine imajda
   bulunan bir runtime yaz (`xcrun simctl list runtimes`).
 - **`~/.agent-device/apple-runner/derived` dizinini önbelleğe al.**
-  agent-device, XCUITest runner'ını bir simülatörü ilk sürdüğünde burada derler.
+  agent-device, XCUITest runner'ını bir simülatörü ilk kez kontrol ettiğinde burada derler.
   Tüm `~/.agent-device` dizinini önbelleğe alma. Geri kalanı son daemon'un
   durumudur ve geri yüklenen bir kopya, sonraki çalıştırmayı
   `Failed to communicate with daemon` hatasıyla durdurabilir.
@@ -195,7 +195,7 @@ bir rapor dosyasından başarısız testleri saymaya güvenme, çünkü bu yönt
 
 PR kontrollerini hızlı ve öngörülebilir tutmak için:
 
-- Her `agent.act`'e tek bir [hedefe](/core-concepts#goals) giden adımları ver;
+- Her `agent.act` çağrısına tek bir [hedefe](/core-concepts#goals) giden adımları ver;
   ardından bir locator doğrulaması ya da `agent.assert` ekle.
 - [Yeniden oynatma önbelleğini commit'le](/cache#commit-the-replay-cache); böylece
   kaydedilmiş `agent.act` adımları hiç model çağrısı yapmadan yeniden oynatılır.
@@ -222,7 +222,7 @@ başlatmak için `<output>/timings.json` dosyasını (varsayılan olarak
 dosyayı CI önbelleğinde kaydet ve geri yükle. Bir örnek için bkz.
 [GitHub Actions](/ci/github-actions#cache-the-timings-history).
 
-- Dosya yalnızca tavsiye niteliğindedir: eksik ya da geçersiz bir dosya test
+- Dosya yalnızca öneri niteliğindedir: eksik ya da geçersiz bir dosya test
   sonuçlarını hiçbir zaman etkilemez.
 - Kısmi çalıştırmalar (`--grep`, `--last-failed`), tam çalıştırmadıkları
   dosyaların sürelerinin üzerine yazmaz.

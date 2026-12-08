@@ -41,7 +41,7 @@ gibi sonraki prompt'lar ek kurulum gerektirmez.
 
 <Note>
 Web testleri için Node.js 24.8 ya da üstünü (Node.js 22'de 22.22.3 ya da üstünü) veya [Bun](/reference/cli#bun) 1.4.3 ya da üstünü kullan. Windows'ta WSL içinde çalıştır. Mobil testler ayrıca iOS simülatör
-runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yı gerektirir.
+runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yi gerektirir.
 </Note>
 
 ## Elle kur
@@ -67,7 +67,7 @@ runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yı gerektirir.
   </CodeGroup>
 
   **Web** ya da **Mobile** seç, sonra bir abonelik, bir model sağlayıcı ya da
-  yapay zekasız testler için **Skip for now** seç. Kurulum sihirbazı bir
+  yapay zekâsız testler için **Skip for now** seç. Kurulum sihirbazı bir
   yapılandırma ve örnek test yazar, bağımlılıkları ekler ve kodlama ajanını
   da kurmayı önerir. Var olan dosyalara dokunmaz.
 
@@ -152,7 +152,7 @@ test('Settings opens', async ({ app, screen }) => {
   ```
   </CodeGroup>
 
-  e2e bir tarayıcı indirir (ya da simülatörünü/emülatörünü açar), uygulamanın
+  e2e bir tarayıcı indirir (ya da simülatörü veya emülatörü açar), uygulamanın
   açıldığını kontrol eder ve sonucu yazdırır. Örnek model çağırmadığı için
   henüz bir girişe ya da API anahtarına ihtiyacın yok.
   </Step>
@@ -192,8 +192,8 @@ test('Settings opens', async ({ app, screen }) => {
   Sihirbaz; Vercel AI Gateway, OpenRouter, OpenAI uyumlu uç noktalar ve `e2e`
   0.27.0'dan itibaren [Claude Code ve Codex](/subscriptions#use-your-coding-agent)
   için yapılandırmayı yazar. Başka bir sağlayıcı için `e2e.config.ts` içindeki
-  model import'unu ve `model` değerini değiştir; `agent`'ı `agents.default`
-  olarak kullan:
+  model import'unu ve `model` değerini değiştir; `agent`, `agents.default`
+  olarak kullanılır:
 
   <ModelProvider show="model" />
 
@@ -203,7 +203,7 @@ test('Settings opens', async ({ app, screen }) => {
 
 ### Ajan adımı ekle
 
-`agent.act`'e tek bir [hedefe](/core-concepts#goals) giden adımları ver, sonra
+`agent.act` adımına tek bir [hedefe](/core-concepts#goals) giden adımları ver, sonra
 sonucu kontrol et. Örneği uygulamandaki bir akışa uyarla:
 
 <Tabs>
@@ -273,7 +273,7 @@ değiştirir:
 | Amaç | Ayar |
 | --- | --- |
 | uygulamana yönelmek | [`app.url`](/reference/config#the-app-under-test), mobilde `app.bundleId` |
-| uygulamayı çalıştırmayla birlikte başlatmak | [`app.command`](/web#starting-your-app) |
+| uygulamayı testle birlikte başlatmak | [`app.command`](/web#starting-your-app) |
 | bir model kullanmak | [`agents.default.model`](/models) |
 | birkaç tarayıcıyı ya da cihazı test etmek | her biri için bir [`targets`](/reference/config#targets) girdisi |
 
@@ -304,7 +304,7 @@ export default {
 } satisfies E2EConfig;
 ```
 
-`--target firefox` tek bir target'ı çalıştırır. Aynı `command`'ı paylaşan
+`--target firefox` tek bir target'ı çalıştırır. Aynı `command` değerini paylaşan
 target'lar tek bir sunucu sürecini paylaşır.
 </Accordion>
 

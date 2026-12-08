@@ -15,7 +15,7 @@ makinene bağlı telefonlarda çalıştırır. [agent-device](https://github.com
 
 ## Kurulum
 
-iOS simülatör runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yı kur. Sonra
+iOS simülatör runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yi kur. Sonra
 [Hızlı başlangıç](/quickstart) sayfasını izle ve **Mobile** seç. Sihirbaz
 macOS'ta iOS'u, diğer sistemlerde Android'i seçer ve tek worker'la Ayarlar
 uygulamasını hedefler; böylece uygulamana yöneltmeden önce bir test çalışır.
@@ -38,7 +38,7 @@ bunx e2e doctor
 ```
 </CodeGroup>
 
-Komut; agent-device'ı, Xcode'u ya da Android SDK'yı, target'ın adını verdiği her
+Komut; agent-device'ı, Xcode'u ya da Android SDK'yi, target'ın adını verdiği her
 cihazı ve `appPath` derlemesini kontrol eder. `appPath` yoksa, bir cihaz açıkken
 `bundleId` değerinin kurulu olup olmadığını kontrol eder. Bkz.
 [`e2e doctor`](/reference/cli#e2e-doctor).
@@ -220,10 +220,10 @@ okur. Her arayüz framework'ü bunları kendi yöntemiyle ayarlar:
 - Android'de Compose, bir kök composable
   `Modifier.semantics { testTagsAsResourceId = true }` ayarlayana kadar test
   etiketlerini gizler. Bu olmadan `getByTestId` onları bulamaz. (iOS, Compose
-  Multiplatform etiketlerini olduğu gibi okur; bu yüzden bu ayara yalnızca
-  Android activity'ne ihtiyaç var.)
+  Multiplatform etiketlerini olduğu gibi okur; bu yüzden bu ayar yalnızca
+  Android activity'sinde gerekir.)
 - SwiftUI'da `VStack` gibi bir kapsayıcıya `.accessibilityIdentifier()` koymak,
-  çocuklarının tanımlayıcılarının üzerine yazar ve belirsiz eşleşmelere yol açar.
+  alt öğelerinin tanımlayıcılarının üzerine yazar ve belirsiz eşleşmelere yol açar.
   İkisini de korumak için tanımlayıcıdan önce
   `.accessibilityElement(children: .contain)` ekle.
 - Flutter'da bir düğmenin `Semantics` öğesini `MergeSemantics` ile sar; böylece
@@ -273,7 +273,7 @@ iOS'ta çağırmak, desteklenmeyen yetenek hatası fırlatır. `setNetwork('onli
 ya da `setAirplaneMode(false)` çağırmak ise iOS'ta zararsız bir no-op'tur; böylece
 ortak temizlik hook'ları geçmeye devam eder.
 
-Android'de `setNetwork('offline')` yalnızca Wi-Fi'ı kapatır ve uygulama hücresel
+Android'de `setNetwork('offline')` yalnızca Wi-Fi'yi kapatır ve uygulama hücresel
 ağ üzerinden çevrimiçi kalabilir. Uygulamayı çevrimdışı yapmak için
 `setAirplaneMode(true)` kullan. Android 11 ya da üstünü gerektirir. Motor, bir
 testten sonra ağı geri yüklemez; bu yüzden onu, test başarısız olduğunda da
@@ -294,11 +294,11 @@ test('shows the offline banner', { platforms: ['android'] }, async ({ app, devic
 });
 ```
 
-`device.clearKeychain()`, `app.clearState()`'in dokunmadığı simülatör
+`device.clearKeychain()`, `app.clearState()` çağrısının dokunmadığı simülatör
 keychain'ini sıfırlar; böylece saklanmış bir oturum token'ı bir sonraki
 başlatmada kaybolur. Yalnızca iOS'ta çalışır.
 
-`device`'ın kapsamadığı her şey için `device.unstable_raw`, testin oturumuna
+`device` fixture'ının kapsamadığı her şey için `device.unstable_raw`, testin oturumuna
 bağlı bir [agent-device](https://github.com/callstack/agent-device) client'ı, oturum
 adını, cihazın ID'sini ve adını ve bir client çağrısına yayılacak bir `selection`
 sunar. Kararsızdır ve herhangi bir sürümde değişebilir ya da kaldırılabilir:
@@ -313,7 +313,7 @@ Client çağrıları adım değildir: rapor ve iz onları dışarıda bırakır,
 bir çağrıdan sonra ekranın durulmasını hiçbir şey beklemez.
 
 <Accordion title="Metin boyutu ve animasyonlar">
-`device`'ta sistem metin boyutu ya da animasyonlar için bir metot yoktur; bunları
+`device` fixture'ında sistem metin boyutu ya da animasyonlar için bir metot yoktur; bunları
 `unstable_raw` üzerinden ayarla. Metin boyutunu `app.open()` öncesinde değiştir.
 Çalışan bir uygulama, yeniden başlatılana kadar eski boyutu koruyabilir; bu
 yüzden test ortasında bir değişiklikten sonra `app.restart()` çağır:
@@ -335,8 +335,8 @@ test('the checkout button shows at the largest text size', async ({ app, device,
 });
 ```
 
-`text-size`, iOS simülatörlerinde ve Android'de çalışır; ikisinde de varsayılan
-`large`'dır. `state: 'off'` ya da `'on'` ile `setting: 'animations'` yalnızca
+`text-size`, iOS simülatörlerinde ve Android'de çalışır; ikisinde de varsayılan değer
+`large` olur. `state: 'off'` ya da `'on'` ile `setting: 'animations'` yalnızca
 Android'dir ve iOS'ta başarısız olur. Android'de pencere, geçiş ve animator
 ölçeklerini 0 ya da 1 yapar. İki ayar da testten sonra da sürer; bu yüzden onları
 `afterEach` içinde geri koy. Sonraki testin `app.open()` çağrısı uygulamayı
@@ -385,7 +385,7 @@ test('attaches the receipt from the photo library', { platforms: ['ios'] }, asyn
 ```
 
 Sistem seçicisi uygulamanın dışında çalışır, ancak fotoğrafları screen ağacındadır;
-her biri, adı `Photo, ` ve çekildiği tarih olan bir `image`'dır. Seçici bu tarihe
+her biri, adı `Photo, ` ve çekildiği tarih olan bir `image` öğesidir. Seçici bu tarihe
 göre, en yenisi başta olacak şekilde sıralar; bu tarih fotoğrafı eklediğin gün
 değil, fotoğrafın EXIF verisindeki tarihtir.
 
@@ -397,8 +397,8 @@ Android'de denenmemiştir; o locator'ı yazmadan önce seçicinin ağacını izd
 <Accordion title="Katlanabilir simülatörler ve emülatörler">
 `device.fold(pose)`, iPhone Duo simülatörünü ya da katlanabilir bir Android
 emülatörünü (bir Pixel Fold profili ya da genel "7.6in Foldable") bir menteşe
-konumuna getirir. `closed` dış ekranı yakar. `half-open` ve `open` iç ekranı
-yakar. Duo'da çağrı, menteşe konuma ulaştığında, genellikle 10 ile 16 saniye
+konumuna getirir. `closed` dış ekranı açar. `half-open` ve `open` iç ekranı
+açar. Duo'da çağrı, menteşe konuma ulaştığında, genellikle 10 ile 16 saniye
 sonra döner; bu yüzden `actionTimeout` değerini 20 saniye ya da daha yüksek
 tut; orada `half-open`, 130° açılmış bir kitaptır. Bir Android emülatöründe
 Android eşleşen cihaz durumunu işlediğinde birkaç saniye içinde döner;
@@ -496,14 +496,14 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] })
 (USB ya da ağ üzerinden) eşleştirilmiş bir iPhone ya da iPad açık sayılır. Hiçbiri
 açık değilse kapalı olan birini açar: iOS'ta bir iPhone'u iPad'den, iPad'i
 Apple TV'den önce; Android'de bir telefonu ya da tableti TV'den önce, sonra en yeni
-işletim sistemini, sonra ad sırasını seçer. İki worker asla aynı cihazı sürmez.
+işletim sistemini, sonra ad sırasını seçer. İki worker asla aynı cihazı kullanmaz.
 
 Bir target'ı tek bir çalıştırma için başka bir cihazda çalıştırmak üzere
 `--device` ile cihazın adını, bir simülatör UDID'sini ya da bir emülatör seri
 numarasını ver; seçilen birkaç target bir cihaz alabiliyorsa `--target` ile
 target'ı da ver:
 `e2e run --target iphone --device 'iPad Pro 13-inch (M5)'`.
-Çalıştırma, target'ın `device` değeri yerine yalnızca o cihazı sürer.
+Çalıştırma, target'ın `device` değeri yerine yalnızca o cihazı kullanır.
 
 ## Ajan araçları
 
@@ -538,7 +538,7 @@ anlatır. Yanlarına kendi araçlarını eklemek için bkz.
 
 ## Fiziksel cihazlar
 
-agent-device, makinene takılı bir telefonu simülatörü sürdüğü gibi sürer; başka
+agent-device, makinene takılı bir telefonu da simülatör gibi kontrol eder; başka
 bir motor ya da seçenek gerekmez. Gördüğü cihazları listele:
 
 <CodeGroup>
@@ -612,7 +612,7 @@ agent-device'ın mesajıyla başarısız olur.
   hangi uygulamayı kaldıracağını bilmesi için `app.bundleId` ya da `app`
   seçeneğini ayarla.
 - `xcrun devicectl list devices` bir iPhone'u listelemiyorsa agent-device onu
-  CoreDevice olmadan sürer. Dokunmalar, yazma ve ekran çalışır. Kurulumlar,
+  CoreDevice olmadan kontrol eder. Dokunmalar, yazma ve ekran çalışır. Kurulumlar,
   `--video`, `device.openLink` ve `app.launchArguments` başarısız olur.
   Derlemeyi Xcode'dan kur ve `app.bundleId` değerini sabitle.
 - Bir Android telefonda `device.setLocation` yalnızca emülatörlerde çalışır.
@@ -685,7 +685,7 @@ export interface DeviceLease {
 İstek şunları taşır: `platform`, `runId`, `targetName`, `slot`, `slots`, `app`
 (target'ın `app.bundleId` değeri), çözümlenmiş `appPath`, `agentDeviceVersion`
 (seçilmiş bir sürümde daemon başlatan bir servis için), `projectRoot`, `env`,
-bir kesinti `signal`'i ve reporter'a ulaşan bir `log`.
+bir kesinti sinyali olan `signal` ve reporter'a ulaşan bir `log`.
 
 - Token'ları `process.env` yerine `request.env` üzerinden oku. Proje dosyalarını
   `process.cwd()` yerine `request.projectRoot` altından oku.
@@ -697,7 +697,7 @@ bir kesinti `signal`'i ve reporter'a ulaşan bir `log`.
 
 **`release`**, son worker çıktıktan sonra, `cleanupTimeout` içinde, her çıkış
 yolunda çalışır: bir hata, bir kesinti ya da hata fırlatan bir `prepare`. Bir
-sağlayıcı kendi alanlarını tutabilsin diye `acquire`'ın döndürdüğü nesneyi alır;
+sağlayıcı kendi alanlarını tutabilsin diye `acquire` metodunun döndürdüğü nesneyi alır;
 ayrıca `release` başladığında kalan temizlik bütçesini milisaniye cinsinden
 taşıyan `timeoutMs` içeren `context` alır. Worker'lara yalnızca `DeviceLease`
 alanları ulaşır. Bir yuva kiralanamazsa çalıştırma hiçbir test olmadan biter ve
@@ -718,7 +718,7 @@ başlattığı bir daemon'a yöneltir; bu yüzden bir `daemon` adresi gerekmez.
 
 **`record`** isteğe bağlıdır. Bir deneme video kaydediyorsa worker, agent-device'ın
 ekran kaydı yerine onu çağırır. Worker başka bir süreç olabilir; bu yüzden
-`record` yalnızca kiralama alanlarını alır, `acquire`'ın tuttuğu durumu almaz.
+`record` yalnızca kiralama alanlarını alır, `acquire` metodunun tuttuğu durumu almaz.
 Bir `ProviderRecording` (`e2e/engine` içindeki bir tip) döndürür; onun `stop`
 metodu ya aldığı dizine bir dosya yazar ve `video/<file>` olarak tutulan
 `{ file }` döndürür, ya da servisin sakladığı bir kayıt için rapora bağlanan
@@ -834,7 +834,7 @@ export function cloudDevices(options: { provider: string; device: string; osVers
 
 | Web'de | Cihazda |
 | --- | --- |
-| `app.open('/path')` ve ajanın `navigate` fiili | Uygulama URL'si ve `navigate` yoktur. `app.open()`, `app.bundleId` uygulamasını sıfırdan başlatır; `device.openLink(url)` ise ona bir bağlantı açar. [`app.linkBase`](/reference/config#linkbase) ile `app.open('/path')` yolu bir bağlantı olarak açar |
+| `app.open('/path')` ve ajanın `navigate` eylemi | Uygulama URL'si ve `navigate` yoktur. `app.open()`, `app.bundleId` uygulamasını sıfırdan başlatır; `device.openLink(url)` ise ona bir bağlantı açar. [`app.linkBase`](/reference/config#linkbase) ile `app.open('/path')` yolu bir bağlantı olarak açar |
 | `test.setup` bir oturum kaydeder, `session:` onu geri yükler | Kullanılamaz. Bir simülatörün taşınabilir bir oturum snapshot'ı yoktur; her testte giriş yap ya da uygulamayı hazır veriyle başlat |
 | Gizli bilgi girişi | `type_secret` ve `screen.getByLabel(...).fill(secret)`, tanımlanmış gizli bilgileri güvenli alanlara doldurur |
 | `--video` bir WebM ekran kaydı yazar | `--video` cihaz ekranının bir MP4'ünü yazar (`videoTouches: true` dokunmaları gösterir) ya da bir cihaz sağlayıcısının kendi kaydını korur |
@@ -845,14 +845,14 @@ export function cloudDevices(options: { provider: string; device: string; osVers
 - Bir cihaz düğümü `getAttribute()` ile yalnızca `label`, `resource-id`,
   `class`, `placeholder` ve Android'in `content-desc` değerini sunar. Bkz.
   [`getAttribute`](/reference/screen#getattribute).
-- iOS'ta bir React Native sekmesinin (`accessibilityRole="tab"`) rolü `other`'dır.
+- iOS'ta bir React Native sekmesinin (`accessibilityRole="tab"`) rolü `other` olarak görünür.
   Onu test ID'sine ya da label'a göre sorgula ve `toBeSelected` doğrula.
   Onay kutuları, radyo düğmeleri ve `toBeChecked` her iki platformda çalışır.
-- iOS'ta düz bir React Native `View` öğesinin ağaçta çocuğu yoktur; bu yüzden
+- iOS'ta düz bir React Native `View` öğesinin ağaçta alt öğesi yoktur; bu yüzden
   üzerindeki `filter({ has })` ve ona kapsamlanmış sorgular hiçbir şeyle
   eşleşmez, `filter({ hasNot })` ise dışlamak istediğin satır dahil böyle her
   satırı tutar. Sorguyu screen'in `ScrollView` öğesiyle sınırla
-  (`device.locator('role=scroll-area')`) ya da çocuklara test ID'si ver.
+  (`device.locator('role=scroll-area')`) ya da alt öğelere test ID'si ver.
 - 48dp'den küçük çizilmiş bir Jetpack Compose tıklanabilir öğesi ağaçta iki düğme
   olarak görünür ve dokunma `has no parent-owned touch point` hatasıyla başarısız
   olur. Kontrolü Android'in asgari dokunma hedefi olan en az 48dp yap.
@@ -860,7 +860,7 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   başarısız olur. Bunun yerine `toHaveCount(0)` ya da `toBeHidden` doğrula.
 - Merkezini yazılım klavyesinin kapattığı bir düğüm, ekran dışına kaydırılmış
   gibi gizli sayılır. Klavyenin tuşları, öneri çubuğu ve dock'u görünür kalır,
-  odaklanmış alan da öyle. Bir kapsayıcı, çocuklarından biri klavyenin üstünde
+  odaklanmış alan da öyle. Bir kapsayıcı, alt öğelerinden biri klavyenin üstünde
   göründüğü sürece görünür kalır. `toBeVisible()` kapatılan diğer düğümlerde
   başarısız olur ve onlara dokunma `ACTION_FAILED` ile başarısız olur. Önce
   `device.dismissKeyboard()` çağır ya da düğümü açığa kaydır. Bkz.
@@ -874,13 +874,13 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   emülatörü böyledir) `device.clipboard()` ve `device.setClipboard()`
   `UNSUPPORTED_CAPABILITY` fırlatır. Bir kopyalamayı kontrol etmek için bir alana
   yapıştır ve alanı geri oku.
-- iPhone Duo'da `--video`, kayıt başladığında yanan ekranı kaydeder.
+- iPhone Duo'da `--video`, kayıt başladığında açık olan ekranı kaydeder.
   `device.fold` uygulamayı diğer ekrana taşıdıktan sonra videonun geri kalanı
   siyahtır.
 
 ## Sorun giderme
 
-Cihaz hataları agent-device'ın altta yatan hata mesajını yüzeye çıkarır; yalnızca
+Cihaz hataları agent-device'ın asıl hata mesajını gösterir; yalnızca
 sarmalayıcı hata koduna değil, mesajın kendisine bak.
 
 **iOS otomasyon runner'ı meşgul ya da takılı.** Ağır animasyonlar ya da Ctrl-C ile

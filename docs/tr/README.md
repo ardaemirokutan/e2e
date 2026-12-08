@@ -89,6 +89,11 @@ the end of the line above it, but it cannot detect a silently dropped sentence.
   follow how the word is read aloud: "e2e'nin", "CI'da", "MCP sunucusu",
   "Playwright'ın", "`e2e.config.ts` dosyasında". Never inflect inline code
   directly: put a Turkish noun after it ("`agent.act` adımı", "`expect` çağrısı").
+  Words in the TDK dictionary (*test*, *site*, *sunucu*) take no apostrophe
+  ("testin", "sitede"). The apostrophe also drops after institution names
+  ("Türk Dil Kurumundan"), but stays after product names such as GitHub.
+- Follow the TDK spelling guide (<https://yazim.tdk.gov.tr/>): *yapay zekâ*, *de/da*
+  and *ki* written by their rules, *-ken* attached, *ya da* split.
 - Use "parametre" (not "bayrak") for CLI flags, "MCP sunucusu" for the MCP
   server, "e2e skill'i" for the e2e skill, and "iz" or "iz sayfası" for a
   trace page.
@@ -104,6 +109,7 @@ the end of the line above it, but it cannot detect a silently dropped sentence.
 | test, test suite | test, test paketi |
 | end-to-end test | uçtan uca test |
 | agent, agentic | ajan, ajan tabanlı |
+| AI, artificial intelligence | yapay zekâ |
 | agent step | ajan adımı |
 | agent turn | ajan turu |
 | deterministic | deterministik |
