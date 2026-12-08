@@ -37,6 +37,11 @@ export class Budget {
     if (this.ended || this.deadline.expired()) throw this.timedOut();
   }
 
+  /** Whether the step still waits for its work: it was neither cancelled nor timed out. */
+  get live(): boolean {
+    return !this.operation.signal.aborted && !this.ended && !this.deadline.expired();
+  }
+
   /**
    * Sends one input, through the check. From here on a timeout or a vanished
    * node is `ACTION_MAY_HAVE_COMMITTED`, which the harness never retries.
