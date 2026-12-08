@@ -597,6 +597,15 @@ pub fn press(pid: i32, window: u32, combo: &str, physical: bool, focused: Option
 
 /// The longest a press reads the app's menu bar for its shortcut's item. TextEdit's takes about 150 ms.
 const MENU_SCAN: Duration = Duration::from_millis(1000);
+/// What the scan leaves of a press's budget for the window and focus checks and the key itself.
+const SEND_RESERVE: Duration = Duration::from_millis(500);
+
+/// When the menu scan of a press that started at `now` ends: after `MENU_SCAN`, and `SEND_RESERVE` before the press's
+/// `deadline`, so a scan that uses all its time still leaves the key time to go out. With less than that left, the scan
+/// reads nothing and the key is sent.
+fn menu_scan_end(now: Instant, deadline: Instant) -> Instant {
+    (now + MENU_SCAN).min(deadline.checked_sub(SEND_RESERVE).unwrap_or(now))
+}
 
 /// Refuses a shortcut the app would ignore: one whose menu item is disabled while the app is in the background, as
 /// AppKit disables the items that act on a window's content (Bold, Close, Save) in an app with no key window. The key
@@ -607,7 +616,7 @@ fn background_shortcut(pid: i32, combo: &input::Combo, deadline: Instant) -> Out
         return Ok(());
     }
     // The scan only explains a key: it gets a bounded share of the budget, and the key goes out unexplained after it.
-    let Some(item) = menus::find(pid, character, modifiers, deadline.min(Instant::now() + MENU_SCAN)).filter(|item| !item.enabled) else {
+    let Some(item) = menus::find(pid, character, modifiers, menu_scan_end(Instant::now(), deadline)).filter(|item| !item.enabled) else {
         return Ok(());
     };
     // The app may have come to the front while the scan ran, enabling the item: the key is sent unless it is still behind.
@@ -1201,6 +1210,19 @@ mod tests {
         assert_eq!((failed.code, failed.delivery), (codes::ACTION_FAILED, Delivery::Unknown));
         let gone = answer(AX_INVALID_ELEMENT, None).expect_err("went away as it was sent");
         assert_eq!(gone.delivery, Delivery::Unknown);
+    }
+
+    #[test]
+    fn ends_the_menu_scan_in_time_to_send_the_key() {
+        use super::{MENU_SCAN, SEND_RESERVE, menu_scan_end};
+        let now = Instant::now();
+        // A press with time to spare scans for MENU_SCAN.
+        assert_eq!(menu_scan_end(now, now + Duration::from_secs(5)), now + MENU_SCAN);
+        // A press with less than MENU_SCAN left keeps SEND_RESERVE for the key.
+        let soon = now + SEND_RESERVE + Duration::from_millis(300);
+        assert_eq!(menu_scan_end(now, soon), now + Duration::from_millis(300));
+        // A press with less than SEND_RESERVE left scans nothing.
+        assert!(menu_scan_end(now, now + Duration::from_millis(100)) <= now);
     }
 
     #[test]
