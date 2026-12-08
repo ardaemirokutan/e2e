@@ -70,7 +70,12 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
   `ControlOrMeta+w` in a headed session with that window in front. Never
   close a window you did not open. Answer a sheet that asks to save with its
   don't-save or delete button. A document still open at
-  `close_session` keeps its autosaved file: tell the user its path.
+  `close_session`, or closed by AppleScript with `saving no`, keeps its
+  autosaved file: tell the user its path.
+- Formatting in a rich text app, such as Bold in TextEdit, does not always
+  take, even headed and with the text selected. Read the format back, such
+  as the Bold checkbox with the cursor in the text, and say so when it did
+  not take.
 - A document app, such as TextEdit, may open on its Open dialog. Press
   `ControlOrMeta+n` for a new document.
 - Some apps, such as document-based ones, open no window in the background.
