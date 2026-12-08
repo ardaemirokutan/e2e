@@ -242,6 +242,12 @@ pointer and keyboard stay free. Install it with the plugin or with
 [desktop engine](/desktop) does, and the first session tells the agent to
 install the engine once in `~/.e2e/engines`.
 
+It suits apps made of controls: buttons, lists, forms, and settings screens.
+Content an app draws itself, such as a spreadsheet's cell grid or a design
+canvas, is not in the accessibility tree. Text formatting, such as selecting
+a line and making it bold, needs the engine's physical input, which takes
+over your pointer and keyboard while it runs.
+
 ## Next
 
 <CardGroup cols={2}>

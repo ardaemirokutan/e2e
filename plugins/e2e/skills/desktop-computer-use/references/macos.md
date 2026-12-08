@@ -53,6 +53,11 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
   succeeds. Use `fill` in place of Select All and typing, or turn on
   `physicalInput` and tell the user first.
 - The menu bar is not in the tree. Trigger a menu item by its key shortcut.
+- Document apps such as TextEdit, Pages, and Numbers autosave a new
+  document, often to iCloud Drive (`~/Library/Mobile Documents/`), before
+  you close it. Closing it without saving does not remove that file. When
+  the user did not ask for a file, tell them its path and let them decide
+  whether to delete it.
 - Some apps, such as document-based ones, open no window in the background.
   Opening fails and says so; open again with `headed: true`.
 - Refused shortcuts: `ControlOrMeta+q`, `ControlOrMeta+Alt+Escape`,

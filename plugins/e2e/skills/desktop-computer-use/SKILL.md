@@ -1,6 +1,6 @@
 ---
 name: desktop-computer-use
-description: Operates native desktop apps on this computer for the user through the e2e MCP server, with no e2e project or config. Opens an app, reads its controls as text from the accessibility tree, clicks, types, and presses keys, and reads results back, without screenshots and with the user's mouse and keyboard left free. Use when asked to open, use, or control a desktop app (a calculator, a notes or settings app, a native app the user built), to do a task in one, or to read something from one. Not for web pages in a browser.
+description: Operates native desktop apps on this computer for the user through the e2e MCP server, with no e2e project or config. Opens an app, reads its controls as text from the accessibility tree, clicks, types, and presses keys, and reads results back, without screenshots and with the user's mouse and keyboard left free. Use when asked to open, use, or control a desktop app (a calculator, a notes or settings app, a native app the user built), to do a task in one, or to read something from one. Not for web pages in a browser, or for content an app draws on a canvas, such as a spreadsheet grid.
 ---
 
 # Use desktop apps with e2e
@@ -28,6 +28,15 @@ Do not use it for:
 - An Electron app (Slack, VS Code, Discord) or another app that draws its
   window as web content. The tree shows little or nothing of it, and this
   skill does not cover it yet.
+- Content an app draws itself: a spreadsheet's cell grid, a design or
+  drawing canvas, a map, a game. The tree does not list it, and typing into
+  it is refused. Say so to the user, and use the app's own scripting
+  interface if the user agrees to it.
+- Formatting text in a document: selecting text with Shift and arrow keys,
+  then making it bold or changing its style. In the background the selection
+  and the formatting can do nothing while every call succeeds. Do it only
+  with `physicalInput` (see [Open the app](#open-the-app)), after you tell
+  the user, and read the result back to check it.
 - An OS the engine does not support. Only the OSes in
   [OS references](#os-references) work; on any other, opening the session
   fails.
@@ -101,10 +110,13 @@ reference.
 4. Press keys by their portable names: `ControlOrMeta+a`, never `Cmd` or
    `Ctrl`. `Meta` is the OS key. Shortcuts that quit, lock, or log out are
    refused; `close_session` ends the app.
-5. Typing with no target goes to the focused field: tap the field first.
-6. Take a `screenshot` only for what the tree does not show, such as a chart
+5. The app's menu bar may not be in the tree, so you cannot tap a menu
+   item. Press the item's key shortcut instead, such as `ControlOrMeta+n`
+   for a new document. The OS reference says which shortcuts reach the app.
+6. Typing with no target goes to the focused field: tap the field first.
+7. Take a `screenshot` only for what the tree does not show, such as a chart
    or a picture.
-7. Report what you read from the app, not what you expected it to show.
+8. Report what you read from the app, not what you expected it to show.
 
 ## Finish
 
