@@ -129,12 +129,14 @@ jobs:
     # Must stay GitHub-hosted: npm Trusted Publishing rejects OIDC tokens
     # from self-hosted runners, third-party runner services included.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       e2e-version: ${{ steps.published.outputs.e2e-version }}
     permissions:
       contents: write
       pull-requests: write
+      # Reads spec's run on this commit before a publish.
+      actions: read
       # OIDC for npm Trusted Publishing and provenance.
       id-token: write
     steps:
@@ -148,11 +150,28 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # No test gate here: `spec.yml` already covers every commit on `main`.
-      # Check main is green before merging the release PR. Peer ranges are the
-      # one thing the version bump rewrites, so they are checked again.
+      # Peer ranges are the one thing the version bump rewrites, so they are
+      # checked again.
       - name: Peer ranges
         run: pnpm run check:peer-ranges
+
+      # A publish ships this commit, and the merge queue ran only a subset of
+      # spec on it, so the publish waits for spec's run on the push, which runs
+      # every job, and fails when that run did not pass. A run with changesets
+      # pending only opens or updates the release PR, publishes nothing, and
+      # does not wait.
+      - name: Require main's spec run to pass before a publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if find .changeset -name '*.md' ! -name README.md | grep -q .; then
+            echo "changesets pending: this run publishes nothing"
+            exit 0
+          fi
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/spec.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          [ -n "$id" ] || { echo "::error::no spec run for the push of $GITHUB_SHA, not publishing"; exit 1; }
+          gh run watch "$id" --exit-status --interval 30 > /dev/null \
+            || { echo "::error::spec on the push of $GITHUB_SHA did not pass, not publishing"; exit 1; }
 
       # The driver goes into the platform packages, stamped with their
       # versions; on a run that only opens the release PR it is unused.

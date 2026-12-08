@@ -30,8 +30,11 @@ env:
 permissions:
   contents: read
 
+# A push to main is a group of its own, so a waiting run is never replaced by a
+# later push: the release and the nightly publish only a commit whose own push
+# run passed.
 concurrency:
-  group: ${{ github.workflow }}-spec-${{ github.ref }}
+  group: ${{ github.workflow }}-spec-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
