@@ -1000,4 +1000,15 @@ export class StreamRedactor {
     this.held = '';
     return this.ledger.redact(text);
   }
+
+  /**
+   * `flush` for a stream cut short where it stops, when what would have
+   * followed is never read: what is held passes through `redactCut`, so a
+   * value the stop fell inside is masked by the part of it the text shows.
+   */
+  flushCut(): string {
+    const text = this.held + this.decoder.end();
+    this.held = '';
+    return this.ledger.redactCut(text);
+  }
 }

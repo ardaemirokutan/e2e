@@ -32,6 +32,25 @@ describe('SecretLedger', () => {
   });
 });
 
+describe('SecretLedger.reachFrom', () => {
+  const key = ['-----BEGIN KEY-----', 'MIIBOgIBAAJBAKj34GkxFhD9', '-----END KEY-----'].join('\n');
+
+  it('counts a continued string\'s indentation past what maxFormLength holds for it, and spaces the text opens with not at all', () => {
+    const ledger = new SecretLedger([['deployKey', key]]);
+    const indent = ' '.repeat(1000);
+    // How util.inspect continues the key: the rest of it reaches past 1000 spaces of indentation that maxFormLength counts as 130.
+    const text = `${indent}'MIIBOgIBAAJBAKj34GkxFhD9\\n' +\n${indent}'-----END KEY-----'\nafter`;
+    const budget = ledger.maxFormLength;
+    expect(ledger.reachFrom(text, budget)).toBeGreaterThan(budget + 1000);
+    expect(ledger.reachFrom('plain text with no indentation', 10)).toBe(10);
+  });
+
+  it('counts plainly for a ledger with no value a continued string could hold', () => {
+    const ledger = new SecretLedger([['token', 'hunter2-hunter2']]);
+    expect(ledger.reachFrom(`${' '.repeat(500)}text`, 20)).toBe(20);
+  });
+});
+
 describe('encoded forms', () => {
   const ledger = new SecretLedger([['member', 'p@ss "w\\rd" & <x>']]);
 

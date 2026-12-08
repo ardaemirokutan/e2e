@@ -622,10 +622,13 @@ describe('ManagedProcess stall diagnostics', () => {
     for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
   });
 
-  it('keeps a value out of the quote when the read of the end starts inside a long terminal sequence that splits it', async () => {
+  it.each([
+    ['BEL', '\u0007'],
+    ['the one-byte ST', '\u009c'],
+  ])('keeps a value out of the quote when the read of the end starts inside a long terminal sequence that splits it, ended by %s', async (_ending, terminator) => {
     const keyLines = Array.from({ length: 6 }, (_, i) => `L${String(i)}${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}`);
     // A hyperlink sequence inside the key's first line: stripped whole, the key reads as written.
-    const first = `${keyLines[0]!.slice(0, 6)}\u001b]8;;https://example.test/${'u'.repeat(5000)}\u0007${keyLines[0]!.slice(6)}`;
+    const first = `${keyLines[0]!.slice(0, 6)}\u001b]8;;https://example.test/${'u'.repeat(5000)}${terminator}${keyLines[0]!.slice(6)}`;
     const block = [first, ...keyLines.slice(1)].join('\n');
     // The tail read starts 1000 characters into the sequence, past its introducer.
     const offset = block.indexOf('u') + 1000;
@@ -683,6 +686,53 @@ describe('ManagedProcess stall diagnostics', () => {
     } finally {
       withdraw();
     }
+  });
+
+  it('quotes the last lines of a log past 2 MiB after a long line when a command value holds marker text, so two ledgers align the read', async () => {
+    // The marker value has no space, so its own ledger starts only at a line start: the one after the long line leaves the key's ledger
+    // less text past it than it holds back, and the end of the read stands in for the rest.
+    const script = [
+      `for (let i = 1; i <= 5000; i++) process.stdout.write('filler ' + String(i).padStart(4, '0') + ' ' + 'f'.repeat(234) + '\\n')`,
+      `process.stdout.write('x'.repeat(1_100_000) + '\\nError: ECONNREFUSED\\nfatal: server exited')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const env = { KEY: '-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7\n-----END PRIVATE KEY-----', MARKED: 'value<secret:other>held' };
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: server exited');
+    expect(failure.message.split('\n').slice(-3)).toEqual(['  [startup output omitted]', '  Error: ECONNREFUSED', '  fatal: server exited']);
+  });
+
+  it('quotes the first lines of a log past 2 MiB when a line runs on past the read of its start', async () => {
+    // A value with a space in it can span lines, so the redactor holds back the end of what it has read.
+    const script = [
+      `process.stdout.write('fatal: missing config\\n' + 'x'.repeat(2_120_000) + '\\nshutting down\\n')`,
+      'setInterval(() => {}, 1000)',
+    ].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { APP_NAME: 'Demo App' } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'shutting down');
+    expect(failure.message.split('\n').slice(2)).toEqual(['  fatal: missing config', '  [startup output omitted]', '  shutting down']);
+  });
+
+  it('keeps a value out of the quote when the read of the start stops inside it', async () => {
+    const keyLines = Array.from({ length: 6 }, (_, i) => `L${String(i)}${'MIIEvQIBADANBgkqhkiG9w0BAQEFAASC'.repeat(2)}`);
+    // Blank lines quote as nothing, so the key's first lines would be the first quoted, and the read of the start stops 140 characters into the key.
+    fs.writeFileSync(
+      path.join(dir, 'start.txt'),
+      `${'\n'.repeat(1_048_576 - 140)}${keyLines.join('\n')}\n${'x'.repeat(1_100_000)}\nfatal: done\n`,
+    );
+    const script = [`process.stdout.write(require('node:fs').readFileSync('start.txt', 'utf8'))`, 'setInterval(() => {}, 1000)'].join('; ');
+    const app = new ManagedProcess('service "compose"', stalled(script, { log, env: { KEY: keyLines.join('\n') } }), dir, { waitForExit: true });
+    const failure = await failureOf(app, 'fatal: done');
+    expect(failure.message.split('\n').slice(-2)).toEqual(['  [startup output omitted]', '  fatal: done']);
+    for (const line of keyLines) expect(failure.message).not.toContain(line.slice(2, 20));
+  });
+
+  it('quotes a last line with no line break after it whole when it fills the 8 KiB budget', async () => {
+    const app = new ManagedProcess('service "compose"', stalled(`process.stdout.write('X'.repeat(8192)); setInterval(() => {}, 1000);`, { log }), dir, {
+      waitForExit: true,
+    });
+    const failure = await failureOf(app, 'XXXX');
+    expect(failure.message.split('\n').slice(2)).toEqual([`  ${'X'.repeat(8192)}`]);
   });
 
   it('reads a log past 2 MiB at its ends, and redacts a value the read of its end starts inside', async () => {

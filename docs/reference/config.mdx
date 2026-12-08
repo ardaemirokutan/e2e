@@ -814,10 +814,10 @@ command: {
 - `log` receives the process's stdout and stderr, appended, resolved from the
   project root. It must stay inside the project root.
 - With a `log`, startup timeouts and command exits quote the lines appended
-  since the command started. A log of up to 40 lines inside 8 KiB is quoted
-  whole. Otherwise the quote keeps up to 20 lines from each end, with
-  `[startup output omitted]` between them, and for a log past 8 KiB those
-  lines come from its first and last 4 KiB. A log past 2 MiB is read only at
+  since the command started. Blank lines are left out, and sizes count the
+  quoted text. Up to 40 lines inside 8 KiB are quoted whole. Otherwise the
+  quote keeps the first and last lines, up to 20 and 4 KiB at each end, with
+  `[startup output omitted]` between them. A log past 2 MiB is read only at
   its first and last 1 MiB.
   An empty or unreadable log produces `no output in <log>`.
   A shared log can include lines from other processes.

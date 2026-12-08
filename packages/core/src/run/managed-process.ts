@@ -503,7 +503,7 @@ export class ManagedProcess {
  * terminal controls, then redacted as one stream, so a control sequence
  * inside a value cannot hide it and a value split across reads or lines is
  * still matched whole. A `head` read stops where the log runs on past it:
- * what the redactor holds there may continue, and is never released. A
+ * what is held there goes out redacted as text cut short (`flushCut`). A
  * `tail` read starts partway into the log, where an occurrence that began
  * before it may still run, so redaction starts past its reach
  * (`alignedStart`).
@@ -515,6 +515,7 @@ function readQuoted(fd: number, from: number, to: number, ledgers: readonly Secr
   const redactors = ledgers.map((ledger) => new StreamRedactor(ledger));
   const redact = (text: string): string => redactors.reduce((piece, redactor) => redactor.push(piece), text);
   const flush = (): string => redactors.reduce((piece, redactor) => redactor.push(piece) + redactor.flush(), '');
+  const flushCut = (text: string): string => redactors.reduce((piece, redactor) => redactor.push(piece) + redactor.flushCut(), text);
   // The tail's text until it is aligned; undefined once redaction has started.
   let unaligned: string | undefined = part === 'tail' ? '' : undefined;
   const take = (text: string, ended = false): void => {
@@ -538,7 +539,12 @@ function readQuoted(fd: number, from: number, to: number, ledgers: readonly Secr
     at += read;
     take(lines.push(decoder.write(buffer.subarray(0, read))));
   }
-  if (part === 'head') return;
+  // The head stops partway into a line: what the redactors hold goes out as text cut short there, the line the stop fell in
+  // with it, which the quote drops (`OutputQuote.skip`). Held back for good, the lines before it would never be quoted.
+  if (part === 'head') {
+    quote.push(flushCut(lines.cut()));
+    return;
+  }
   take(lines.end(decoder.end()), true);
   if (unaligned === undefined) quote.push(flush());
 }
@@ -584,9 +590,15 @@ function alignedFor(ledger: SecretLedger, text: string, from: number, ended: boo
     if (lineEnd !== -1) return lineEnd + 1;
     return ended ? text.length : undefined;
   }
-  // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator: a payload holds no line break.
+  // A sequence the read began inside lost its introducer, so its rest stayed as text, up to its terminator (BEL, ST, or ESC \\):
+  // a payload holds no line break.
   const lineZero = text.slice(0, firstLine);
-  const cutSequence = Math.max(CUT_SEQUENCE_SLACK, lineZero.indexOf('\u0007') + 1, lineZero.indexOf('\u001b\\') + 2);
+  const cutSequence = Math.max(
+    CUT_SEQUENCE_SLACK,
+    lineZero.indexOf('\u0007') + 1,
+    lineZero.indexOf('\u009c') + 1,
+    lineZero.indexOf('\u001b\\') + 2,
+  );
   const reach = ledger.maxFormLength;
   const least = Math.max(from, ledger.reachFrom(text, reach + cutSequence));
   if (ended && least >= text.length) return text.length;
@@ -612,6 +624,13 @@ class StrippedLines {
     return lines.map((line) => `${stripVTControlCharacters(line)}\n`).join('');
   }
 
+  /** The unfinished line as it stands, where the read stops partway into the log: no more of it will be read. */
+  cut(): string {
+    const rest = stripVTControlCharacters(this.partial);
+    this.partial = '';
+    return rest;
+  }
+
   /** What is left once nothing more follows, the unfinished line included. */
   end(text: string): string {
     const rest = (this.partial + text).split(LINE_BREAK).map((line) => stripVTControlCharacters(line)).join('\n');
@@ -629,9 +648,9 @@ class StrippedLines {
  * last, with `OUTPUT_OMITTED` between them even when one huge line leaves
  * nothing to quote at an end: a service that fails early and then keeps
  * logging, a watcher for instance, would otherwise bury the error that
- * matters under its own tail. Bytes are counted on the quoted lines, a line
- * break each, and a line longer than both windows is never kept, so what is
- * held stays bounded however long the log runs.
+ * matters under its own tail. Bytes are counted on the quoted lines, with
+ * the line break that ended each, and a line longer than both windows is
+ * never kept, so what is held stays bounded however long the log runs.
  */
 class OutputQuote {
   private line = '';
@@ -666,20 +685,21 @@ class OutputQuote {
 
   /** The quote, the unfinished last line included; nothing more will follow. */
   finish(): string[] {
-    this.endLine();
+    this.endLine(false);
     if (this.all === undefined) return [...this.head, OUTPUT_OMITTED, ...this.tail];
     return this.all.length <= OUTPUT_WINDOW_LINES * 2
       ? this.all
       : [...this.all.slice(0, OUTPUT_WINDOW_LINES), OUTPUT_OMITTED, ...this.all.slice(-OUTPUT_WINDOW_LINES)];
   }
 
-  private endLine(): void {
+  /** Ends the line being read; `broken` says whether a line break ended it, which it is charged for. */
+  private endLine(broken = true): void {
     const line = this.lineTooLong ? undefined : this.line.trimEnd();
     this.line = '';
     this.lineTooLong = false;
     if (line === '') return;
     // A line too long to quote costs more than any window holds.
-    const bytes = line === undefined ? Number.POSITIVE_INFINITY : quotedBytes(line);
+    const bytes = line === undefined ? Number.POSITIVE_INFINITY : quotedBytes(line) - (broken ? 0 : 1);
     this.allBytes += bytes;
     if (this.all !== undefined) {
       if (line !== undefined && this.allBytes <= OUTPUT_WINDOW_BYTES * 2) this.all.push(line);
