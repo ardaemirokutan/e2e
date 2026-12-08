@@ -93,10 +93,10 @@ describe('todos', () => {
 | Cypress | e2e |
 | --- | --- |
 | `cy.visit(path)`, `cy.reload()`, `cy.viewport(w, h)`, `cy.setCookie()` | `app.open(path)`, `browser.reload()`, `browser.setViewport({ width, height })`, `browser.setCookies()` |
-| `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`, `locator.screenshot('label')`. `fullPage` está disponível a partir do `e2e` 0.27.0 e precisa do `@e2e-dev/web` 0.17.3 |
+| `cy.screenshot()`, `cy.get(selector).screenshot()` | `app.screenshot('label', { fullPage: true })`, `locator.screenshot('label')`. `fullPage` está disponível a partir do `e2e` 0.27.0 e precisa do `@e2e-dev/web` 0.18.0 |
 | `cy.get('[data-cy=x]')`, `.find('[data-cy=x]')` | `screen.getByTestId('x')`, `row.getByTestId('x')` |
 | `cy.get('css')` | `browser.locator('css')`, somente na web; prefira um papel ou um rótulo |
-| `.find('css')` | `browser.locator('css', { within: subject })`, em que `subject` é um localizador, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.17.3. Versões anteriores usam um único seletor: `browser.locator('li.active >> .title')` |
+| `.find('css')` | `browser.locator('css', { within: subject })`, em que `subject` é um localizador, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.18.0. Versões anteriores usam um único seletor: `browser.locator('li.active >> .title')` |
 | `cy.contains('text')`, `cy.contains('li', 'text')` | `screen.getByText('text', { exact: false })`, `screen.getByRole('listitem').filter({ hasText: 'text' })` |
 | `.click()`, `.dblclick()`, `.clear()`, `.check()`, `.uncheck()`, `.focus()`, `.blur()`, `.first()`, `.last()`, `.scrollIntoView()` | Os mesmos |
 | `.rightclick()`, `.eq(n)`, `.selectFile(path)` | `.secondaryTap()`, `.nth(n)`, `.setInputFiles(path)` |
