@@ -244,9 +244,10 @@ install the engine once in `~/.e2e/engines`.
 
 It suits apps made of controls: buttons, lists, forms, and settings screens.
 Content an app draws itself, such as a spreadsheet's cell grid or a design
-canvas, is not in the accessibility tree. Text formatting, such as selecting
-a line and making it bold, needs the engine's physical input, which takes
-over your pointer and keyboard while it runs.
+canvas, is not in the accessibility tree. On macOS, an app in the background
+turns off commands such as Bold and Save, so the agent brings the app to the
+front to edit a document: your pointer stays free, but your typing goes to
+that app while it is in front.
 
 ## Next
 

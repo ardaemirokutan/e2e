@@ -56,7 +56,8 @@ Do not use it for:
    `ENGINE_NOT_INSTALLED` and names the command that installs the engine
    once for every directory:
    `npm install --prefix ~/.e2e/engines @e2e-dev/desktop`. Run it, or ask the
-   user to run it when your sandbox cannot, then open again.
+   user to run it when your sandbox cannot, then open again. The same
+   command with `@e2e-dev/desktop@latest` updates an engine installed before.
 3. **The OS.** Read the reference for this OS for its permissions and limits.
    When `open_session` fails with `ENGINE_FAILURE`, its message names what is
    missing. In an e2e project whose config has a desktop target,
@@ -92,7 +93,10 @@ reference.
 
 1. `call {tool: "observe"}` lists the window, one control per line:
    `#n14 button "4" testid="Four"`. Names follow the user's language; a
-   `testid` does not, so prefer it in code.
+   `testid` does not, so prefer it in code. On a large screen, hidden nodes
+   and long runs of like nodes, such as the rows of a list, are counted on
+   one line each, and `observe` again shows the same. Read them in
+   `run_code`, such as `screen.getByRole('row').allTextContents()`.
 2. When you know the steps, do the task in one `run_code`. It runs
    JavaScript with `screen`, `expect`, and `desktop` in scope, and shows
    what you `return`:
@@ -132,8 +136,9 @@ Call `close_session` when the task is done, and give the user the result in
 your reply: closing quits the app the session launched. Keep a session open
 only when the user asks to keep the app open, and open that session with
 `headed: true` so its window is in front: an app in the background shows the
-user nothing. An open session closes after 30 idle minutes or when your
-client exits.
+user nothing. An open session closes, and quits the app it launched, after
+30 idle minutes, after 4 hours in all, or when your client exits: tell the
+user so.
 
 ## When it fails
 
@@ -143,7 +148,7 @@ client exits.
 | `ENGINE_FAILURE` at open | The message names the cause: a missing permission, no app by that name, or no window. Fix it as the OS reference says. |
 | `INVALID_ARGUMENT`: a config file exists | The server runs in an e2e project, where `engine` is refused. Open a desktop target of that config if it has one; otherwise tell the user the server must start outside the project. |
 | `ACTION_FAILED`: no field has keyboard focus | Tap the field, then type. |
-| `ACTION_FAILED`: a menu item is disabled while the app is in the background | Nothing was sent. Close the session and open it again with `headed: true`, or ask the user to bring the app back to the front. |
+| `ACTION_FAILED`: a menu item is disabled while the app is in the background | Nothing was sent. Ask the user to bring the app's window to the front, then press again. Close and reopen with `headed: true` only when nothing in the app would be lost: closing quits the app. |
 | `UNSUPPORTED_CAPABILITY` | The engine cannot do that on this OS, or not without `physicalInput`. The message and the OS reference name another way. |
 
 ## OS references

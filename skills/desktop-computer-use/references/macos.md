@@ -32,7 +32,8 @@ session again once they have.
 
 By default the session launches a fresh copy of the app, with no window the
 app saved at its last quit. To work in the copy the user already has open,
-with their documents and signed-in accounts, attach to it:
+with their documents and signed-in accounts, attach to it (`@e2e-dev/desktop`
+0.2.0 or later):
 
 ```text
 open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, app: {bundleId: "com.apple.Notes"}}
@@ -50,8 +51,9 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
 - Without `physicalInput`, a `ControlOrMeta` shortcut reaches only the app's
   menu bar. A menu item's shortcut works while the item is enabled. In the
   background, an app disables the items that act on a window's content, such
-  as Bold, Close, and Save: `press` fails, names the item, and sends nothing.
-  Open the session with `headed: true` for those. Copy, Paste, Select All,
+  as Bold, Close, and Save: `press` fails, names the item, and sends nothing
+  (before `@e2e-dev/desktop` 0.2.0, it succeeds and nothing happens). Open
+  the session with `headed: true` for those. Copy, Paste, Select All,
   and other shortcuts the focused control handles do nothing, and `press`
   still succeeds. Use `fill` in place of Select All and typing, or turn on
   `physicalInput` and tell the user first.
@@ -59,10 +61,12 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
 - The menu bar is not in the tree. Trigger a menu item by its key shortcut.
 - Document apps such as TextEdit, Pages, and Numbers autosave a new
   document, often to iCloud Drive (`~/Library/Mobile Documents/`), while it
-  is open. To discard a document you made, close its window before
-  `close_session`: `(await desktop.windows())[0].close()` in `run_code`, or
-  `ControlOrMeta+w` in a headed session, and answer a sheet that asks to
-  save with its don't-save or delete button. A document still open at
+  is open. To discard a document you made, close its window, found by the
+  title the tree shows, before `close_session`:
+  `(await desktop.window({ title: 'Untitled' })).close()` in `run_code`, or
+  `ControlOrMeta+w` in a headed session with that window in front. Never
+  close a window you did not open. Answer a sheet that asks to save with its
+  don't-save or delete button. A document still open at
   `close_session` keeps its autosaved file: tell the user its path.
 - A document app, such as TextEdit, may open on its Open dialog. Press
   `ControlOrMeta+n` for a new document.

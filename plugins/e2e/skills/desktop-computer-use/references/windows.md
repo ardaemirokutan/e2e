@@ -1,6 +1,8 @@
 # Windows
 
-The engine runs on Windows 10 or later, on x64.
+The engine runs on Windows 10 or later, on x64, from `@e2e-dev/desktop`
+0.2.0. An older engine fails `open_session` with `UNSUPPORTED_CAPABILITY`:
+update it with `npm install --prefix ~/.e2e/engines @e2e-dev/desktop@latest`.
 
 ## Name the app
 
