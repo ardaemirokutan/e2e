@@ -919,8 +919,9 @@ trees, on both platforms, without a device.
   suites gate a pull request at deterministic speed and cost; a lenient run
   (iOS, the `live` passes below) calls the model for a step with no
   recording. On a pull request they run for this
-  repository's branches only, since a fork's has no key; the merge queue runs
-  them, with the key, for every queued pull request the change reaches.
+  repository's branches only, since a fork's has no key; with the key, the
+  merge queue runs the web one and a push to main the mobile one for every
+  change they reach.
   Re-record with the package's `test:agent` and commit the changed entries in
   the same pull request as the scenario change.
   The web benchmark's agent job runs with `--strict-cache`, so a recording a
@@ -1086,7 +1087,10 @@ trees, on both platforms, without a device.
   iOS simulator and an Android emulator (KVM on x64 Linux); `docs.yml`
   checks the docs. All four run on pull requests and in the merge queue
   (`merge_group`), which is the merge gate: auto-merge enqueues, and the
-  queue merges only when every check is green on the queued tree. Each
+  queue merges only when every check is green on the queued tree. The
+  queue catches what breaks when a pull request's base has moved, so it
+  runs a fast subset: `mobile` runs no suite. A push to main runs every job
+  the queue skipped. Each
   of the four ends in a `<workflow> gate` job, the only checks the `Main`
   ruleset requires (`spec gate`, `benchmark gate`, `mobile gate`, `docs
   gate`); it fails when any job it needs failed or was cancelled and passes
@@ -1098,9 +1102,9 @@ trees, on both platforms, without a device.
   merge would wait forever. A suite that cannot run (the agentic ones on a
   fork's or Dependabot's pull request, which get no model key) is skipped at
   the job level, never at the step level, so it boots no device for nothing.
-  A push to main runs `spec` and the web benchmark; `mobile` only rebuilds
-  the Expo app on a cache miss, since main's caches are the ones every pull
-  request restores. A new build input or benchmark dependency goes into
+  A push to main runs `spec`, the web benchmark, and the mobile suites, which
+  also save the Expo app on a cache miss, since main's caches are the ones
+  every pull request restores. A new build input or benchmark dependency goes into
   `filters.yml` in the same change. Every workflow
   pins actions by SHA; keep new actions SHA-pinned. Jobs run on
   GitHub's standard hosted runners, which are free for a public repository.

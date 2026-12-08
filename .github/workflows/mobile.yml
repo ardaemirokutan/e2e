@@ -1,11 +1,15 @@
 name: mobile
 
 # The mobile benchmark on an iOS simulator and an Android emulator, on every
-# pull request and merge queue entry that can reach it (the `changes` job says
+# pull request and push to main that can reach it (the `changes` job says
 # which): the second real engine the runner ships, gated the way the web
-# engine is by the testbed and the web benchmark. A push to main runs no suite:
-# the merge queue already ran them on the same tree. It only builds the Expo
-# app when the cache misses, since main's cache is the one every run restores.
+# engine is by the testbed and the web benchmark. The merge queue runs no
+# suite: the pull request ran them, they are the queue's slowest check (up to
+# 45 minutes on a native rebuild), and a device's own flake removes an entry
+# from the queue and restarts every entry behind it. The push to main runs
+# them on the merged tree instead, so a break shows on main's next commit,
+# and saves the Expo app on a cache miss, since main's cache is the one every
+# run restores.
 #
 # The Expo app is the expensive part (about twenty minutes of native build on
 # iOS). .github/actions/expo-app builds it once per native fingerprint and
@@ -24,19 +28,20 @@ name: mobile
 # calls the model. The scenarios tagged `live` cannot replay whole, so a
 # second pass runs them with the model. iOS replays leniently until
 # the three scenarios the README names replay on a simulator.
-# The merge queue runs with this repository's secrets, so it runs the agentic
-# suite for every pull request. Both platforms' entries are recorded on a Mac
-# (an iPhone 17 Pro simulator, a 1080x2400 emulator) and committed with the
-# scenario change.
+# A push to main runs with this repository's secrets, so it runs the agentic
+# suite for every change, a fork's included. Both platforms' entries are
+# recorded on a Mac (an iPhone 17 Pro simulator, a 1080x2400 emulator) and
+# committed with the scenario change.
 #
 # A job uploads its report from every run, and its artifacts (screens,
 # video) only when it fails: the quota is shared with every workflow
 # here, and the report alone says what the first attempt of a flaky test met.
 #
 # Each job posts its run to the pull request as one comment through
-# @e2e-dev/github (hence pull-requests: write), named `ios`, `ios agent`,
-# `android`, or `android agent` by E2E_MOBILE_BENCHMARK_COMMENT, the way
-# benchmark.yml names the web ones. The second pass over the failed tests
+# @e2e-dev/github (hence pull-requests: write); on a push to main, which has
+# no pull request, the reporter writes the job summary instead. Named `ios`,
+# `ios agent`, `android`, or `android agent` by E2E_MOBILE_BENCHMARK_COMMENT,
+# the way benchmark.yml names the web ones. The second pass over the failed tests
 # updates the same comment: the reporter folds the rerun into the first
 # pass, so a test the rerun recovered reads as flaky and the comment says
 # what the job's status says.
@@ -75,30 +80,31 @@ permissions:
   # The Expo app action deletes a cached build its repack step proved broken.
   actions: write
 
+# A push to main is a group of its own. Its suites run only when that push's
+# own files reach them, so a push that replaced another one waiting in a
+# shared group would leave the replaced push's change untested.
 concurrency:
-  group: ${{ github.workflow }}-mobile-${{ github.ref }}
+  group: ${{ github.workflow }}-mobile-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Plans the run. A pull request or a merge queue entry gets the suites when
-  # the change reaches the runner, the engine, or the benchmark app
+  # Plans the run. A pull request or a push to main gets the suites when the
+  # change reaches the runner, the engine, or the benchmark app
   # (.github/filters.yml says what does, and why a skip rather than a
   # workflow-level `paths:` filter); a manual dispatch always gets them. A
-  # push to main gets the cache warm-up instead, on the same filter.
+  # merge queue entry gets none, so the gate passes over them.
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       suites: ${{ steps.plan.outputs.suites }}
-      warm: ${{ steps.plan.outputs.warm }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # A pull request's files come from the API; a merge queue entry is
-      # diffed against its base, and a push to main against the commit
-      # before it, which the action fetches itself.
+      # A pull request's files come from the API, and a push to main is
+      # diffed against the commit before it, which the action fetches itself.
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
         id: filter
-        if: ${{ github.event_name != 'workflow_dispatch' && inputs.agent-device-version == '' }}
+        if: ${{ github.event_name != 'workflow_dispatch' && github.event_name != 'merge_group' && inputs.agent-device-version == '' }}
         with:
           filters: .github/filters.yml
           predicate-quantifier: some-with-excludes
@@ -113,10 +119,7 @@ jobs:
           AGENTIC: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
         run: |
           suites='[]'
-          warm=false
-          if [ "$EVENT" = push ]; then
-            [ "$MOBILE" = true ] && warm=true
-          elif [ "$EVENT" = workflow_dispatch ] || [ "$MOBILE" = true ]; then
+          if [ "$EVENT" = workflow_dispatch ] || [ "$MOBILE" = true ]; then
             if [ "$AGENTIC" = true ]; then
               suites='["deterministic","agentic"]'
             else
@@ -124,7 +127,6 @@ jobs:
             fi
           fi
           echo "suites=$suites" >> "$GITHUB_OUTPUT"
-          echo "warm=$warm" >> "$GITHUB_OUTPUT"
 
   # One job per suite, each on its own Mac with two simulators: the
   # deterministic suite and the agentic one take about as long as each other,
@@ -354,49 +356,11 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  # A push to main saves the Expo app under main's scope, the one pull
-  # requests and merge queue entries restore from, and boots no device. A hit
-  # downloads nothing, so this is a fingerprint and a cache lookup.
-  warm:
-    name: ${{ matrix.platform }} app cache
-    needs: changes
-    if: ${{ needs.changes.outputs.warm == 'true' }}
-    runs-on: ${{ matrix.runs-on }}
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - platform: ios
-            runs-on: blacksmith-6vcpu-macos-26
-          - platform: android
-            runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
-      - uses: ./.github/actions/node
-        with:
-          node-version: 26
-          cache: pnpm
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        if: ${{ matrix.platform == 'android' }}
-        with:
-          distribution: temurin
-          java-version: 17
-      - uses: ./.github/actions/workspace-install
-        with:
-          agent-device-version: ${{ inputs.agent-device-version }}
-      - name: Expo app
-        uses: ./.github/actions/expo-app
-        with:
-          platform: ${{ matrix.platform }}
-          cache-only: 'true'
-
   # The one check the ruleset requires from this workflow. A skipped job
   # passes (the change cannot reach it); a failed or cancelled one fails it.
   gate:
     name: mobile gate
-    needs: [changes, ios, android, warm]
+    needs: [changes, ios, android]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5

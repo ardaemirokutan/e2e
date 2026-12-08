@@ -15,9 +15,9 @@ description: >-
 # follows callstack/agent-device's test-app-build-cache. A repack that fails
 # falls back to the native build, so a job is never left without an app.
 #
-# Caches saved from a pull request or a merge queue run are scoped to that
-# ref; only a push to main saves one every later run can restore. mobile.yml
-# runs this action with `cache-only` on main for that, without a device.
+# Caches saved from a pull request are scoped to that ref; only a push to
+# main saves one every later run can restore, which mobile.yml's suites do
+# when they run there.
 
 inputs:
   platform:
@@ -25,10 +25,6 @@ inputs:
     required: true
   gradle-cache-read-only:
     description: Android only. Restores Gradle's user home cache without saving it, for a fork's pull request.
-    required: false
-    default: 'false'
-  cache-only:
-    description: Builds and saves the app on a miss, and stops there. A hit downloads nothing, and no app-path is set.
     required: false
     default: 'false'
   working-directory:
@@ -68,12 +64,11 @@ runs:
       with:
         path: ${{ inputs.working-directory }}/.build/${{ inputs.platform }}
         key: mobile-benchmark-${{ inputs.platform }}-${{ steps.fingerprint.outputs.hash }}
-        lookup-only: ${{ inputs.cache-only }}
     # A hit is current on the native side only; the embedded JS may be older
     # than the checkout. Swap in a bundle built from this source.
     - name: Refresh the JS bundle of the cached app
       id: repack
-      if: steps.app-cache.outputs.cache-hit == 'true' && inputs.cache-only != 'true'
+      if: steps.app-cache.outputs.cache-hit == 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:
@@ -128,7 +123,6 @@ runs:
         key: mobile-benchmark-${{ inputs.platform }}-${{ steps.fingerprint.outputs.hash }}
     - name: Locate the app
       id: app
-      if: inputs.cache-only != 'true'
       shell: bash
       working-directory: ${{ inputs.working-directory }}
       env:

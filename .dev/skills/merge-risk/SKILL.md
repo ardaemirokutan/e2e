@@ -114,7 +114,8 @@ safest one requires.
   `.github/filters.yml` skipped, and the PR's testbed check runs only the
   tests the decision filter picked: look for `skipping` rows in
   `gh pr checks`. The agentic suites need the model key, so they are
-  skipped on fork and Dependabot PRs and first run in the merge queue. A
+  skipped on fork and Dependabot PRs and first run in the merge queue
+  (web) or on main after the merge (mobile). A
   strict-cache suite covers a replay change only
   if a committed recording contains the changed action. A unit test on a
   fake engine does not show a real browser or device. Look for swallowed errors,
