@@ -68,6 +68,9 @@ function danglingLinkTarget(entry: string, realpath: (value: string) => string):
   try {
     if (!lstatSync(entry).isSymbolicLink()) return undefined;
     const text = readlinkSync(entry);
+    // A trailing separator asks for a directory, which a dangling link's
+    // target is not, so the OS refuses to create or open it.
+    if (text.endsWith('/') || (path.sep === '\\' && text.endsWith('\\'))) return undefined;
     const root = path.parse(text).root;
     let current = root === '' ? realpath(path.dirname(entry)) : path.resolve(root);
     for (const segment of text.slice(root.length).split(path.sep === '\\' ? /[\\/]+/ : '/')) {
