@@ -276,7 +276,8 @@ npx e2e run tests/checkout.e2e.ts --debug      # step table, transcripts as arti
 npx e2e run tests/checkout.e2e.ts --ai-trace   # writes .e2e/ai-trace.json
 ```
 
-The trace is OpenTelemetry spans in OTLP JSON, one trace per test attempt:
+The trace is OpenTelemetry spans in OTLP JSON, one trace per test attempt
+that called the model (a replayed step leaves no span):
 the attempt, an `invoke_agent` span per agent step, a `chat <model>` span
 per model call, and an `execute_tool <tool>` span per tool. Never read the
 file directly: it is megabytes of resent context. List the spans, then pull
@@ -284,7 +285,7 @@ one attribute of one span:
 
 ```bash
 jq -r '.resourceSpans[].scopeSpans[].spans[] | [.spanId, .name, (((.endTimeUnixNano|tonumber) - (.startTimeUnixNano|tonumber)) / 1e6 | round | tostring) + "ms"] | @tsv' .e2e/ai-trace.json
-jq -r --arg id <spanId> --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' .e2e/ai-trace.json
+jq -r --arg id "$SPAN_ID" --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' .e2e/ai-trace.json
 ```
 
 A `chat` span holds `gen_ai.system_instructions`, `gen_ai.input.messages`,

@@ -207,6 +207,56 @@ describe('AiTraceRecorder', () => {
     expect(chats(spans)).toHaveLength(5);
   });
 
+  it('keeps concurrent generations of one step apart though their step numbers interleave', async () => {
+    const recorder = new AiTraceRecorder();
+    const t = recorder.telemetry;
+    const stepStart = (callId: string, stepNumber: number) =>
+      t.onStepStart?.({ callId, stepNumber, provider: 'gateway', modelId: callId, messages: [] } as never);
+    const stepEnd = (callId: string, stepNumber: number) =>
+      t.onStepEnd?.({ callId, stepNumber, content: [], finishReason: 'stop', usage: {}, response: { id: `${callId}-${stepNumber}` } } as never);
+    await withAiTraceScope(SCOPE, () =>
+      withAiTraceStep('agent.act', 'parallel', async () => {
+        await t.onStart?.({ callId: 'a', operationId: 'ai.generateText' } as never);
+        await t.onStart?.({ callId: 'b', operationId: 'ai.generateText' } as never);
+        await stepStart('a', 0);
+        await stepStart('b', 0);
+        await stepEnd('a', 0);
+        await stepStart('a', 1);
+        await stepEnd('b', 0);
+        await stepStart('b', 1);
+        await stepEnd('b', 1);
+        await stepEnd('a', 1);
+        await t.onEnd?.({ callId: 'a' } as never);
+        await t.onEnd?.({ callId: 'b' } as never);
+      }),
+    );
+    const { spans } = recorder.drain();
+    const step = named(spans, 'agent.act "parallel"');
+    const recorded = chats(spans);
+    expect(recorded.every((span) => span.parentSpanId === step.spanId && span.status.code === 0)).toBe(true);
+    expect(recorded.map((span) => attributesOf(span)['gen_ai.response.id']).toSorted()).toEqual(['a-0', 'a-1', 'b-0', 'b-1']);
+    expect(new Set(recorded.map((span) => span.spanId)).size).toBe(4);
+  });
+
+  it('marks what a final drain cuts short as aborted, the step and the attempt included', async () => {
+    const recorder = new AiTraceRecorder();
+    const release = gate();
+    const running = withAiTraceScope(SCOPE, () =>
+      withAiTraceStep('agent.act', 'cut', async () => {
+        await recorder.telemetry.onStart?.({ callId: 'c', operationId: 'ai.generateText' } as never);
+        await release.promise;
+      }),
+    );
+    await new Promise((resolve) => setImmediate(resolve));
+    const { spans } = recorder.drain({ all: true });
+    expect(spans.map((span) => [span.name, attributesOf(span)['error.type']])).toEqual([
+      ['agent.act "cut"', 'aborted'],
+      ['todos › adds one', 'aborted'],
+    ]);
+    release.open();
+    await running;
+  });
+
   it('writes a step span once the step is over, however many drains it spans', async () => {
     const recorder = new AiTraceRecorder();
     const release = gate();

@@ -62,8 +62,9 @@ Agentic runs need `AI_GATEWAY_API_KEY`. The benchmark agent suites replay
 their committed recordings and call the model only for a step with none, as
 CI does; a step that spends a model call there means its recording went
 stale. Go live with `--no-cache --ai-trace` only when the change is to the agent, and
-query the trace with `jq` ("Inspecting agent runs" in `AGENTS.md`; compare main against
-the branch), never by opening it. Re-recorded entries are committed in the
+query the trace with `jq` ("Inspecting agent runs" in `AGENTS.md`), never by opening it.
+To compare main against the branch, write that section's span list and
+tokens-per-call projections to a file in each checkout and `diff` the two. Re-recorded entries are committed in the
 same PR ("Committed recordings" in `AGENTS.md`).
 
 ## The MCP server

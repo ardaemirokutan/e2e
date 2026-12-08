@@ -105,8 +105,9 @@ describe('--ai-trace on the in-process transport', () => {
   it('records one trace for the attempt: the act step, a chat span per model turn, and the tools it ran', () => {
     const spans = readSpans(project);
     expect(new Set(spans.map((span) => span.traceId)).size).toBe(1);
-    const attempt = spans.find((span) => span.parentSpanId === undefined)!;
-    expect(attempt.name).toBe('default agent increments the counter');
+    const roots = spans.filter((span) => span.parentSpanId === undefined);
+    expect(roots.map((span) => span.name)).toEqual(['default agent increments the counter']);
+    const attempt = roots[0]!;
     const [step, ...others] = childrenOf(spans, attempt, '');
     expect(others).toEqual([]);
     expect(step!.name).toBe(STEP);

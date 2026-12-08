@@ -332,7 +332,10 @@ export class AiTraceRecorder {
       this.calls.clear();
     }
     for (const active of this.scopes) {
-      if (active.endMs === undefined && options.all !== true) continue;
+      if (active.endMs === undefined) {
+        if (options.all !== true) continue;
+        active.failure = { type: 'aborted', message: 'run ended before this did' };
+      }
       this.scopes.delete(active);
       active.written = true;
       this.spans.push(this.scopeSpan(active));
@@ -466,8 +469,10 @@ export class AiTraceRecorder {
     if (state === undefined) return;
     // A model call that never reported an end (aborted mid-flight) closes
     // here so nothing dangles once the generation itself is over.
-    this.abandonSteps(state, { type: 'aborted', message: 'the generation ended before this step did' });
-    this.endOwnSpan(state, undefined);
+    const failure = { type: 'aborted', message: 'the generation ended before this step did' };
+    const incomplete = state.openSteps.size > 0 || state.openTools.size > 0;
+    this.abandonSteps(state, failure);
+    this.endOwnSpan(state, incomplete ? failure : undefined);
     this.calls.delete(event.callId);
   }
 

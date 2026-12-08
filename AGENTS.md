@@ -701,7 +701,7 @@ jq -r '.resourceSpans[].scopeSpans[].spans[] | [.spanId, .parentSpanId // "-", .
 # tokens per model call
 jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name | startswith("chat ")) | [.spanId, (.attributes | map(select(.key | startswith("gen_ai.usage.")) | "\(.key | ltrimstr("gen_ai.usage."))=\(.value.intValue)") | join(" "))] | @tsv' $T
 # one attribute of one span
-jq -r --arg id <spanId> --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' $T | jq .
+jq -r --arg id "$SPAN_ID" --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' $T | jq .
 ```
 
 For a UI, post the file to any OTLP/HTTP endpoint, such as a local Jaeger
