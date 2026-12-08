@@ -607,17 +607,21 @@ fn background_shortcut(pid: i32, combo: &input::Combo, deadline: Instant) -> Out
         return Ok(());
     }
     // The scan only explains a key: it gets a bounded share of the budget, and the key goes out unexplained after it.
-    match menus::find(pid, character, modifiers, deadline.min(Instant::now() + MENU_SCAN)) {
-        Some(item) if !item.enabled => Err(Failure::refused(
-            codes::ACTION_FAILED,
-            format!(
-                "the shortcut's menu item \"{}\" is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (open it headed, or with physicalInput) and press again",
-                item.path.join(" › ")
-            ),
-        )
-        .with_details(serde_json::json!({ "cause": "menu_item_disabled_in_background", "menuItem": item.path }))),
-        _ => Ok(()),
+    let Some(item) = menus::find(pid, character, modifiers, deadline.min(Instant::now() + MENU_SCAN)).filter(|item| !item.enabled) else {
+        return Ok(());
+    };
+    // The app may have come to the front while the scan ran, enabling the item: the key is sent unless it is still behind.
+    if !matches!(frontmost(pid), Ok(false)) {
+        return Ok(());
     }
+    Err(Failure::refused(
+        codes::ACTION_FAILED,
+        format!(
+            "the shortcut's menu item \"{}\" is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (open it headed, or with physicalInput) and press again",
+            item.path.join(" › ")
+        ),
+    )
+    .with_details(serde_json::json!({ "cause": "menu_item_disabled_in_background", "menuItem": item.path })))
 }
 
 /// Whether the app is the frontmost one. A read the app did not answer in time is a stall.
