@@ -28,7 +28,7 @@ bir job bağımlılıkları kurar, uygulamayı ya da cihazı başlatır, `e2e ru
     Expo uygulamasını Expo Build ile derle, sonra üzerinde iOS ve Android testlerini çalıştır.
   </Card>
   <Card title="Bitrise" icon="/images/integrations/bitrise.svg" href="/ci/bitrise">
-    Simülatör ve emülatör adımlarıyla iOS ve Android workflow'ları.
+    Bitrise'ın simülatör ve emülatör adımlarını kullanan iOS ve Android workflow'ları.
   </Card>
   <Card title="Codemagic" icon="/images/integrations/codemagic.svg" href="/ci/codemagic">
     Mac mini ve Linux makinelerinde iOS ve Android workflow'ları.
@@ -187,7 +187,7 @@ Bu kurallar her serviste geçerlidir:
 
 ## Pull request'leri kapıdan geçir
 
-Sıfırdan farklı her çıkış, başarısız ajan adımları dahil job'u başarısız yapar.
+Sıfırdan farklı çıkış kodu job'u başarısız yapar; başarısız ajan adımları da buna dahil.
 Hatalarda birleştirmeyi engellemek için e2e job'unu zorunlu kontrol yap; yalnızca
 bir rapor dosyasından başarısız testleri saymaya güvenme, çünkü bu yöntem
 çalıştırma düzeyindeki hataları kaçırır. Çıkış kodları için bkz.
@@ -227,7 +227,7 @@ dosyayı CI önbelleğinde kaydet ve geri yükle. Bir örnek için bkz.
 - Kısmi çalıştırmalar (`--grep`, `--last-failed`), tam çalıştırmadıkları
   dosyaların sürelerinin üzerine yazmaz.
 - Önbelleği branch'e göre anahtarla ve geri dönüş olarak `main` kullan
-  ([shard'lama](#sharding) kullanıyorsan shard dizinini de anahtara ekle).
+  ([shard'lama](#sharding) kullanıyorsan shard'ın sıra numarasını da anahtara ekle).
 - CI'ın varsayılanının `workers: 1` olduğunu unutma; paralel çalıştırmak için
   `workers` ayarla ya da `--workers` geç.
 

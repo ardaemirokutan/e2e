@@ -130,11 +130,11 @@ await screen.getByRole('button', 'Apply').tap();
 await expect(screen.getByRole('status')).toHaveText('10% off');
 ```
 
-Locator'ları, testin kendisinin sınadığı mekanikler için kullan: boş bir
+Testin kendisinin sınadığı mekanikler için locator kullan: boş bir
 gönderim, bir klavye kısayolu ya da bir sürükleme mesafesi gibi. Giriş yapma
 kurulum testlerinde ve model olmadan çalışan projelerde de locator kullan.
-Sonuç tam bir değer, sayı ya da durumsa ya da bir mesaj belirli bir ifadeyle
-yazılmak zorundaysa `expect` kullan.
+Tam bir değeri, sayıyı ya da durumu ya da mesajın belirli ifadesini
+doğrulamak için `expect` kullan.
 
 Önce rol ve ada göre, sonra label'a göre, en son test ID'ye göre sorgula; böylece
 test, kullanıcının tanıdığı kontrollere işaret eder. Locator birden fazla öğeyle
@@ -159,8 +159,8 @@ açıkladığını `agent.assert` ile kontrol et.
 
 - **Hedef, yazdığına uyum sağlar.** Belirsiz bir talimat, istemediğin bir
   sonuca izin verebilir. Belirli bir yol önemliyse hedefte o yolu belirt ya da
-  o eylemler için locator kullan. `agent.act` sonrasındaki bir `expect`, yanlış
-  yoldan geçen bir hedefi yakalar.
+  o eylemler için locator kullan. Ajan hedefe yanlış yoldan ulaştıysa
+  `agent.act` sonrasındaki bir `expect` bunu yakalar.
 - **Model çağrıları gecikme, maliyet ve ara sıra hata getirir.**
   [Yeniden oynatma önbelleği](/cache) bunların çoğunu `agent.act` için ortadan
   kaldırır; ajan doğrulamaları ise her zaman canlı çalışır.

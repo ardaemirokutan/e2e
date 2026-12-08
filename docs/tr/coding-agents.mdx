@@ -41,7 +41,7 @@ End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or run
 ```
 
 `init` kullanmadan skill'i `npx skills add e2e-inc/e2e` ile kurup bu satırı
-kendin ekleyebilirsin; ya da skill'i `npx e2e guide [topic]` ile yazdırabilirsin.
+kendin ekleyebilirsin ya da skill'i `npx e2e guide [topic]` ile yazdırabilirsin.
 Paket bu dokümanları çevrimdışı olarak `node_modules/e2e/docs/` altında da getirir.
 
 Claude Code, Codex ve Cursor üç e2e skill'ini bir
@@ -110,7 +110,7 @@ istemciyi proje dizininde başlat:
   </Tab>
 </Tabs>
 
-Codex'te projeye güven ver ve herhangi bir istemcide yeni bir oturum başlat.
+Codex'te projeyi güvenilir olarak işaretle ve herhangi bir istemcide yeni bir oturum başlat.
 Target'ın bir `app.command` tanımlıyorsa oturum uygulamanı başlatır ve URL'sini
 ile port'unu yazdırır. Yapılandırma, ajanının shell'ini değil MCP sunucusunun
 ortamını okur.
@@ -130,8 +130,8 @@ Yerel bir tarayıcıyı ya da simülatörü izlemek için "headed" ekle.
 ## Ajan bir testi nasıl yazar ve çalıştırır
 
 Skill, ajana önce yapılandırmanı ve mevcut bir testi okumasını söyler. Ajan
-`e2e mcp` ile akışı bir oturumda gezer. Her eylem, kendisini tekrar eden
-[test satırıyla](/reference/mcp#test_lines) yanıt verir. Ajan, doğrulama gibi
+`e2e mcp` ile akışı bir oturumda gezer. Her eylemin yanıtı, onu tekrar eden
+[test satırıdır](/reference/mcp#test_lines). Ajan, doğrulama gibi
 başka bir satırı yazmadan önce [`run_code`](/reference/mcp#run_code) ile dener:
 
 ```text wrap
@@ -177,7 +177,7 @@ Ajan, yineleme sırasında yalnızca düzenlediği testi satır numarasıyla ça
 örneğin `npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`; böylece
 yanlış bir locator 30 saniye yerine 5 saniyede başarısız olur. Yeniden oynatma
 önbelleğini açık tutar; test geçtikten sonra `--action-timeout` parametresini
-bırakır ve testi `--no-cache` ile bir kez çalıştırır. Bkz.
+kaldırır ve testi `--no-cache` ile bir kez çalıştırır. Bkz.
 [Düzeltirken bir testi yeniden çalıştır](/cache#rerun-a-test-while-you-fix-it).
 
 <a id="run-tests-next-to-a-session" />
@@ -191,8 +191,8 @@ bırakır ve testi `--no-cache` ile bir kez çalıştırır. Bkz.
 
 Terminal, her hatanın altında bir [iz sayfasının](/debugging#traces) yolunu
 yazdırır (`❯ trace .e2e/results/<test>/trace.md`). Ajan ham `report.json` yerine
-`trace.md` dosyasını okur. Bu dosyada başarısız olan satır, her adımın hedefi ve
-sonucu, konsol hataları, başarısız ağ istekleri, ajanın son turları ve hata anındaki
+`trace.md` dosyasını okur. Bu dosyada başarısız olan satır, her adımın hangi öğeyi hedeflediği ve
+nasıl sonuçlandığı, konsol hataları, başarısız ağ istekleri, ajanın son turları ve hata anındaki
 ekran bulunur.
 
 - **İzde olmayan bir ekran.** Ajan akışı yeniden gezmek yerine o URL'yi bir

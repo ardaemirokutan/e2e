@@ -40,7 +40,7 @@ bunx e2e doctor
 
 Komut; agent-device'ı, Xcode'u ya da Android SDK'yı, target'ın adını verdiği her
 cihazı ve `appPath` derlemesini kontrol eder. `appPath` yoksa, bir cihaz açıkken
-`bundleId` değerinin kurulu olup olmadığını kontrol eder. Bkz.
+`bundleId` ile belirtilen uygulamanın kurulu olup olmadığını kontrol eder. Bkz.
 [`e2e doctor`](/reference/cli#e2e-doctor).
 
 ## Uygulamanı göster
@@ -301,7 +301,7 @@ başlatmada kaybolur. Yalnızca iOS'ta çalışır.
 `device` fixture'ının kapsamadığı her şey için `device.unstable_raw`, testin oturumuna
 bağlı bir [agent-device](https://github.com/callstack/agent-device) client'ı, oturum
 adını, cihazın ID'sini ve adını ve bir client çağrısına yayılacak bir `selection`
-sunar. Kararsızdır ve herhangi bir sürümde değişebilir ya da kaldırılabilir:
+sunar. Bu API kararlı değildir; herhangi bir sürümde değişebilir ya da kaldırılabilir:
 
 ```ts
 const { client, deviceId } = device.unstable_raw;
@@ -385,7 +385,7 @@ test('attaches the receipt from the photo library', { platforms: ['ios'] }, asyn
 ```
 
 Sistem seçicisi uygulamanın dışında çalışır, ancak fotoğrafları screen ağacındadır;
-her biri, adı `Photo, ` ve çekildiği tarih olan bir `image` öğesidir. Seçici bu tarihe
+her fotoğraf bir `image` öğesidir; adı `Photo, ` ile başlar ve çekildiği tarihle devam eder. Seçici bu tarihe
 göre, en yenisi başta olacak şekilde sıralar; bu tarih fotoğrafı eklediğin gün
 değil, fotoğrafın EXIF verisindeki tarihtir.
 
@@ -398,7 +398,7 @@ Android'de denenmemiştir; o locator'ı yazmadan önce seçicinin ağacını izd
 `device.fold(pose)`, iPhone Duo simülatörünü ya da katlanabilir bir Android
 emülatörünü (bir Pixel Fold profili ya da genel "7.6in Foldable") bir menteşe
 konumuna getirir. `closed` dış ekranı açar. `half-open` ve `open` iç ekranı
-açar. Duo'da çağrı, menteşe konuma ulaştığında, genellikle 10 ile 16 saniye
+açar. Duo'da çağrı, menteşe istenen konuma ulaştığında, genellikle 10 ile 16 saniye
 sonra döner; bu yüzden `actionTimeout` değerini 20 saniye ya da daha yüksek
 tut; orada `half-open`, 130° açılmış bir kitaptır. Bir Android emülatöründe
 Android eşleşen cihaz durumunu işlediğinde birkaç saniye içinde döner;
@@ -576,7 +576,7 @@ Telefon için tek seferlik kurulum:
   <Tab title="iOS">
   - Telefonu eşleştir ve güven, kilidini aç ve Geliştirici Modu'nu aç.
   - agent-device, XCTest runner'ını telefon için derler ve imzalar.
-    `AGENT_DEVICE_IOS_TEAM_ID` değişkenini takım ID'ne,
+    `AGENT_DEVICE_IOS_TEAM_ID` değişkenini takımının ID'sine,
     `AGENT_DEVICE_IOS_BUNDLE_ID` değişkenini `com.example.agentdevice.runner`
     gibi benzersiz bir ters DNS ID'sine ayarla. İmza profili bu ID'ye ve
     `<id>.uitests` değerine izin vermelidir. İlk çalıştırma runner'ı derler ve
@@ -649,8 +649,8 @@ mobile({
 })
 ```
 
-- Her worker kendi oturumunu kiralar ve bir servis, oturum çalıştığı sürece
-  faturalar. `workers` değerini test paketinin doldurabileceği kadar tut.
+- Her worker ayrı bir oturum kiralar; servis, oturum açık kaldığı sürece
+  ücret alır. `workers` değerini test paketinin doldurabileceği kadar tut.
 - Yeniden oynatma önbelleği `app.bundleId` ile anahtarlanır; bu yüzden yerelde
   yapılan kayıtlar barındırılan cihazlarda yeniden oynatılır.
 - Kiralanan cihazlar, yerel cihazlar gibi test süresi başlamadan önce ısınır.
@@ -858,12 +858,12 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   olur. Kontrolü Android'in asgari dokunma hedefi olan en az 48dp yap.
 - `display: none` ile gizlenmiş bir öğe ağaçta olmaz; bu yüzden `toBeAttached`
   başarısız olur. Bunun yerine `toHaveCount(0)` ya da `toBeHidden` doğrula.
-- Merkezini yazılım klavyesinin kapattığı bir düğüm, ekran dışına kaydırılmış
-  gibi gizli sayılır. Klavyenin tuşları, öneri çubuğu ve dock'u görünür kalır,
+- Yazılım klavyesi bir düğümün merkezini kapatıyorsa o düğüm, ekran dışına
+  kaydırılmış gibi gizli sayılır. Klavyenin tuşları, öneri çubuğu ve dock'u görünür kalır,
   odaklanmış alan da öyle. Bir kapsayıcı, alt öğelerinden biri klavyenin üstünde
-  göründüğü sürece görünür kalır. `toBeVisible()` kapatılan diğer düğümlerde
-  başarısız olur ve onlara dokunma `ACTION_FAILED` ile başarısız olur. Önce
-  `device.dismissKeyboard()` çağır ya da düğümü açığa kaydır. Bkz.
+  göründüğü sürece görünür kalır. Kapatılan diğer düğümlerde `toBeVisible()`
+  başarısız olur, onlara dokunma da `ACTION_FAILED` ile başarısız olur. Önce
+  `device.dismissKeyboard()` çağır ya da düğümü görünür olana kadar kaydır. Bkz.
   [Görünürlük](/reference/mobile#visibility).
 - iOS'ta `doubleTap()` ve `screen.doubleTapAt()`, aralarında yaklaşık 285 ile 335
   ms olan iki dokunmadır. Bir çift dokunma algılayıcısına 350 ms ya da daha
