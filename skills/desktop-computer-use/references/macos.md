@@ -48,16 +48,22 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
 ## Limits
 
 - Without `physicalInput`, a `ControlOrMeta` shortcut reaches only the app's
-  menu bar. A menu item's shortcut works, but Copy, Paste, Select All, and
-  other shortcuts the focused control handles do nothing, and `press` still
-  succeeds. Use `fill` in place of Select All and typing, or turn on
+  menu bar. A menu item's shortcut works while the item is enabled. In the
+  background, an app disables the items that act on a window's content, such
+  as Bold, Close, and Save: `press` fails, names the item, and sends nothing.
+  Open the session with `headed: true` for those. Copy, Paste, Select All,
+  and other shortcuts the focused control handles do nothing, and `press`
+  still succeeds. Use `fill` in place of Select All and typing, or turn on
   `physicalInput` and tell the user first.
+- Selecting text with `Shift` and the arrow keys works in the background.
 - The menu bar is not in the tree. Trigger a menu item by its key shortcut.
 - Document apps such as TextEdit, Pages, and Numbers autosave a new
-  document, often to iCloud Drive (`~/Library/Mobile Documents/`), before
-  you close it. Closing it without saving does not remove that file. When
-  the user did not ask for a file, tell them its path and let them decide
-  whether to delete it.
+  document, often to iCloud Drive (`~/Library/Mobile Documents/`), while it
+  is open. To discard a document you made, close its window before
+  `close_session`: `(await desktop.windows())[0].close()` in `run_code`, or
+  `ControlOrMeta+w` in a headed session, and answer a sheet that asks to
+  save with its don't-save or delete button. A document still open at
+  `close_session` keeps its autosaved file: tell the user its path.
 - Some apps, such as document-based ones, open no window in the background.
   Opening fails and says so; open again with `headed: true`.
 - Refused shortcuts: `ControlOrMeta+q`, `ControlOrMeta+Alt+Escape`,

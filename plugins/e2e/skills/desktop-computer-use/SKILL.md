@@ -32,11 +32,6 @@ Do not use it for:
   drawing canvas, a map, a game. The tree does not list it, and typing into
   it is refused. Say so to the user, and use the app's own scripting
   interface if the user agrees to it.
-- Formatting text in a document: selecting text with Shift and arrow keys,
-  then making it bold or changing its style. In the background the selection
-  and the formatting can do nothing while every call succeeds. Do it only
-  with `physicalInput` (see [Open the app](#open-the-app)), after you tell
-  the user, and read the result back to check it.
 - An OS the engine does not support. Only the OSes in
   [OS references](#os-references) work; on any other, opening the session
   fails.
@@ -81,8 +76,12 @@ reference.
   `close_session`. A copy the user already has open is left alone, unless
   the OS reference lists `attach`.
 - The app stays in the background. Pass `headed: true` when the user wants
-  to watch or keep the app, or when opening fails because the app opened no
-  window in the background.
+  to watch or keep the app, when opening fails because the app opened no
+  window in the background, or when you will edit a document: format text,
+  save, or close it. An app may turn off those commands while it is in the
+  background. `headed` brings the app to the front, and the user's pointer
+  stays free; tell the user that their typing goes to that app while it is
+  in front.
 - To pass engine options, write `engine` as an object:
   `{engine: {package: "@e2e-dev/desktop", options: {physicalInput: true}}, app: {...}}`.
   `physicalInput` brings the app forward and moves the user's real pointer
@@ -135,6 +134,7 @@ client exits.
 | `ENGINE_FAILURE` at open | The message names the cause: a missing permission, no app by that name, or no window. Fix it as the OS reference says. |
 | `INVALID_ARGUMENT`: a config file exists | The server runs in an e2e project, where `engine` is refused. Open a desktop target of that config if it has one; otherwise tell the user the server must start outside the project. |
 | `ACTION_FAILED`: no field has keyboard focus | Tap the field, then type. |
+| `ACTION_FAILED`: a menu item is disabled while the app is in the background | Nothing was sent. Close the session and open it again with `headed: true`, or ask the user to bring the app back to the front. |
 | `UNSUPPORTED_CAPABILITY` | The engine cannot do that on this OS, or not without `physicalInput`. The message and the OS reference name another way. |
 
 ## OS references
