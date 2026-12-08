@@ -1,6 +1,6 @@
 ---
 name: desktop-computer-use
-description: Operates native desktop apps on this computer for the user through the e2e MCP server, with no e2e project or config. Opens an app, reads its controls as text from the accessibility tree, clicks, types, and presses keys, and reads results back, without screenshots and with the user's mouse and keyboard left free. Use when asked to open, use, or control a desktop app (a calculator, a notes or settings app, a native app the user built), to do a task in one, or to read something from one. Not for web pages in a browser, or for content an app draws on a canvas, such as a spreadsheet grid.
+description: Operates native desktop apps on this computer for the user through the e2e MCP server, with no e2e project or config. Opens an app, reads its controls as text from the accessibility tree, clicks, types, and presses keys, and reads results back, without screenshots and, in most apps, with the user's mouse and keyboard left free. Use when asked to open, use, or control a desktop app (a calculator, a notes or settings app, a native app the user built), to do a task in one, or to read something from one. Not for web pages in a browser, or for content an app draws on a canvas, such as a spreadsheet grid.
 ---
 
 # Use desktop apps with e2e
@@ -9,8 +9,8 @@ The e2e MCP server drives a native app on this computer through the OS
 accessibility tree, with the `@e2e-dev/desktop` engine. The screen comes back
 as text, one line per control with an id, and an action goes to a control,
 not to a point on the screen. No screenshot is needed to find a button, and
-the app runs in the background, so the user's pointer and keyboard stay
-free.
+in most apps the session runs in the background, so the user's pointer and
+keyboard stay free. The OS reference names the apps that come to the front.
 
 You need no e2e project and no config: `open_session` names the engine and
 the app.
@@ -115,7 +115,8 @@ reference.
    refused; `close_session` ends the app.
 5. The app's menu bar may not be in the tree, so you cannot tap a menu
    item. Press the item's key shortcut instead, such as `ControlOrMeta+n`
-   for a new document. The OS reference says which shortcuts reach the app.
+   for a new document. The OS reference says which shortcuts reach the app:
+   on Windows, a shortcut needs `physicalInput`.
 6. Typing with no target goes to the focused field: tap the field first.
    Text typed key by key passes through the app's autocorrect, which can
    change it; `fill` sets the text as written. Read it back either way.

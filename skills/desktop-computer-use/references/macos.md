@@ -41,6 +41,8 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
 
 - Attach only when the user asks you to work in what they have open: you
   read their own data.
+- Pass no `launchArguments`: a running copy cannot take them, and opening
+  fails with `INVALID_STATE`.
 - `close_session` leaves that copy open. With no copy running, the session
   launches one and quits it at the end.
 - With several copies running, it attaches to the one in front, and fails
