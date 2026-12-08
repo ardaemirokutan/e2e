@@ -19,9 +19,9 @@ type Fake = ReturnType<typeof fakeBrowser>;
 
 const contextOf = (params: Record<string, unknown>): string => String((params['target'] as { context?: unknown } | undefined)?.context ?? params['context']);
 
-/** A document is visible, and its window has the focus, while its tab is the one the fake has in front. */
+/** Each user's one tab is visible in its own window, and the window of the tab the fake has in front has the focus: only a read that asks for the focus tells them apart. */
 function withFocus(fake: Fake): void {
-  fake.answers.set('script.evaluate', (params): Answer => ({ result: { type: 'success', realm: 'r', result: { type: 'string', value: fake.front() === contextOf(params) ? 'visible' : 'hidden' } } }));
+  fake.answers.set('script.evaluate', (params): Answer => ({ result: { type: 'success', realm: 'r', result: { type: 'string', value: !String(params['expression']).includes('hasFocus()') || fake.front() === contextOf(params) ? 'visible' : 'hidden' } } }));
 }
 
 async function secondUser(host: BidiSurface, options: BidiOptions = {}): Promise<BidiSurface> {
