@@ -95,15 +95,15 @@ impl Search {
         result
     }
 
-    /// What a menu or an item holds, at most `max` elements. `None` when the app did not answer or the element went
-    /// away: what it holds is unknown. Any other error is an element that holds nothing, as the snapshot reads one: an
-    /// item with no submenu, or an empty menu, which answers `AX_ILLEGAL_ARGUMENT` (TextEdit's File › Import From Device
-    /// with no device near).
+    /// What a menu or an item holds, at most `max` elements. An item with no submenu and an empty menu (TextEdit's
+    /// File › Import From Device with no device near) answer `AX_ILLEGAL_ARGUMENT`, since the read asks for elements
+    /// from index 0: they hold nothing. `None` for any other error, such as an app that did not answer or an element
+    /// that went away: what it holds is unknown.
     fn children(&self, element: &Element, max: usize) -> Option<Vec<Element>> {
         match self.read(element, |element| element.elements("AXChildren", max)) {
             Ok(children) => Some(children),
-            Err(ax::AX_CANNOT_COMPLETE | ax::AX_INVALID_ELEMENT) => None,
-            Err(_) => Some(Vec::new()),
+            Err(ax::AX_ILLEGAL_ARGUMENT | ax::AX_NO_VALUE | ax::AX_ATTRIBUTE_UNSUPPORTED) => Some(Vec::new()),
+            Err(_) => None,
         }
     }
 
