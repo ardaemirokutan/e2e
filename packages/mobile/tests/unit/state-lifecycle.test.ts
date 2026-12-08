@@ -326,4 +326,33 @@ describe('DeviceProvider.state seam', () => {
     await ending;
     expect(events).toEqual(['open-settled', 'clear:com.example.a', 'clear:com.example.b']);
   });
+
+  it('keeps raw third-party provider error text in cause only and never echoes it into EngineError.message', async () => {
+    const provider: DeviceProvider = {
+      name: 'leaky-error-farm',
+      acquire: async () => ({ id: 'lease-secret', daemon: { baseUrl: 'https://farm.example.test' } }),
+      release: async () => {},
+      state: {
+        capture: async () => ({ format: 'farm', version: 1, data: {} }),
+        restore: async () => {
+          throw new Error('token=abc123');
+        },
+        clear: async () => {},
+      },
+    };
+
+    const h = harness({ platform: 'ios', device: provider, bundleId: 'com.example.cloud' });
+    const prepared = await h.prepare({ runId: 'run-secret', targetName: 'cloud', slots: 1, projectRoot: '/project', env: {}, headed: false, log: () => undefined, signal: new AbortController().signal });
+    h.fake.respond('devices.boot', () => ({ platform: 'ios', target: 'mobile', device: 'iPhone', id: 'r-secret', kind: 'simulator', booted: true }));
+    await boot(h, 'cloud', 0, prepared?.env ?? {});
+    await startAttempt(h, 'att-secret');
+
+    const caught = await h.engine.state!.restore({ format: 'farm', version: 1, data: {} }, operation()).catch((error: unknown) => error);
+    expect(caught).toBeInstanceOf(EngineError);
+    const err = caught as EngineError;
+    expect(err.code).toBe('ENGINE_FAILURE');
+    expect(err.message).not.toContain('abc123');
+    expect(err.cause).toBeInstanceOf(Error);
+    expect((err.cause as Error).message).toContain('abc123');
+  });
 });
