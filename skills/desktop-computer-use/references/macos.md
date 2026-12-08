@@ -64,6 +64,8 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
   `ControlOrMeta+w` in a headed session, and answer a sheet that asks to
   save with its don't-save or delete button. A document still open at
   `close_session` keeps its autosaved file: tell the user its path.
+- A document app, such as TextEdit, may open on its Open dialog. Press
+  `ControlOrMeta+n` for a new document.
 - Some apps, such as document-based ones, open no window in the background.
   Opening fails and says so; open again with `headed: true`.
 - Refused shortcuts: `ControlOrMeta+q`, `ControlOrMeta+Alt+Escape`,

@@ -113,9 +113,18 @@ reference.
    item. Press the item's key shortcut instead, such as `ControlOrMeta+n`
    for a new document. The OS reference says which shortcuts reach the app.
 6. Typing with no target goes to the focused field: tap the field first.
-7. Take a `screenshot` only for what the tree does not show, such as a chart
+   Text typed key by key passes through the app's autocorrect, which can
+   change it; `fill` sets the text as written. Read it back either way.
+7. A snapshot reads at most a few thousand controls. A long list or table,
+   such as every process or every file in a big folder, can be read only in
+   part: `screen.tree()` then ends with a line that starts
+   `[observation truncated`, and a locator fails saying the window was read
+   only in part. Never count, rank, or search the rows of a partial read.
+   Narrow the list first, with the app's search field, a filter, or a sort,
+   and read it again.
+8. Take a `screenshot` only for what the tree does not show, such as a chart
    or a picture.
-8. Report what you read from the app, not what you expected it to show.
+9. Report what you read from the app, not what you expected it to show.
 
 ## Finish
 
