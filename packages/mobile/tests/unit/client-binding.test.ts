@@ -49,19 +49,20 @@ it.each([false, true])('resolves remote daemon settings once for prepare, init, 
     daemonBaseUrl: fromProcessEnv ? 'https://ambient.example' : 'https://env.example',
     daemonAuthToken: fromProcessEnv ? 'ambient-token' : '',
   };
-  const engine = mobile({ platform: 'android', device: 'emulator-5554' });
+  const engine = mobile({ platform: 'android', device: 'R5CT1234ABC' });
   await engine.prepare!({
     runId: 'run', targetName: 'android', projectRoot: '/project', app: { bundleId: 'com.example.app' },
     env, slots: 1, headed: false, log() {}, signal: new AbortController().signal,
   });
-  expect(created).toHaveBeenCalledWith(expectedConfig);
+  // Both device inventory listing and slot warming must resolve the same remote daemon.
+  expect(created.mock.calls).toEqual([[expectedConfig], [expectedConfig]]);
   created.mockClear();
   await engine.init!({
     runId: 'run', targetName: 'android', projectRoot: '/project', app: { bundleId: 'com.example.app' },
     env,
     headed: false, workerSlot: 0, log() {}, signal: new AbortController().signal,
   });
-  expect(created).toHaveBeenCalledWith(expectedConfig);
+  expect(created.mock.calls).toEqual([[expectedConfig]]);
   await engine.startAttempt!({
     attemptId: 'attempt-1', artifactsDir: '/tmp/artifacts',
     signal: new AbortController().signal,
