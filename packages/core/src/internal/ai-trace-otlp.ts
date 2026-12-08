@@ -120,7 +120,8 @@ export function traceDocument(spans: readonly OtlpSpan[]): AiTraceDocument {
 function encodeValue(value: NonNullable<SpanAttribute[1]>, redact: (text: string) => string): OtlpAnyValue {
   if (typeof value === 'string') return { stringValue: redact(value) };
   if (typeof value === 'boolean') return { boolValue: value };
-  if (typeof value === 'number') return Number.isInteger(value) ? { intValue: String(value) } : { doubleValue: value };
+  // `intValue` is an int64; a larger count goes as a double.
+  if (typeof value === 'number') return Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value };
   if ('json' in value) return { stringValue: value.json };
   return { arrayValue: { values: value.map((entry) => ({ stringValue: redact(entry) })) } };
 }

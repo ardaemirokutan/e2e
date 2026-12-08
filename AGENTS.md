@@ -700,7 +700,7 @@ T=apps/testbed/.e2e/ai-trace.json
 jq -r '.resourceSpans[].scopeSpans[].spans[] | [.spanId, .parentSpanId // "-", .name, (((.endTimeUnixNano|tonumber) - (.startTimeUnixNano|tonumber)) / 1e6 | round | tostring) + "ms"] | @tsv' $T
 # tokens per model call
 jq -r '.resourceSpans[].scopeSpans[].spans[] | select(.name | startswith("chat ")) | [.spanId, (.attributes | map(select(.key | startswith("gen_ai.usage.")) | "\(.key | ltrimstr("gen_ai.usage."))=\(.value.intValue)") | join(" "))] | @tsv' $T
-# one attribute of one span
+# one attribute of one span (SPAN_ID from the first command)
 jq -r --arg id "$SPAN_ID" --arg key gen_ai.output.messages '.resourceSpans[].scopeSpans[].spans[] | select(.spanId == $id) | .attributes[] | select(.key == $key) | .value.stringValue' $T | jq .
 ```
 

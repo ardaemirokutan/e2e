@@ -292,6 +292,25 @@ describe('AiTraceRecorder', () => {
     expect(second[0]!.parentSpanId).toBe(named(first, 'agent.act "abandoned"').spanId);
   });
 
+  it('marks an attempt failed when its work resolves with a failed verdict', async () => {
+    const recorder = new AiTraceRecorder();
+    const verdict = (failed: boolean) => failed ? { type: 'ASSERTION_FAILED', message: 'expected 1\n+ diff' } : undefined;
+    await withAiTraceScope(SCOPE, async () => { await generation(recorder, 'a'); return true; }, verdict);
+    await withAiTraceScope(SCOPE, async () => { await generation(recorder, 'b'); return false; }, verdict);
+    const roots = recorder.drain().spans.filter((span) => span.parentSpanId === undefined);
+    expect(roots.map((span) => span.status)).toEqual([{ code: 2, message: 'expected 1' }, { code: 0 }]);
+    expect(roots[0]!.attributes).toContainEqual({ key: 'error.type', value: { stringValue: 'ASSERTION_FAILED' } });
+  });
+
+  it('redacts a secret that spans lines before it keeps the first line of a failure', async () => {
+    const recorder = new AiTraceRecorder((text) => text.replaceAll('line one\nline two', '[secret]'));
+    await expect(withAiTraceScope(SCOPE, async () => {
+      await generation(recorder, 'a');
+      throw new Error('bad key line one\nline two');
+    })).rejects.toThrow('bad key');
+    expect(recorder.drain().spans.find((span) => span.parentSpanId === undefined)!.status.message).toBe('bad key [secret]');
+  });
+
   it('marks the step and the attempt failed with the first line of what they threw', async () => {
     const recorder = new AiTraceRecorder();
     await expect(withAiTraceScope(SCOPE, () =>
@@ -327,6 +346,25 @@ describe('AiTraceRecorder', () => {
     expect(tool.status).toEqual({ code: 2, message: 'aborted' });
     expect(attributesOf(tool)['gen_ai.tool.call.arguments']).toBe('{"goal":"x"}');
     expect(named(spans, 'inner').parentSpanId).toBe(tool.spanId);
+  });
+
+  it('keeps the span of a tool whose result has no JSON, and fails a chat the model finished with an error', async () => {
+    const recorder = new AiTraceRecorder();
+    const t = recorder.telemetry;
+    await t.onStart?.({ callId: 'c', operationId: 'ai.generateText' } as never);
+    const circular: Record<string, unknown> = {};
+    circular['self'] = circular;
+    const toolCall = { toolCallId: 'c1', toolName: 'tap', input: {} };
+    await t.onToolExecutionStart?.({ callId: 'c', toolCall } as never);
+    await t.onToolExecutionEnd?.({ callId: 'c', toolCall, toolOutput: { type: 'tool-result', output: circular } } as never);
+    await t.onStepStart?.({ callId: 'c', stepNumber: 0, provider: 'fake', modelId: 'fake', messages: [] } as never);
+    await t.onStepEnd?.({ callId: 'c', stepNumber: 0, content: [], finishReason: 'error', usage: { inputTokens: 2 ** 63 }, response: {} } as never);
+    await t.onEnd?.({ callId: 'c' } as never);
+    const { spans } = recorder.drain();
+    expect(attributesOf(named(spans, 'execute_tool tap'))['gen_ai.tool.call.result']).toBe('"[not serializable]"');
+    const chat = named(spans, 'chat fake');
+    expect(chat.status).toEqual({ code: 2, message: 'the model finished with an error' });
+    expect(chat.attributes).toContainEqual({ key: 'gen_ai.usage.input_tokens', value: { doubleValue: 2 ** 63 } });
   });
 
   it('records a tool the SDK ran as an execute_tool span with its arguments and result', async () => {

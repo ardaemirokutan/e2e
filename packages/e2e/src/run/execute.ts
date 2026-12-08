@@ -483,6 +483,10 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
           this.options.events?.onAttemptEnd?.();
         }
       },
+      // A failed attempt resolves with its record; the trace reads the settled verdict.
+      (record) => record.status === 'passed' || record.status === 'skipped'
+        ? undefined
+        : { type: record.error?.code ?? record.status, message: record.error?.message ?? record.status },
     );
   }
 

@@ -92,25 +92,39 @@ interface SpanParent {
 
 const scopeStorage = new AsyncLocalStorage<ActiveScope>();
 
-async function inScope<T>(active: ActiveScope, work: () => Promise<T>): Promise<T> {
+async function inScope<T>(
+  active: ActiveScope,
+  work: () => Promise<T>,
+  failed?: (result: T) => SpanFailure | undefined,
+): Promise<T> {
   try {
-    return await scopeStorage.run(active, work);
+    const result = await scopeStorage.run(active, work);
+    active.failure = failed?.(result);
+    return result;
   } catch (error) {
-    const failure = failureOf(error);
-    // A failed assertion's message carries a multi-line diff; the report has it.
-    active.failure = { type: failure.type, message: failure.message.split('\n', 1)[0] ?? '' };
+    // Reading an unusual thrown value can throw; the caller still gets what the work threw.
+    try {
+      active.failure = failureOf(error);
+    } catch {
+      active.failure = { type: '_OTHER', message: 'unknown error' };
+    }
     throw error;
   } finally {
     active.endMs = Date.now();
   }
 }
 
-/** Runs `work` with `scope` as the attribution for every model call inside. */
-export function withAiTraceScope<T>(scope: AiTraceScope, work: () => Promise<T>): Promise<T> {
-  return inScope(
-    newScope(scope, undefined, hexId(16)),
-    work,
-  );
+/**
+ * Runs `work` with `scope` as the attribution for every model call inside.
+ * Work that reports failure in its result instead of throwing says so through
+ * `failed`.
+ */
+export function withAiTraceScope<T>(
+  scope: AiTraceScope,
+  work: () => Promise<T>,
+  failed?: (result: T) => SpanFailure | undefined,
+): Promise<T> {
+  return inScope(newScope(scope, undefined, hexId(16)), work, failed);
 }
 
 /**
@@ -449,6 +463,9 @@ export class AiTraceRecorder {
     if (state === undefined || open === undefined) return;
     state.openSteps.delete(event.stepNumber);
     const usage = (event.usage ?? {}) as Usage;
+    const failure = event.finishReason === 'error'
+      ? { type: '_OTHER', message: 'the model finished with an error' }
+      : undefined;
     this.spans.push(this.chatSpan(state, open, [
       ['gen_ai.response.model', event.response.modelId],
       ['gen_ai.response.id', event.response.id],
@@ -461,7 +478,7 @@ export class AiTraceRecorder {
       ['gen_ai.usage.reasoning.output_tokens', count(usage.outputTokenDetails?.reasoningTokens) || undefined],
       ['gen_ai.output.messages', this.json(genAiOutput(event.content))],
       ['e2e.response.provider_metadata', this.json(event.providerMetadata)],
-    ]));
+    ], failure));
   }
 
   private onEnd(event: EndEvent): void {
@@ -580,7 +597,11 @@ export class AiTraceRecorder {
       startMs: active.startMs,
       endMs: active.endMs ?? Date.now(),
       attributes: scope.api === undefined ? [] : [['gen_ai.operation.name', 'invoke_agent']],
-      failure: active.failure,
+      // Redacted whole, so a secret that spans lines is not cut before it matches. A failed
+      // assertion's message carries a multi-line diff; the report has it.
+      failure: active.failure === undefined
+        ? undefined
+        : { type: active.failure.type, message: this.redact(active.failure.message).split('\n', 1)[0] ?? '' },
     });
   }
 
@@ -603,7 +624,13 @@ export class AiTraceRecorder {
 
   /** Content as a JSON string attribute, the form every GenAI trace reader accepts. */
   private json(value: unknown): RedactedJson | undefined {
-    return value === undefined ? undefined : { json: stringify(value, this.redact) };
+    if (value === undefined) return undefined;
+    try {
+      return { json: stringify(value, this.redact) };
+    } catch {
+      // A circular tool result has no JSON; the span is still worth writing.
+      return { json: '"[not serializable]"' };
+    }
   }
 }
 
