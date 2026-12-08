@@ -155,27 +155,32 @@ describe('frames of a file app', () => {
     expect(after.refs).toBe(before.refs);
   });
 
-  it('leaves out a frame the browser shows off the app after the read, whatever its document says', async () => {
-    const page = await openFileApp();
-    const outside = page.frames()[4]!;
-    const shown = outside.url.bind(outside);
-    const read = outside.evaluateHandle.bind(outside);
-    // Blank to the checks before the read; from the read on, the frame names
-    // itself blank while the browser shows its file.
-    let reading = false;
-    outside.evaluateHandle = ((...args: Parameters<Frame['evaluateHandle']>) => {
-      reading = true;
-      return read(...args);
-    }) as Frame['evaluateHandle'];
-    outside.url = () => (reading ? shown() : 'about:blank');
+  // The app page's own URL is what Firefox shows for a file that renamed
+  // itself with `history.replaceState`; a frame the browser shows at a file
+  // is never read, even at the main document's.
+  for (const [file, after] of [['its own file', undefined], ['the app page\'s file', appUrl]] as const) {
+    it(`leaves out a frame the browser shows at ${file} after the read, whatever its document says`, async () => {
+      const page = await openFileApp();
+      const outside = page.frames()[4]!;
+      const shown = after ?? outside.url.bind(outside);
+      const read = outside.evaluateHandle.bind(outside);
+      // Blank to the checks before the read; from the read on, the frame names
+      // itself blank while the browser shows a file.
+      let reading = false;
+      outside.evaluateHandle = ((...args: Parameters<Frame['evaluateHandle']>) => {
+        reading = true;
+        return read(...args);
+      }) as Frame['evaluateHandle'];
+      outside.url = () => (reading ? shown() : 'about:blank');
 
-    const { tree, truncated } = await observe(page);
+      const { tree, truncated } = await observe(page);
 
-    expect(await forged(outside)).toBe(true);
-    expect(tree).toContain('inline content');
-    expect(tree).not.toContain('outside page');
-    expect(truncated).toBeUndefined();
-  });
+      expect(await forged(outside)).toBe(true);
+      expect(tree).toContain('inline content');
+      expect(tree).not.toContain('outside page');
+      expect(truncated).toBeUndefined();
+    });
+  }
 
   it('reads a page the app wrote into a new window, without the local file it frames', async () => {
     const page = await openFileApp();
