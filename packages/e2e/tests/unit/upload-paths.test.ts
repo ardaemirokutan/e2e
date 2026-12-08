@@ -209,5 +209,8 @@ describe('projectEntry', () => {
     symlinkSync(path.dirname(root), path.join(project, 'up'));
     symlinkSync(['up', 'project', '..', '..', 'escaped.png'].join(path.sep), path.join(project, 'escape-alias.png'));
     expect(projectEntry(root, path.join(project, 'escape-alias.png'))).toBe('outside');
+    writeFileSync(path.join(project, 'file.txt'), 'x');
+    symlinkSync(['file.txt', '..', 'new.png'].join(path.sep), path.join(project, 'through-file.png'));
+    expect(projectEntry(root, path.join(project, 'through-file.png'))).toBe('unresolvable');
   });
 });

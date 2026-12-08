@@ -3,7 +3,7 @@
  * a write stays inside the project.
  */
 
-import { lstatSync, readlinkSync, realpathSync } from 'node:fs';
+import { lstatSync, readlinkSync, realpathSync, statSync } from 'node:fs';
 import path from 'node:path';
 
 /** How many dangling symlinks one resolution follows, the limit Linux puts on one path lookup. */
@@ -74,13 +74,21 @@ function danglingLinkTarget(entry: string, realpath: (value: string) => string):
       if (segment === '' || segment === '.') continue;
       // `..` leaves the directory the path so far really names, after its
       // symlinks, not the one its text names: `latest/..` with `latest`
-      // pointing at `exports/final` is `exports`.
-      current = segment === '..' ? path.dirname(realpath(current)) : path.join(current, segment);
+      // pointing at `exports/final` is `exports`. Like the OS, it fails on
+      // anything but a directory.
+      current = segment === '..' ? path.dirname(realDirectory(current, realpath)) : path.join(current, segment);
     }
     return current;
   } catch {
     return undefined;
   }
+}
+
+/** `target` resolved by `realpath`, when it is a directory; throws otherwise, as the OS fails `file/..`. */
+function realDirectory(target: string, realpath: (value: string) => string): string {
+  const real = realpath(target);
+  if (!statSync(real).isDirectory()) throw new Error(`${real} is not a directory`);
+  return real;
 }
 
 /**
