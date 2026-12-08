@@ -523,6 +523,7 @@ describe('reading recorded provenance', () => {
     ['identityDigest', 42],
     ['callIndex', -1],
     ['callIndex', 1.5],
+    ['actor', 42],
   ])('refuses an entry whose %s is %j', (field, digest) => {
     const entry = JSON.parse(JSON.stringify(buildTraceEntry({ ...trace('recorded flow'), recordedFor: STEP })));
     entry.payload.recordedFor[field] = digest;
