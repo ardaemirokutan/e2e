@@ -114,8 +114,8 @@ export class BidiSurface {
    * a newer count and changes nothing of the surface's.
    */
   private generation = 0;
-  /** User contexts asked to go that the browser has not confirmed gone: their tabs may still run, so every teardown asks again. */
-  private readonly unremoved = new Set<string>();
+  /** User contexts asked to go that the browser has not confirmed gone: their tabs may still run, so every teardown asks again. One set for a browser: a second user is gone after its teardown, and the test's own asks for what it left. */
+  private readonly unremoved: Set<string>;
   /** How `init` launched the browser, so an attempt can launch it again when it went away. */
   private relaunch: ((signal: AbortSignal) => Promise<LaunchedBrowser>) | undefined;
 
@@ -127,6 +127,7 @@ export class BidiSurface {
   constructor(private readonly options: ResolvedBidiOptions, private readonly host?: BidiSurface) {
     this.viewport = options.viewport;
     this.foreground = host?.foreground ?? new Foreground();
+    this.unremoved = host?.unremoved ?? new Set();
   }
 
   // --- run and worker lifecycle ---
@@ -320,9 +321,9 @@ export class BidiSurface {
     }
   }
 
-  /** Where a new tab goes: the browser's window, or for a second user a window of its own, opened with its first tab and kept by the ones after it. */
+  /** Where a new tab goes: the browser's window, or once a second user has one of its own, beside a tab of this surface (Firefox opens a tab that names none in the window used last), in a new window when it has none. */
   private placement(): { readonly type: 'tab' | 'window'; readonly referenceContext?: string } {
-    if (this.host === undefined) return { type: 'tab' };
+    if (this.host === undefined && this.foreground.windows === 0) return { type: 'tab' };
     const beside = this.tabs.open.find((tab) => !tab.closed);
     return beside === undefined ? { type: 'window' } : { type: 'tab', referenceContext: beside.context };
   }

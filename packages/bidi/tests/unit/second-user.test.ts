@@ -46,9 +46,9 @@ describe('a second user on the browser of a test', () => {
     const first = second.openTabs()[0]!.context;
     await second.openScreen(operation());
     expect(fake.calls('browsingContext.create').at(-1)!.params).toMatchObject({ type: 'tab', referenceContext: first, userContext: 'uc3', background: true });
-    // The test's own tabs open where they did.
+    // Firefox opens a tab that names no other in the window used last, the second user's: the test's own name one of theirs.
     await host.openScreen(operation());
-    expect(fake.calls('browsingContext.create').at(-1)!.params).toEqual({ type: 'tab', userContext: 'uc1', background: true });
+    expect(fake.calls('browsingContext.create').at(-1)!.params).toEqual({ type: 'tab', referenceContext: host.openTabs()[0]!.context, userContext: 'uc1', background: true });
 
     await second.dispose(cleanup);
     expect(closed).not.toHaveBeenCalled();
@@ -67,6 +67,18 @@ describe('a second user on the browser of a test', () => {
     fake.emit('browsingContext.contextDestroyed', { context: 'popup-a', parent: null });
     expect(second.openTabs().map((tab) => tab.context)).toEqual(['tab4']);
     expect(host.openTabs()).toHaveLength(2);
+  });
+
+  it('leaves a user context the browser would not remove to the teardown of the test', async () => {
+    const fake = fakeBrowser();
+    const host = await started(fake);
+    const second = await secondUser(host);
+    fake.answers.set('browser.removeUserContext', (): Answer => ({ error: 'unknown error' }));
+    await second.dispose(cleanup);
+    fake.answers.delete('browser.removeUserContext');
+    await host.endAttempt(cleanup);
+    // The second user's, asked twice, and the test's own.
+    expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc3', 'uc3', 'uc1']);
   });
 
   it('refuses a browser that is not running', async () => {
