@@ -1,5 +1,15 @@
 # @e2e-dev/decision
 
+## 0.3.5
+
+### Patch Changes
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Screenshots are now decoded, encoded, and compared with `@swc/anyfiles-image` instead of `@napi-rs/image` and `pixelmatch`. Its comparison reproduces `pixelmatch` 8, so a `toHaveScreenshot` call counts the same pixels as before. It counts the pixels that differ between two screenshots 2.3 to 4.8 times faster, draws the diff image about 5 times faster, and encodes 17 to 28% faster. The native binding is 0.8 to 1.6 MB unpacked, depending on the platform, instead of 14 to 28 MB. Bindings are published for every platform `@napi-rs/image` had one for. A missing binding now fails a comparison too, not only a decode or an encode. A pixel that a PNG's transparent color (`tRNS`) makes transparent now decodes as `0, 0, 0, 0`, as `pngjs` decodes it, not with its color kept. Comparing such a pixel is unchanged, since a transparent pixel is compared as white, but resizing a capture at a scale above 1 now averages it as black, so a stored screenshot of an engine that captures PNGs with a transparent color can stop matching. No engine in this repository does.
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Screenshots are now decoded, encoded, and compared off the main thread, on libuv's thread pool. A full-page screenshot used to block the worker's event loop for up to about 240 ms while it was encoded, which delayed engine messages, timers, and the runner's IPC. It now blocks it for about 3 ms, and each call takes the same time as before. Resizing a screenshot, for a model or for `toHaveScreenshot` on a screen whose scale is above 1, now runs there too, in the same call as the decode: on a full page it blocks the loop for about 2 ms and takes about 30% less time. The native resize gives the same pixels as the JavaScript one did. The desktop engine finds the window in a capture natively, about 10 ms sooner on a Retina window.
+
+- [#2689](https://github.com/e2e-inc/e2e/pull/2689) [`9f760ec`](https://github.com/e2e-inc/e2e/commit/9f760ece90a135543056889a4f86aa10f5d55a93) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `decisionFilter` now keeps a test when the change touches the setup file of any session it lists in `sessions`, not only the one of `session`.
+
 ## 0.3.4
 
 ### Patch Changes

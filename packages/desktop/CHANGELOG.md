@@ -1,5 +1,73 @@
 # @e2e-dev/desktop
 
+## 0.2.0
+
+### Minor Changes
+
+- [#2689](https://github.com/e2e-inc/e2e/pull/2689) [`9f760ec`](https://github.com/e2e-inc/e2e/commit/9f760ece90a135543056889a4f86aa10f5d55a93) Thanks [@okwasniewski](https://github.com/okwasniewski)! - **Breaking:** `screen` and `app` now stay on the first screen for the whole test: the first tab on the web, the first window on Electron and the desktop. They used to follow the active tab or window. A test that opens a popup or a second window with `browser.waitForPopup()`, `tab.activate()`, `electron.waitForWindow()`, `window.activate()`, `desktop.waitForWindow()`, or an `agent.act` that opens or switches to one, and then reads it through `screen`, `app.screenshot()`, or `expect(screen).toHaveScreenshot()`, still compiles. It now reads the first screen. The same holds for `session.screen` of a `launch()` session. A locator or assertion on `screen` that finds nothing while another tab or window is active fails with a hint that points at `context.waitForScreen()` and `context.screens()`. Take the new screen from the new `context` fixture:
+  
+  ```ts
+  // Before: `screen` followed the popup.
+  test('pays in the popup', async ({ app, screen, browser }) => {
+    await app.open('/cart');
+    await browser.waitForPopup(() => screen.getByRole('button', 'Pay').tap());
+    await screen.getByRole('button', 'Confirm').tap();
+  });
+  
+  // After: the popup is a screen of its own.
+  test('pays in the popup', async ({ app, screen, context }) => {
+    await app.open('/cart');
+    const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+    await popup.getByRole('button', 'Confirm').tap();
+  });
+  ```
+  
+  `context.waitForScreen()` does not make the new screen active. The agent and the engine fixtures (`browser`, `electron`, `desktop`) still act on the active tab or window, so call `popup.activate()` before an `agent.act` that works in the popup.
+  
+  Three more things to change:
+  
+  - A test that opens a window in `beforeEach` and then uses `screen` needs that window's screen: `const [settings] = await context.screens({ title: 'Settings' })`.
+  - On the desktop, `screen` no longer reads a dialog that opens in a window of its own. Pick it from `context.screens()`.
+  - `context` is now a built-in fixture name. Rename a `test.extend()` fixture called `context`: TypeScript reports its type as `never`. It is reserved for engines too: `defineEngine` fails for an engine that contributes a `context` fixture.
+  
+  The `context` fixture is one isolated client of the app, holding its `name`, `target`, `app`, `screen`, and `agent`. A test's `app`, `screen`, and `agent` are the ones of its `context`.
+  
+  A screen is a tab on the web, a window on Electron and the desktop, and the app on a phone. On web, bidi, Electron, and desktop targets, `context.screens({ title })` lists the open screens and `context.waitForScreen(() => trigger)` returns the one a step opens. Each screen has the whole `screen` API plus `title()`, `isClosed()`, `activate()`, and `close()`, and is driven in the background without becoming the active one. Web and bidi add `context.newScreen()` and `url()`, `goto()`, `locator()`, and `evaluate()` on each screen. Electron adds `url()`, `locator()`, and `evaluate()`.
+  
+  `screen.keyboard.type()` and `screen.keyboard.press()` send keys to whatever has focus on that screen, on every engine. On the desktop the window comes to the front first, since the OS sends keys to the front window. On mobile, `screen.keyboard.dismiss()` hides the on-screen keyboard.
+  
+  `context.create({ name, session })` adds a second user to a test on web, bidi, and Electron targets, with its own `app`, `screen`, and `agent`. On the web engine it is a second browser context in the test's own browser, so no second browser starts and a browser provider leases none. On bidi it is a second browser, and on Electron a second app process. The report lists its steps, video, and agent recordings under `name`. It closes with the test, or earlier with `close()`. `session` names a saved session, which the test lists in the new `sessions` test option so that its setup test runs first. Electron saves no sessions. A context's name is 1 to 64 letters, digits, `_`, `.`, or `-`, compared without case, so `Reviewer` and `reviewer` are one name. `default`, `video`, and `launch-<n>` are refused. An unnamed `toHaveScreenshot()` on a made context is named after the test's title and the context's name. `sessions`, like `session`, is refused on a member of a serial group. On desktop and mobile targets `context.create()` is a type error when `test` comes from the engine's package. There, and on a web target on `connect.reconnectEndpoint` or a provider with `scope: 'attempt'`, it fails with `UNSUPPORTED_CAPABILITY`.
+  
+  On the web, `browser.waitForResponse()`, `browser.waitForRequest()`, and `browser.waitForDownload()` now hear every tab of the browser instead of the active one. They hear page requests only, not a service worker's own fetches. On bidi, a navigation with no open tab now opens a fresh tab instead of failing with `INVALID_STATE` ("no tab is open").
+  
+  For engine authors: everything here is optional and `spiVersion` stays `1`. `screens: { list, activate, close, open? }` declares the `screens` capability, and each call then names its screen in `OperationContext.screen`: an id `list` returned, or `FIRST_SCREEN`. `members: { context?, screen? }` adds members to `context` and to each `screen` in place of a new fixture, and `sibling()` returns a fresh handle that `context.create()` hosts a second context on. `@e2e-dev/web`, `@e2e-dev/bidi`, `@e2e-dev/electron`, and `@e2e-dev/desktop` now need `@e2e-dev/core` and `e2e` 0.27.0 or later.
+  
+  A test filter's candidate now lists `setupFiles`: the setup test files of the test's `session` and of each of its `sessions`. `setupFile` still names the one of `session`.
+  
+  On bidi, a call that names no screen no longer resolves a node id from a background tab: it fails with a retryable `NODE_STALE`, as on the web engine.
+  
+  `context.waitForScreen({ title, url })` waits for a screen the app opens on its own, `context.screens()` takes `url` too, every tab and window screen has `isActive()`, and an Electron screen has `reload()`.
+  
+  Deprecated, in favor of the screens of `context`, and removed no earlier than June 7, 2027: `browser.tabs()`, `browser.waitForPopup()`, `browser.newTab()`, and `BrowserTab` on web and bidi; `electron.windows()`, `electron.activeWindow()`, `electron.waitForWindow()`, `electron.window()`, and `ElectronWindow`; `desktop.windows()`, `desktop.waitForWindow()`, `desktop.window()`, and `DesktopWindow`; `WindowMatcher`.
+
+### Patch Changes
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Screenshots are now decoded, encoded, and compared with `@swc/anyfiles-image` instead of `@napi-rs/image` and `pixelmatch`. Its comparison reproduces `pixelmatch` 8, so a `toHaveScreenshot` call counts the same pixels as before. It counts the pixels that differ between two screenshots 2.3 to 4.8 times faster, draws the diff image about 5 times faster, and encodes 17 to 28% faster. The native binding is 0.8 to 1.6 MB unpacked, depending on the platform, instead of 14 to 28 MB. Bindings are published for every platform `@napi-rs/image` had one for. A missing binding now fails a comparison too, not only a decode or an encode. A pixel that a PNG's transparent color (`tRNS`) makes transparent now decodes as `0, 0, 0, 0`, as `pngjs` decodes it, not with its color kept. Comparing such a pixel is unchanged, since a transparent pixel is compared as white, but resizing a capture at a scale above 1 now averages it as black, so a stored screenshot of an engine that captures PNGs with a transparent color can stop matching. No engine in this repository does.
+
+- [#2653](https://github.com/e2e-inc/e2e/pull/2653) [`6feccdf`](https://github.com/e2e-inc/e2e/commit/6feccdf50f3dc38da7960f0df93a843a7ebc6565) Thanks [@kdy1](https://github.com/kdy1)! - Screenshots are now decoded, encoded, and compared off the main thread, on libuv's thread pool. A full-page screenshot used to block the worker's event loop for up to about 240 ms while it was encoded, which delayed engine messages, timers, and the runner's IPC. It now blocks it for about 3 ms, and each call takes the same time as before. Resizing a screenshot, for a model or for `toHaveScreenshot` on a screen whose scale is above 1, now runs there too, in the same call as the decode: on a full page it blocks the loop for about 2 ms and takes about 30% less time. The native resize gives the same pixels as the JavaScript one did. The desktop engine finds the window in a capture natively, about 10 ms sooner on a Retina window.
+
+- [#2334](https://github.com/e2e-inc/e2e/pull/2334) [`f0a93a4`](https://github.com/e2e-inc/e2e/commit/f0a93a4fa23aaaae430c24c5728f1e179395bdb7) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - `browser.locator(selector, { within })` runs a CSS or XPath selector inside another locator, as Playwright's `within.locator(selector)` does: `browser.locator('td.price', { within: row })`. `within` is any locator from `screen` or `browser` and keeps its frame. Engines get the parts: a `selector` expression takes an optional `scope`, `resolveExpression` and the mobile engine answer it over the scope's descendants, `expressionSelectors` lists the scope's selectors, and a fixture reads a test's locator with `context.expressionOf(api, locator)`. A second argument to `browser.locator` that is not an options object now throws `INVALID_LOCATOR`, so `['td', '.price'].map(browser.locator)`, which passes the index, needs `map((selector) => browser.locator(selector))`. A frame's `locator()` now throws `INVALID_LOCATOR` for any second argument instead of dropping a `within`. `@e2e-dev/web` now needs `@e2e-dev/core` and `e2e` 0.27.0 or newer. [locator](https://e2e.com/docs/reference/web#locator)
+
+- [#2729](https://github.com/e2e-inc/e2e/pull/2729) [`dd9c0fa`](https://github.com/e2e-inc/e2e/commit/dd9c0fa0b39cc612c06d1049a26c55cd97eb18fd) Thanks [@kdy1](https://github.com/kdy1)! - `desktop({ attach: true })` lets an `e2e mcp` session work in the copy of a macOS app the user already runs, with their documents and signed-in accounts, and leaves that copy open when the session closes. When no copy runs, the session launches one and quits it at the end, as before. Test runs refuse the option: a test still starts from a copy the engine launched. Windows refuses it too, for now. Needs `e2e` and `@e2e-dev/core` 0.27.0.
+
+- [#2614](https://github.com/e2e-inc/e2e/pull/2614) [`3f33087`](https://github.com/e2e-inc/e2e/commit/3f3308707183b51920d8492571c24866657e5664) Thanks [@okwasniewski](https://github.com/okwasniewski)! - On macOS 27, `screen` and `desktop.windows()` leave out the Window sharing button and the small window macOS puts in the title bar of a recorded or shared window. A toolbar search field with no room to show reads as the `button` that opens it, not as a `textbox` no fill could reach.
+
+- [#2625](https://github.com/e2e-inc/e2e/pull/2625) [`b6b2a67`](https://github.com/e2e-inc/e2e/commit/b6b2a67855c5efecd89b4f333211a314f012fd60) Thanks [@kdy1](https://github.com/kdy1)! - `desktop()` drives Windows apps on Windows x64, as experimental as on macOS. Name an `.exe` in `app.appPath`, or an installed app's executable name in `app.bundleId`. The engine reads and drives the app through UI Automation, with the app in the background, and npm installs the driver as `@e2e-dev/desktop-win32-x64`. The engine's platform label is now the OS the config loads on, `macos` or `windows`, so a test's `platforms` picks the OS it runs on. On Windows, `ControlOrMeta` is Control and `Meta` is the Windows key. [Desktop](https://e2e.com/docs/desktop)
+
+- [#2589](https://github.com/e2e-inc/e2e/pull/2589) [`7951a6b`](https://github.com/e2e-inc/e2e/commit/7951a6b6a0ad3eb641cc0b4d15d54f677e8e12fe) Thanks [@satya164](https://github.com/satya164)! - Released with the engine contract change that requires `platform` on every engine. Each of these engines already declares it.
+
+- [#2585](https://github.com/e2e-inc/e2e/pull/2585) [`aaeca6b`](https://github.com/e2e-inc/e2e/commit/aaeca6b42d3f16538215088a89ae5aff3f334332) Thanks [@madhusudanpatnaik](https://github.com/madhusudanpatnaik)! - `getByRole(role, { expanded: false })` matches only a collapsed node. A node that cannot expand, such as a plain button, no longer counts as collapsed, as in a browser's role query, so the query stops matching every button on Electron, desktop, and mobile targets.
+
 ## 0.1.1
 
 ### Patch Changes

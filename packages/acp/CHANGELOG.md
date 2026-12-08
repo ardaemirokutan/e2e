@@ -1,5 +1,19 @@
 # @e2e-dev/acp
 
+## 0.1.6
+
+### Patch Changes
+
+- [#2717](https://github.com/e2e-inc/e2e/pull/2717) [`19e34f3`](https://github.com/e2e-inc/e2e/commit/19e34f3141d1d7f8ceba0ea46c8a2f961d8a333a) Thanks [@okwasniewski](https://github.com/okwasniewski)! - `claudeCode()` and `codex()` find their adapter under Yarn Plug'n'Play. A config that used either stopped with `INVALID_CONFIG`, saying the adapter was not installed.
+
+- [#2737](https://github.com/e2e-inc/e2e/pull/2737) [`3d247e8`](https://github.com/e2e-inc/e2e/commit/3d247e843deb23803e2f43c6058809a8b769e8ef) Thanks [@okwasniewski](https://github.com/okwasniewski)! - Run e2e agent steps through Devin CLI with `devin({ model: 'swe' })` or Antigravity CLI with `antigravity()`. For Devin, run `devin auth login` or set `WINDSURF_API_KEY`. For Antigravity, run `agy acp --login`.
+  
+  The ACP executor falls back to stdio MCP when the agent does not advertise HTTP support. Tool approval requires an MCP tool identity scoped to the current session. e2e redacts `WINDSURF_API_KEY` and `GEMINI_API_KEY` from its output.
+
+- [#2699](https://github.com/e2e-inc/e2e/pull/2699) [`eefee68`](https://github.com/e2e-inc/e2e/commit/eefee6829b964e9fe0dce7205093fafb02d0b9b8) Thanks [@michal-e2e](https://github.com/michal-e2e)! - A registered secret value in a tool's description, or in a `description`, `title` or `$comment` of its input schema, is now masked as `<secret:name>` in what the built-in agent and executors built on `createToolLoopExecutor` send to the model. The ACP executor masks a tool's own description in the list it gives its coding agent. The same texts in an `agent.extract` schema are masked too, for the built-in model and for a custom executor's `answer`. The rest of a tool's definition (its name, field names, allowed and default values, examples, provider options) is still sent as written. An input schema nested too deep to mask now fails the step with `POLICY_DENIED`, naming the tool, before the request. [Where redaction stops](https://e2e.com/docs/reference/security#where-redaction-stops)
+
+- [#2636](https://github.com/e2e-inc/e2e/pull/2636) [`02191ce`](https://github.com/e2e-inc/e2e/commit/02191ce4dce82e0d5ad72201fb5321a1a5e9897b) Thanks [@KrzysztofMoch](https://github.com/KrzysztofMoch)! - The `open_session`, `call`, and `close_session` tools of `e2e mcp`, and the step tools `@e2e-dev/acp` serves to a coding agent, now carry `openWorldHint: true`, since they reach the app or run project code that can. `tools` and `complete_step` keep `false`.
+
 ## 0.1.5
 
 ### Patch Changes
