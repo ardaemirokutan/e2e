@@ -505,6 +505,15 @@ the way a user would.
   API mapping, so a mapping change edits the guide, not the skill. Installed
   with `npx skills add e2e-inc/e2e --skill migrate-to-e2e`; not shipped
   in the package and not read by `e2e guide`.
+- `skills/desktop-computer-use/`: a consumer skill that has a coding agent
+  use a desktop app on the user's computer (open it, click, type, read a
+  result) over `e2e mcp` with no project: `open_session {engine:
+  "@e2e-dev/desktop", app}`. `SKILL.md` and its description name no OS;
+  `references/<os>.md` holds one file per OS the desktop engine supports
+  (how to name an app, setup, limits), so a new OS adds one file and one
+  table row. Installed with `npx skills add e2e-inc/e2e --skill
+  desktop-computer-use`; not shipped in the package and not read by
+  `e2e guide`.
 - `.dev/skills/` — the skills we use to work on this repo (`authoring-docs`,
   `babysit`, `merge-risk`, `pr-review`, `pr-walkthrough`, `ship-pr`, `verify`,
   `writing-pr`). `pr-review` is what the `e2e-oss-bot` account follows on its

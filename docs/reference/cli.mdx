@@ -609,8 +609,9 @@ Guide for e2e 0.24.0, but package.json declares e2e 0.23.0 and no installed copy
 
 ##### Plugins and skill registries
 
-The e2e plugin installs the `e2e`, `create-verification-skill`, and
-`migrate-to-e2e` skills across projects, not the npm package. The e2e
+The e2e plugin installs the `e2e`, `create-verification-skill`,
+`migrate-to-e2e`, and `desktop-computer-use` skills across projects, not the
+npm package. The e2e
 repository is a plugin marketplace for Claude Code and Codex, and for Grok
 Build, which reads the Claude Code files. Cursor loads the plugin from its
 local plugins folder.
@@ -640,7 +641,7 @@ cp -R "$repo/plugins/e2e" ~/.cursor/plugins/local/
 - On Cursor Teams and Enterprise, local plugins need the admin setting
   **Allow Local Plugin Imports**, or an admin imports `e2e-inc/e2e` as a
   team marketplace.
-- Invoke the other two skills under the plugin's name: `/e2e:<skill>` in
+- Invoke the other skills under the plugin's name: `/e2e:<skill>` in
   Claude Code, `$e2e:<skill>` in Codex, and `/<skill>` in Cursor.
 - The plugin also adds the [MCP server](/reference/mcp#setup).
 
@@ -658,7 +659,7 @@ codex plugin marketplace upgrade e2e
 ```
 </CodeGroup>
 
-The three skills are also published on [ClawHub](https://clawhub.ai/) under
+The four skills are also published on [ClawHub](https://clawhub.ai/) under
 `@e2e`, for OpenClaw. Hermes Agent reads the repository as a tap:
 
 <CodeGroup>
@@ -666,6 +667,7 @@ The three skills are also published on [ClawHub](https://clawhub.ai/) under
 openclaw skills install @e2e/e2e
 openclaw skills install @e2e/create-verification-skill
 openclaw skills install @e2e/migrate-to-e2e
+openclaw skills install @e2e/desktop-computer-use
 ```
 
 ```bash Hermes

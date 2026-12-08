@@ -144,6 +144,9 @@ On macOS, an `e2e mcp` session can work in the copy you already run instead,
 with [`desktop({ attach: true })`](/reference/desktop#attach). Closing the
 session leaves that copy open. Test runs refuse the option.
 
+To let a coding agent use a desktop app for you, with no e2e project, see
+[Use a desktop app](/coding-agents#use-a-desktop-app).
+
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';

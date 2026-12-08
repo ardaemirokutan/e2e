@@ -1,0 +1,61 @@
+# macOS
+
+The engine runs on macOS 13 or later.
+
+## Name the app
+
+- `bundleId`: an installed app by its bundle id or its name, such as
+  `com.apple.calculator`, `com.apple.Notes`, or `Calculator`. The bundle id
+  works in any system language; the name may not. To find a bundle id:
+  `osascript -e 'id of app "Calculator"'`.
+- `appPath`: a built `.app` bundle, such as `build/MyApp.app`, relative to
+  the server's working directory.
+
+```text
+open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
+```
+
+## Set up
+
+The app that starts the server needs two permissions in **System Settings >
+Privacy & Security**. That app is the user's terminal, IDE, or coding agent
+app, not e2e.
+
+- **Accessibility**, to read and drive apps. Without it, `open_session`
+  fails with `ENGINE_FAILURE` and says so.
+- **Screen Recording**, for screenshots only.
+
+Only the user can grant them. Ask, name the app to allow, and open the
+session again once they have.
+
+## Work in the user's own copy
+
+By default the session launches a fresh copy of the app, with no window the
+app saved at its last quit. To work in the copy the user already has open,
+with their documents and signed-in accounts, attach to it:
+
+```text
+open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, app: {bundleId: "com.apple.Notes"}}
+```
+
+- Attach only when the user asks you to work in what they have open: you
+  read their own data.
+- `close_session` leaves that copy open. With no copy running, the session
+  launches one and quits it at the end.
+- With several copies running, it attaches to the one in front, and fails
+  with `INVALID_STATE` when none is: ask the user to bring one forward.
+
+## Limits
+
+- Without `physicalInput`, a `ControlOrMeta` shortcut reaches only the app's
+  menu bar. A menu item's shortcut works, but Copy, Paste, Select All, and
+  other shortcuts the focused control handles do nothing, and `press` still
+  succeeds. Use `fill` in place of Select All and typing, or turn on
+  `physicalInput` and tell the user first.
+- The menu bar is not in the tree. Trigger a menu item by its key shortcut.
+- Some apps, such as document-based ones, open no window in the background.
+  Opening fails and says so; open again with `headed: true`.
+- Refused shortcuts: `ControlOrMeta+q`, `ControlOrMeta+Alt+Escape`,
+  `ControlOrMeta+Shift+Backspace`.
+- An app that runs one copy at a time and is already open makes a fresh
+  launch fail, naming that copy. Attach to it, or ask the user to quit it.
