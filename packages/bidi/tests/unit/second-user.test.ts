@@ -75,10 +75,15 @@ describe('a second user on the browser of a test', () => {
     const second = await secondUser(host);
     fake.answers.set('browser.removeUserContext', (): Answer => ({ error: 'unknown error' }));
     await second.dispose(cleanup);
+    // Its window is still open, so the test's own tabs keep naming one of theirs.
+    await host.openScreen(operation());
+    expect(fake.calls('browsingContext.create').at(-1)!.params).toMatchObject({ referenceContext: host.openTabs()[0]!.context });
     fake.answers.delete('browser.removeUserContext');
     await host.endAttempt(cleanup);
     // The second user's, asked twice, and the test's own.
     expect(fake.calls('browser.removeUserContext').map((each) => each.params['userContext'])).toEqual(['uc3', 'uc3', 'uc1']);
+    await host.startAttempt(attempt);
+    expect(fake.calls('browsingContext.create').at(-1)!.params).not.toHaveProperty('referenceContext');
   });
 
   it('refuses a browser that is not running', async () => {

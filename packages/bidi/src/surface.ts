@@ -159,7 +159,6 @@ export class BidiSurface {
       const browser = this.host.browser;
       if (browser?.running !== true) throw invalidState('a second context opens on the browser of a running test, which has none');
       this.browser = browser;
-      this.foreground.windows += 1;
       this.listen(browser);
       return;
     }
@@ -213,6 +212,7 @@ export class BidiSurface {
     this.browser = undefined;
     // The user contexts of the browser that went away went with it.
     this.unremoved.clear();
+    this.foreground.windows.clear();
     const relaunch = this.relaunch;
     // The run's init signal is spent by now; the launch has its own timeout, and this bounds it as a whole.
     await this.start(() => relaunch(AbortSignal.timeout(LAUNCH_TIMEOUT_MS * 2)));
@@ -226,7 +226,6 @@ export class BidiSurface {
     const browser = this.browser;
     this.browser = undefined;
     if (this.host === undefined) await browser?.close();
-    else if (browser !== undefined) this.foreground.windows -= 1;
   }
 
   /** Subscribes to the events the surface follows and routes them. */
@@ -323,7 +322,7 @@ export class BidiSurface {
 
   /** Where a new tab goes: the browser's window, or once a second user has one of its own, beside a tab of this surface (Firefox opens a tab that names none in the window used last), in a new window when it has none. */
   private placement(): { readonly type: 'tab' | 'window'; readonly referenceContext?: string } {
-    if (this.host === undefined && this.foreground.windows === 0) return { type: 'tab' };
+    if (this.host === undefined && this.foreground.windows.size === 0) return { type: 'tab' };
     const beside = this.tabs.open.find((tab) => !tab.closed);
     return beside === undefined ? { type: 'window' } : { type: 'tab', referenceContext: beside.context };
   }
@@ -384,6 +383,7 @@ export class BidiSurface {
       if (!(cause instanceof BidiError && cause.error === 'no such user context')) throw cause;
     }
     this.unremoved.delete(userContext);
+    this.foreground.windows.delete(userContext);
   }
 
   /** A dialog the test's last step opened has no next step to fail: the attempt fails with it, as a step would. */
@@ -407,6 +407,7 @@ export class BidiSurface {
     }
     // From here the context is the surface's: whoever takes over removes it.
     this.userContext = userContext;
+    if (this.host !== undefined) this.foreground.windows.add(userContext);
     await installPreloadScripts(connection, userContext);
     const tab = await this.newTab(generation);
     if (generation !== this.generation) throw superseded();
@@ -676,7 +677,7 @@ export class BidiSurface {
    * the screen it left for the trace.
    */
   private async act(operation: OperationContext, label: string, tab: Tab, input: (budget: Budget) => Promise<void>): Promise<void> {
-    await withBudget(operation, label, (budget) => tab.exclusive(() => this.foreground.hold(tab, this.options.browser === 'firefox' && (this.tabs.open.length > 1 || this.foreground.windows > 0), budget, () => this.tabs.shown, () => input(budget))));
+    await withBudget(operation, label, (budget) => tab.exclusive(() => this.foreground.hold(tab, this.options.browser === 'firefox' && (this.tabs.open.length > 1 || this.foreground.windows.size > 0), budget, () => this.tabs.shown, () => input(budget))));
     if (operation.origin === 'agent' && this.options.settleMs > 0) await sleep(Math.min(this.options.settleMs, operation.timeoutMs), operation.signal);
     await this.traceScreen(tab);
   }

@@ -25,8 +25,8 @@ const SANDBOX = 'e2e-foreground';
 
 export class Foreground {
   private turn: Promise<unknown> = Promise.resolve();
-  /** How many windows the browser has beyond its first: one for each second user of the test. */
-  windows = 0;
+  /** The user contexts with a window of their own, beyond the browser's first: a second user's, until the browser confirms it removed. */
+  readonly windows = new Set<string>();
 
   /**
    * Runs `work` once everything that took a turn before it has ended,
@@ -57,7 +57,7 @@ export class Foreground {
       budget.check();
       const sendable = (): boolean => !budget.deadline.expired() && !budget.operation.signal.aborted;
       const forward = async (): Promise<void> => {
-        if (!(await hidden(tab, this.windows > 0)) || !sendable()) return;
+        if (!(await hidden(tab, this.windows.size > 0)) || !sendable()) return;
         fronting = toFront(tab, sendable);
         await fronting;
       };
