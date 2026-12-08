@@ -33,7 +33,7 @@ test('checkout looks right', async ({ app, screen }) => {
 jedyny pasujący element do widoku i porównuje jego obszar. `clip` porównuje
 jeden prostokąt ekranu, a w przeglądarce i w Electronie `{ fullPage: true }`
 porównuje całą przewijaną stronę. Obie opcje są dostępne od `e2e` 0.27.0,
-a `fullPage` wymaga też `@e2e-dev/web` 0.17.3 albo `@e2e-dev/electron` 0.1.2:
+a `fullPage` wymaga też `@e2e-dev/web` 0.18.0 albo `@e2e-dev/electron` 0.2.0:
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
