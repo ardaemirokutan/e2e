@@ -122,6 +122,11 @@ describe('authorizeUploadPaths', () => {
     expect(authorize(['fixtures'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
   });
 
+  it('reports a name the filesystem cannot resolve as a wrong argument, recording no policy refusal', () => {
+    expect(authorize(['fixtures/bad\u0000name.txt'])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
+    expect(authorize([`fixtures/${'x'.repeat(300)}.txt`])).toEqual({ code: 'INVALID_ARGUMENT', recorded: [] });
+  });
+
   it('requires a non-empty list of non-empty strings, bounded', () => {
     expect(authorize([]).code).toBe('INVALID_ARGUMENT');
     expect(authorize(['fixtures/a.txt', '']).code).toBe('INVALID_ARGUMENT');
@@ -172,24 +177,37 @@ describe('projectEntry', () => {
     });
   });
 
-  it('refuses a path whose symlinks it could not resolve, so nothing is written through them', (ctx) => {
+  it('cannot resolve a path whose symlinks it could not follow, so nothing is written through them', (ctx) => {
     if (!symlinks) ctx.skip();
     const chain = mkdtempSync(path.join(root, 'chain-'));
     symlinkSync(path.join(path.dirname(root), 'escaped.png'), path.join(chain, 'link41'));
     for (let hop = 40; hop >= 0; hop -= 1) symlinkSync(path.join(chain, `link${String(hop + 1)}`), path.join(chain, `link${String(hop)}`));
     symlinkSync(path.join(chain, 'loop.png'), path.join(chain, 'loop.png'));
-    expect(projectEntry(root, path.join(chain, 'link0'))).toBe('outside');
-    expect(projectEntry(root, path.join(chain, 'loop.png'))).toBe('outside');
+    expect(projectEntry(root, path.join(chain, 'link0'))).toBe('unresolvable');
+    expect(projectEntry(root, path.join(chain, 'loop.png'))).toBe('unresolvable');
+    expect(projectEntry(root, path.join(root, 'bad\u0000name.png'))).toBe('unresolvable');
   });
 
-  it('refuses a path below a directory it cannot search, since what is there cannot be checked', (ctx) => {
+  it('cannot resolve a path below a directory it cannot search, since what is there cannot be checked', (ctx) => {
     if (process.platform === 'win32' || process.getuid?.() === 0) ctx.skip();
     const locked = mkdtempSync(path.join(root, 'locked-'));
     chmodSync(locked, 0o600);
     try {
-      expect(projectEntry(root, path.join(locked, 'shot.png'))).toBe('outside');
+      expect(projectEntry(root, path.join(locked, 'shot.png'))).toBe('unresolvable');
     } finally {
       chmodSync(locked, 0o700);
     }
+  });
+
+  it('follows a dangling link\'s `..` from where the directory symlink before it leads, as the OS does', (ctx) => {
+    if (!symlinks) ctx.skip();
+    const project = mkdtempSync(path.join(root, 'dots-'));
+    mkdirSync(path.join(project, 'exports', 'final'), { recursive: true });
+    symlinkSync(path.join(project, 'exports', 'final'), path.join(project, 'latest'));
+    symlinkSync(['latest', '..', 'new.png'].join(path.sep), path.join(project, 'new-alias.png'));
+    expect(projectEntry(root, path.join(project, 'new-alias.png'))).toMatchObject({ onDisk: path.join(realpathSync.native(project), 'exports', 'new.png') });
+    symlinkSync(path.dirname(root), path.join(project, 'up'));
+    symlinkSync(['up', 'project', '..', '..', 'escaped.png'].join(path.sep), path.join(project, 'escape-alias.png'));
+    expect(projectEntry(root, path.join(project, 'escape-alias.png'))).toBe('outside');
   });
 });

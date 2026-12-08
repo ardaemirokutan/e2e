@@ -54,6 +54,9 @@ export function authorizeUploadPaths(host: UploadPolicyHost, paths: unknown, pro
     if (found === 'outside') {
       return deny(`${JSON.stringify(entry)} is outside the project root; only files inside the project can be uploaded`);
     }
+    if (found === 'unresolvable') {
+      throw new TestError('INVALID_ARGUMENT', `${JSON.stringify(entry)} cannot be resolved under the project root (a symlink loop, an unreadable directory, or a malformed name)`);
+    }
     if (found === 'hidden') {
       return deny(`${JSON.stringify(entry)} is a hidden file or sits under a hidden directory; those are never uploaded`);
     }

@@ -59,11 +59,25 @@ function resolveThroughLinks(target: string, hops: number, realpath: (value: str
   }
 }
 
-/** Where `entry` points when it is a symlink, resolved from its real parent directory; undefined for anything else. */
+/**
+ * Where `entry` points when it is a symlink, followed from its real parent
+ * directory the way the OS follows it; undefined for anything else, and for
+ * a link the OS could not follow either.
+ */
 function danglingLinkTarget(entry: string, realpath: (value: string) => string): string | undefined {
   try {
     if (!lstatSync(entry).isSymbolicLink()) return undefined;
-    return path.resolve(realpath(path.dirname(entry)), readlinkSync(entry));
+    const text = readlinkSync(entry);
+    const root = path.parse(text).root;
+    let current = root === '' ? realpath(path.dirname(entry)) : path.resolve(root);
+    for (const segment of text.slice(root.length).split(path.sep === '\\' ? /[\\/]+/ : '/')) {
+      if (segment === '' || segment === '.') continue;
+      // `..` leaves the directory the path so far really names, after its
+      // symlinks, not the one its text names: `latest/..` with `latest`
+      // pointing at `exports/final` is `exports`.
+      current = segment === '..' ? path.dirname(realpath(current)) : path.join(current, segment);
+    }
+    return current;
   } catch {
     return undefined;
   }
@@ -98,16 +112,19 @@ export function joinInside(directory: string, relative: string): string | undefi
  * Where `target`, a path a model named, lands below the project root, both
  * read as the filesystem spells them (`onDiskPath`), so the names judged are
  * the names on disk: `outside` when it leaves the root, `hidden` when a
- * segment below the root starts with a dot. The upload and MCP screenshot
- * policies share it.
+ * segment below the root starts with a dot, `unresolvable` when the
+ * filesystem cannot say where it leads (a symlink loop, a chain past
+ * MAX_LINK_HOPS, a directory the process cannot search, a malformed name).
+ * The upload and MCP screenshot policies share it.
  */
-export function projectEntry(projectRoot: string, target: string): { readonly onDisk: string; readonly relative: string } | 'outside' | 'hidden' {
+export function projectEntry(projectRoot: string, target: string): { readonly onDisk: string; readonly relative: string } | 'outside' | 'hidden' | 'unresolvable' {
   const root = onDiskPath(projectRoot);
   const onDisk = onDiskPath(target);
   const relative = strictlyRelative(path.relative(root, onDisk));
-  // A link left in the result means resolution gave up (a loop, or a chain
-  // past MAX_LINK_HOPS), so where a write through it lands was never checked.
-  if (relative === undefined || keepsLink(root, relative)) return 'outside';
+  if (relative === undefined) return 'outside';
+  // A link left in the result means resolution gave up, so where a write
+  // through it lands was never checked.
+  if (keepsLink(root, relative)) return 'unresolvable';
   return relative.split(path.sep).some((segment) => segment.startsWith('.')) ? 'hidden' : { onDisk, relative };
 }
 

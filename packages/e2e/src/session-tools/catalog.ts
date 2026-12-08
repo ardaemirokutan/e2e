@@ -157,6 +157,9 @@ async function saveScreenshot(
 ): Promise<string> {
   const found = projectEntry(options.projectRoot, path.resolve(options.projectRoot, file));
   if (found === 'outside') throw new ConfigurationError('POLICY_DENIED', `${JSON.stringify(file)} is outside the project root; screenshots are saved inside the project`);
+  if (found === 'unresolvable') {
+    throw new ConfigurationError('INVALID_ARGUMENT', `${JSON.stringify(file)} cannot be resolved under the project root (a symlink loop, an unreadable directory, or a malformed name)`);
+  }
   if (found === 'hidden') {
     throw new ConfigurationError('POLICY_DENIED', `${JSON.stringify(file)} is a hidden file or sits under a hidden directory; screenshots are never saved there`);
   }
