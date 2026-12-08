@@ -81,12 +81,12 @@ test('signs in', async ({ app, screen, browser }) => {
 | --- | --- |
 | `driver.get(url)`, `navigate().back()`, `.forward()`, `.refresh()` | `app.open(path)`, `app.back()`, `browser.forward()`, `browser.reload()` |
 | `getCurrentUrl()`, `getTitle()`, `manage().addCookie`, `getScreenshotAs` | `browser.url()`, `browser.title()`, `browser.setCookies`, `app.screenshot('label')` |
-| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `app.screenshot('label', { fullPage: true })`. `fullPage` está disponível a partir do `e2e` 0.27.0 e precisa do `@e2e-dev/web` 0.17.3 |
+| `element.getScreenshotAs()`, `getFullPageScreenshotAs()` | `locator.screenshot('label')`, `app.screenshot('label', { fullPage: true })`. `fullPage` está disponível a partir do `e2e` 0.27.0 e precisa do `@e2e-dev/web` 0.18.0 |
 | `By.id('x')` | `browser.locator('#x')`, ou `'[id="x"]'` quando o id tem `:`, `.`, `$` ou começa com um dígito |
 | `By.name`, `By.cssSelector`, `By.xpath` | `browser.locator('[name="x"]')`, `browser.locator('css or xpath')` |
 | `By.linkText`, `By.partialLinkText` | `screen.getByRole('link', { name })`, `name: /part/` |
 | `findElements(...).size()`, `.get(n)` | `await locator.count()`, `locator.nth(n)` |
-| `element.findElement(By.cssSelector)`, `$('a').$('b')` do WebdriverIO | `browser.locator('b', { within: a })`, em que `a` é um localizador, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.17.3. Versões anteriores usam um único seletor: `browser.locator('a >> b')` |
+| `element.findElement(By.cssSelector)`, `$('a').$('b')` do WebdriverIO | `browser.locator('b', { within: a })`, em que `a` é um localizador, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.18.0. Versões anteriores usam um único seletor: `browser.locator('a >> b')` |
 | `.click()`, `.clear()`, `Actions.moveToElement`, `Actions.dragAndDrop` | `.tap()`, `.clear()`, `.hover()`, `.dragTo(target)` |
 | `.sendKeys('text')` | `.fill('text')` substitui o conteúdo, `.pressSequentially('text')` acrescenta ao final |
 | `.sendKeys(Keys.ENTER)`, `Actions.keyDown(CONTROL).sendKeys('a')` | `.press('Enter')`, `.press('ControlOrMeta+a')` |

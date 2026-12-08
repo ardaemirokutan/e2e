@@ -140,7 +140,7 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `getByAltText(alt)` | `getByRole('image', alt)` |
 | `filter({ hasText, hasNotText, has, hasNot })`, `first()`, `last()`, `nth(i)`, `count()`, `or()`, `all()` | igual |
 | `page.locator(selector)`, `page.frameLocator(selector)` | igual em `browser`; CSS, `xpath=` e cadeias `>>` funcionam |
-| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.17.3; uma consulta `getBy*` é encadeada no próprio localizador, e versões anteriores usam um único seletor, como `'.card >> .close'` |
+| `locator.locator(selector)` | `browser.locator(selector, { within: locator })`, disponível a partir do `e2e` 0.27.0 e do `@e2e-dev/web` 0.18.0; uma consulta `getBy*` é encadeada no próprio localizador, e versões anteriores usam um único seletor, como `'.card >> .close'` |
 | `page.click(selector)`, `page.fill(selector, value)`, `page.waitForSelector(selector)` | `browser.locator(selector).tap()`, `.fill(value)`, `.waitFor()` |
 
 </Accordion>
@@ -169,7 +169,7 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `.not` em um matcher de localizador ou de `expect(page)` | igual em um matcher de localizador ou de `expect(browser)`: passa na primeira leitura que satisfaz a negação |
 | `toHaveId(id)`, `toContainClass(name)` | `toHaveAttribute('id', id)`, `toHaveAttribute('class', RegExp)` |
 | `expect(page).toHaveURL()`, `toHaveTitle()` | `expect(browser).toHaveURL()`, `toHaveTitle()` |
-| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`, que aceita `{ fullPage, clip }`, e a forma com localizador, veja [Comparação visual](/visual-testing). As opções estão disponíveis a partir do `e2e` 0.27.0, e `fullPage` também precisa do `@e2e-dev/web` 0.17.3 ou do `@e2e-dev/electron` 0.1.2 |
+| `expect(page).toHaveScreenshot()`, `expect(locator).toHaveScreenshot()` | `expect(screen).toHaveScreenshot()`, que aceita `{ fullPage, clip }`, e a forma com localizador, veja [Comparação visual](/visual-testing). As opções estão disponíveis a partir do `e2e` 0.27.0, e `fullPage` também precisa do `@e2e-dev/web` 0.18.0 ou do `@e2e-dev/electron` 0.2.0 |
 | `expect(value)` com `toBe()`, `toEqual()`, `toStrictEqual()`, `toMatchObject()`, `toContain()`, `toContainEqual()`, `toHaveLength()`, `toHaveProperty()`, `toMatch()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects`, `expect.closeTo()` e os matchers de veracidade e de números | igual, veja [matchers de valor](/reference/expect#value-matchers). `toContain()` em uma coleção compara os itens por igualdade profunda, como `toContainEqual()` faz. `toBeNaN()` é `toBe(NaN)`. `toStrictEqual()`, `toContainEqual()`, `toBeInstanceOf()`, `toThrow()`, `.resolves`, `.rejects` e `expect.closeTo()` estão disponíveis a partir do `e2e` 0.27.0 |
 | `expect(locator, 'message')`, `expect(page, 'message').toHaveScreenshot()`, `expect(value, 'message')` | igual, `expect(screen, 'message')` para a página; a falha começa com a mensagem, veja [matchers de localizador](/reference/expect#locator-matchers) |
 | `expect.any()`, `anything()`, `objectContaining()`, `arrayContaining()`, `stringMatching()`, `stringContaining()`, `expect.poll()`, `expect.soft()` | igual |
@@ -185,7 +185,7 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `page.goto(path)` | `app.open(path)`; `browser.goto(url, { waitUntil, timeout })` para as opções |
 | `page.goBack()`, `goForward()`, `reload()`, `url()`, `title()`, `setViewportSize()` | `browser.back()`, `forward()`, `reload()`, `url()`, `title()`, `setViewport()` |
 | `page.waitForURL(url)` | `browser.waitForURL(url)` com um glob, uma `RegExp` ou uma URL exata |
-| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`, anexada ao relatório; `fullPage` só na web e no Electron. As opções estão disponíveis a partir do `e2e` 0.27.0, e `fullPage` também precisa do `@e2e-dev/web` 0.17.3 ou do `@e2e-dev/electron` 0.1.2 |
+| `page.screenshot({ fullPage, clip })` | `app.screenshot(label, { fullPage, clip })`, anexada ao relatório; `fullPage` só na web e no Electron. As opções estão disponíveis a partir do `e2e` 0.27.0, e `fullPage` também precisa do `@e2e-dev/web` 0.18.0 ou do `@e2e-dev/electron` 0.2.0 |
 | `locator.screenshot()` | `locator.screenshot(label)`, uma captura da parte do elemento encontrado que está dentro do viewport, anexada ao relatório |
 | Um `context` novo para cada teste | igual para cada tentativa; `app.restart()` o recria, `app.clearState()` também limpa o armazenamento |
 

@@ -31,8 +31,8 @@ test('checkout looks right', async ({ app, screen }) => {
 correspondência dele ficar visível e compara essa região. `clip` compara um
 retângulo da tela, e na web e no Electron `{ fullPage: true }` compara a
 página rolável inteira. Os dois estão disponíveis a partir do `e2e` 0.27.0, e
-`fullPage` também precisa do `@e2e-dev/web` 0.17.3 ou do
-`@e2e-dev/electron` 0.1.2:
+`fullPage` também precisa do `@e2e-dev/web` 0.18.0 ou do
+`@e2e-dev/electron` 0.2.0:
 
 ```ts
 await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
