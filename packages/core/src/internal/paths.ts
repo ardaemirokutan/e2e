@@ -17,7 +17,7 @@ const MAX_LINK_HOPS = 40;
  * too, since a write through it lands where it points.
  */
 export function realpathOfExisting(target: string): string {
-  return resolveThroughLinks(target, 0, realpathSync);
+  return resolveThroughLinks(target, 0, { realpath: realpathSync, strict: false });
 }
 
 /**
@@ -29,7 +29,7 @@ export function realpathOfExisting(target: string): string {
  * missing tail as written.
  */
 export function onDiskPath(target: string): string {
-  return resolveThroughLinks(target, 0, nativeRealpath);
+  return resolveThroughLinks(target, 0, { realpath: nativeRealpath, strict: false });
 }
 
 /** `realpathSync.native`, or `realpathSync` on a volume where the OS call fails for a path that exists. */
@@ -41,16 +41,29 @@ function nativeRealpath(existing: string): string {
   }
 }
 
+/**
+ * How a resolution follows a dangling symlink. `realpath` spells what
+ * exists. Where the OS would refuse the link (a target ending in a
+ * separator, a `..` after something that is no directory), a `strict`
+ * resolution stops and leaves the link in its result, for a caller that
+ * acts through the path; otherwise it follows the link's text anyway, the
+ * conservative reading for a caller that only asks where a path could lead.
+ */
+interface LinkResolver {
+  readonly realpath: (value: string) => string;
+  readonly strict: boolean;
+}
+
 /** `realpathOfExisting` or `onDiskPath`, having followed `hops` dangling symlinks so far. */
-function resolveThroughLinks(target: string, hops: number, realpath: (value: string) => string): string {
+function resolveThroughLinks(target: string, hops: number, resolver: LinkResolver): string {
   const tail: string[] = [];
   let current = target;
   for (;;) {
     try {
-      return path.join(realpath(current), ...tail);
+      return path.join(resolver.realpath(current), ...tail);
     } catch {
-      const pointsAt = hops < MAX_LINK_HOPS ? danglingLinkTarget(current, realpath) : undefined;
-      if (pointsAt !== undefined) return resolveThroughLinks(path.join(pointsAt, ...tail), hops + 1, realpath);
+      const pointsAt = hops < MAX_LINK_HOPS ? danglingLinkTarget(current, resolver) : undefined;
+      if (pointsAt !== undefined) return resolveThroughLinks(path.join(pointsAt, ...tail), hops + 1, resolver);
       const parent = path.dirname(current);
       if (parent === current) return target;
       tail.unshift(path.basename(current));
@@ -62,21 +75,33 @@ function resolveThroughLinks(target: string, hops: number, realpath: (value: str
 /**
  * Where `entry` points when it is a symlink, followed from its real parent
  * directory the way the OS follows it; undefined for anything else, and for
- * a link the OS could not follow either.
+ * a link a `strict` resolver finds the OS would refuse.
  */
-function danglingLinkTarget(entry: string, realpath: (value: string) => string): string | undefined {
+function danglingLinkTarget(entry: string, { realpath, strict }: LinkResolver): string | undefined {
   try {
     if (!lstatSync(entry).isSymbolicLink()) return undefined;
     const text = readlinkSync(entry);
+    // A trailing separator asks for a directory, which a dangling link's target is not.
+    if (strict && (text.endsWith('/') || (path.sep === '\\' && text.endsWith('\\')))) return undefined;
     const root = path.parse(text).root;
     let current = root === '' ? realpath(path.dirname(entry)) : path.resolve(root);
     for (const segment of text.slice(root.length).split(path.sep === '\\' ? /[\\/]+/ : '/')) {
       if (segment === '' || segment === '.') continue;
+      if (segment !== '..') {
+        current = path.join(current, segment);
+        continue;
+      }
       // `..` leaves the directory the path so far really names, after its
       // symlinks, not the one its text names: `latest/..` with `latest`
-      // pointing at `exports/final` is `exports`. Like the OS, it fails on
-      // anything but a directory.
-      current = segment === '..' ? path.dirname(realDirectory(current, realpath)) : path.join(current, segment);
+      // pointing at `exports/final` is `exports`. The OS fails it on anything
+      // but a directory; a lenient resolver then steps back by the text.
+      let real = current;
+      try {
+        real = realDirectory(current, realpath);
+      } catch (cause) {
+        if (strict) throw cause;
+      }
+      current = path.dirname(real);
     }
     return current;
   } catch {
@@ -122,12 +147,13 @@ export function joinInside(directory: string, relative: string): string | undefi
  * the names on disk: `outside` when it leaves the root, `hidden` when a
  * segment below the root starts with a dot, `unresolvable` when the
  * filesystem cannot say where it leads (a symlink loop, a chain past
- * MAX_LINK_HOPS, a directory the process cannot search, a malformed name).
+ * MAX_LINK_HOPS, a link the OS would refuse to follow, a directory the
+ * process cannot search, a malformed name).
  * The upload and MCP screenshot policies share it.
  */
 export function projectEntry(projectRoot: string, target: string): { readonly onDisk: string; readonly relative: string } | 'outside' | 'hidden' | 'unresolvable' {
   const root = onDiskPath(projectRoot);
-  const onDisk = onDiskPath(target);
+  const onDisk = resolveThroughLinks(target, 0, { realpath: nativeRealpath, strict: true });
   const relative = strictlyRelative(path.relative(root, onDisk));
   if (relative === undefined) return 'outside';
   // A link left in the result means resolution gave up, so where a write

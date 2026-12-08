@@ -10,7 +10,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { authorizeUploadPaths } from '@e2e-dev/core/lib/agent/upload-paths';
-import { projectEntry } from '@e2e-dev/core/lib/internal/paths';
+import { projectEntry, realpathOfExisting } from '@e2e-dev/core/lib/internal/paths';
 
 let root: string;
 let outside: string;
@@ -212,5 +212,10 @@ describe('projectEntry', () => {
     writeFileSync(path.join(project, 'file.txt'), 'x');
     symlinkSync(['file.txt', '..', 'new.png'].join(path.sep), path.join(project, 'through-file.png'));
     expect(projectEntry(root, path.join(project, 'through-file.png'))).toBe('unresolvable');
+    symlinkSync(`file.txt${path.sep}`, path.join(project, 'as-directory.png'));
+    expect(projectEntry(root, path.join(project, 'as-directory.png'))).toBe('unresolvable');
+    // A check that only asks where a path could lead still follows both links' text.
+    expect(realpathOfExisting(path.join(project, 'as-directory.png'))).toBe(path.join(realpathSync(project), 'file.txt'));
+    expect(realpathOfExisting(path.join(project, 'through-file.png'))).toBe(path.join(realpathSync(project), 'new.png'));
   });
 });
