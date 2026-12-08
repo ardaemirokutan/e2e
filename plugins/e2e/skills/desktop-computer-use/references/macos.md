@@ -57,7 +57,10 @@ open_session {engine: {package: "@e2e-dev/desktop", options: {attach: true}}, ap
   and other shortcuts the focused control handles do nothing, and `press`
   still succeeds. Use `fill` in place of Select All and typing, or turn on
   `physicalInput` and tell the user first.
-- Selecting text with `Shift` and the arrow keys works in the background.
+- The arrow keys move the cursor, and select with `Shift`. `ControlOrMeta`
+  with an arrow, which jumps to a line's or the document's start or end, is
+  a shortcut the text field handles, so it does nothing, headed too: press
+  the plain arrow as many times as needed.
 - The menu bar is not in the tree. Trigger a menu item by its key shortcut.
 - Document apps such as TextEdit, Pages, and Numbers autosave a new
   document, often to iCloud Drive (`~/Library/Mobile Documents/`), while it
