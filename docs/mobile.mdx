@@ -906,6 +906,11 @@ export function cloudDevices(options: { provider: string; device: string; osVers
   `AsyncStorage`, SQLite, MMKV, WebView) transfers across emulators. Android
   capture stops the app (`am force-stop`) before archiving `/data/data/<package>`
   so SQLite databases and their WAL files form a crash-consistent snapshot.
+- When `AGENT_DEVICE_DAEMON_BASE_URL` points a non-provider target at a remote
+  agent-device daemon, the engine still advertises `state` at collection time
+  but refuses `session.save()` and `{ session }` at run time with
+  `UNSUPPORTED_CAPABILITY` so the local backend cannot touch devices on the
+  wrong host; use a `DeviceProvider` with `state` for remote daemons.
 - On an iPhone Duo, `--video` records the display that was lit when the
   recording started. After `device.fold` moves the app to the other display,
   the rest of the video is black.
