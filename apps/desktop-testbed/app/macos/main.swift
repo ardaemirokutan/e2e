@@ -4,13 +4,14 @@
 // window with one control per engine capability the form does not reach
 // (a scrolling list, a key handler, a context menu, a slider, a disabled
 // button, a SwiftUI alert, and double-click and hover targets for physical
-// input), each writing what happened into that window's status line.
+// input), each writing what happened into that window's status line. The
+// Format menu has one shortcut a key window answers and one the app does.
 
 import AppKit
 import SwiftUI
 
 final class Controller: NSObject, NSApplicationDelegate {
-  var window: NSWindow!
+  var window: SignInWindow!
   let username = NSTextField()
   let password = NSSecureTextField()
   let remember = NSButton(checkboxWithTitle: "Remember me", target: nil, action: nil)
@@ -18,7 +19,8 @@ final class Controller: NSObject, NSApplicationDelegate {
   let status = NSTextField(labelWithString: "Not signed in")
 
   func applicationDidFinishLaunching(_ note: Notification) {
-    window = NSWindow(contentRect: NSRect(x: 200, y: 200, width: 420, height: 320),
+    installMenu()
+    window = SignInWindow(contentRect: NSRect(x: 200, y: 200, width: 420, height: 320),
                       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
     window.title = "Sign In"
     let heading = NSTextField(labelWithString: "Sign in to the testbed")
@@ -54,9 +56,31 @@ final class Controller: NSObject, NSApplicationDelegate {
     password.widthAnchor.constraint(equalToConstant: 260).isActive = true
     status.widthAnchor.constraint(equalToConstant: 360).isActive = true
     window.contentView = stack
+    window.onMark = { [weak self] in self?.status.stringValue = "Marked" }
     // No activation: the engine launches the app in the background unless the run is headed or allows physical input, and the suites drive it there.
     window.makeKeyAndOrderFront(nil)
   }
+
+  /// The menu bar's Format menu. Mark (Command-B) has no target, so AppKit enables it only while a key window answers
+  /// it, as an app's Bold or Close: in the background it is disabled and its shortcut does nothing. Stamp (Command-J)
+  /// targets the app, so it is enabled in the background too.
+  func installMenu() {
+    let bar = NSMenu()
+    let appMenu = NSMenu(title: "SignInForm")
+    appMenu.addItem(withTitle: "Quit SignInForm", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    let appItem = NSMenuItem()
+    appItem.submenu = appMenu
+    bar.addItem(appItem)
+    let format = NSMenu(title: "Format")
+    format.addItem(withTitle: "Mark", action: #selector(SignInWindow.mark(_:)), keyEquivalent: "b")
+    format.addItem(withTitle: "Stamp", action: #selector(stamp(_:)), keyEquivalent: "j").target = self
+    let formatItem = NSMenuItem(title: "Format", action: nil, keyEquivalent: "")
+    formatItem.submenu = format
+    bar.addItem(formatItem)
+    NSApp.mainMenu = bar
+  }
+
+  @objc func stamp(_ sender: NSMenuItem) { status.stringValue = "Stamped" }
 
   @objc func signIn(_ sender: NSButton) {
     if password.stringValue.isEmpty {
@@ -75,6 +99,13 @@ final class Controller: NSObject, NSApplicationDelegate {
   }
 
   func applicationShouldTerminateAfterLastWindowClosed(_ app: NSApplication) -> Bool { true }
+}
+
+/// The sign-in window, which answers Format › Mark itself, so that item is enabled only while the window is key.
+final class SignInWindow: NSWindow {
+  var onMark: () -> Void = {}
+
+  @objc func mark(_ sender: NSMenuItem) { onMark() }
 }
 
 /// A SwiftUI button whose alert holds two more: a press on either closes the alert, and SwiftUI then answers that

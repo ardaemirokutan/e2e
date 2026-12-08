@@ -67,6 +67,18 @@ test.describe('sign-in form', () => {
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
   });
 
+  test('refuses a shortcut whose menu item is disabled in the background, and sends one that is enabled', async ({ screen, desktop }) => {
+    // Format › Mark needs a key window, which an app in the background has none of: AppKit would drop its key.
+    const refused = await desktop.keyboard.press('Meta+b').then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(refused).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('"Format › Mark" is disabled') });
+    await expect(screen.getByTestId('status')).toHaveText('Not signed in');
+    await desktop.keyboard.press('Meta+j');
+    await expect(screen.getByTestId('status')).toHaveText('Stamped');
+  });
+
   test('puts the keyboard in the password field when it is tapped', async ({ screen, desktop }) => {
     // AppKit's password field offers a confirm action too: a tap must focus it, so the keys after it go there.
     await screen.getByRole('textbox', 'Username').tap();
