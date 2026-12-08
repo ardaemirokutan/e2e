@@ -425,18 +425,6 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
           kind: 'setup',
           staging,
         });
-        const missing = attempt.status === 'passed' ? staging.missing() : [];
-        if (missing.length > 0) {
-          attempt.status = 'failed';
-          attempt.error = serializeError(
-            new E2EError(
-              'test',
-              'SESSION_CONTRACT',
-              `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`,
-            ),
-            { phase: 'body' },
-          );
-        }
         attempts.push(attempt);
         // Sent before teardown and the session saves, as in runOrdinaryPair:
         // a crash in either then lands on this attempt instead of erasing it.
@@ -478,7 +466,21 @@ export class TargetExecutor extends EngineSessions implements SerialHost {
       },
       async () => {
         try {
-          return await inLoadOf(realm.registration, () => this.executeAttempt(pair, registered, realm, attemptIndex, context));
+          const attempt = await inLoadOf(realm.registration, () => this.executeAttempt(pair, registered, realm, attemptIndex, context));
+          // Settled here so the AI trace reads the same verdict the report does.
+          const missing = context.kind === 'setup' && attempt.status === 'passed' ? context.staging.missing() : [];
+          if (missing.length > 0) {
+            attempt.status = 'failed';
+            attempt.error = serializeError(
+              new E2EError(
+                'test',
+                'SESSION_CONTRACT',
+                `setup must save each declared session exactly once; missing: [${missing.join(', ')}]`,
+              ),
+              { phase: 'body' },
+            );
+          }
+          return attempt;
         } finally {
           this.options.events?.onAttemptEnd?.();
         }
