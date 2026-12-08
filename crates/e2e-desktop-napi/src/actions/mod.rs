@@ -563,6 +563,8 @@ pub fn press(pid: i32, window: u32, combo: &str, physical: bool, focused: Option
             raise(pid, &element)?;
             Route::Physical
         } else {
+            // Before the focus checks: the menu scan takes time, in which a sheet can open and take the key.
+            background_shortcut(pid, &combo, deadline)?;
             key_window(pid, &element)?;
             Route::Process(pid)
         };
@@ -588,13 +590,13 @@ pub fn press(pid: i32, window: u32, combo: &str, physical: bool, focused: Option
         if physical && !frontmost(pid)? {
             return Err(Failure::refused(codes::ACTION_FAILED, "another app came forward before the key was sent, so nothing was sent"));
         }
-        if !physical {
-            background_shortcut(pid, &combo, deadline)?;
-        }
         go("press")?;
         input::press(&combo, route).map_err(Failure::delivered)
     })
 }
+
+/// The longest a press reads the app's menu bar for its shortcut's item. TextEdit's takes about 150 ms.
+const MENU_SCAN: Duration = Duration::from_millis(1000);
 
 /// Refuses a shortcut the app would ignore: one whose menu item is disabled while the app is in the background, as
 /// AppKit disables the items that act on a window's content (Bold, Close, Save) in an app with no key window. The key
@@ -604,7 +606,8 @@ fn background_shortcut(pid: i32, combo: &input::Combo, deadline: Instant) -> Out
     if frontmost(pid)? {
         return Ok(());
     }
-    match menus::find(pid, character, modifiers, deadline) {
+    // The scan only explains a key: it gets a bounded share of the budget, and the key goes out unexplained after it.
+    match menus::find(pid, character, modifiers, deadline.min(Instant::now() + MENU_SCAN)) {
         Some(item) if !item.enabled => Err(Failure::refused(
             codes::ACTION_FAILED,
             format!(

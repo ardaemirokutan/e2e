@@ -37,47 +37,83 @@ fn matches(equivalent: &Equivalent, character: char, modifiers: i64) -> bool {
     equivalent.modifiers & NO_COMMAND == 0 && first.to_lowercase().eq(character.to_lowercase()) && equivalent.modifiers == modifiers
 }
 
-/// Finds the first item of `pid`'s menu bar whose shortcut is Command with `character` and the `modifiers` bits
-/// (`input::MENU_SHIFT`, `MENU_OPTION`, `MENU_CONTROL`). `None` when no item lists it, the app has no menu bar, a read fails, or `deadline`
-/// passes first: the key is then sent as before, since this check only explains a key that would do nothing.
+/// Finds the item of `pid`'s menu bar whose shortcut is Command with `character` and the `modifiers` bits
+/// (`input::MENU_SHIFT`, `MENU_OPTION`, `MENU_CONTROL`): the first enabled one, else the first disabled one, since
+/// AppKit passes a key over a disabled item to the next item that lists it. `None` when no item lists it, the app has
+/// no menu bar, a read fails, or `deadline` passes first: the key is then sent as before, since this check only
+/// explains a key that would do nothing.
 pub(super) fn find(pid: i32, character: char, modifiers: i64, deadline: Instant) -> Option<MenuItem> {
     let bar = Element::application(pid).element("AXMenuBar")?;
+    let mut search = Search { character, modifiers, deadline, disabled: None };
     // The first item is the Apple menu, which lists no shortcut of the app's.
     for top in bar.elements("AXChildren", MENUS).ok()?.iter().skip(1) {
         let mut path = vec![top.text("AXTitle").unwrap_or_default()];
-        if let Some(found) = walk(top, character, modifiers, &mut path, DEPTH, deadline) {
-            return Some(found);
+        match search.walk(top, &mut path, DEPTH) {
+            Walk::Enabled(found) => return Some(found),
+            Walk::Unread => return None,
+            Walk::Done => {}
         }
     }
-    None
+    search.disabled
 }
 
-/// Looks through the menu `parent` opens, and the submenus below it down to `depth` levels.
-fn walk(parent: &Element, character: char, modifiers: i64, path: &mut Vec<String>, depth: usize, deadline: Instant) -> Option<MenuItem> {
-    if depth == 0 || Instant::now() >= deadline {
-        return None;
-    }
-    let menu = parent.elements("AXChildren", 1).ok()?.into_iter().next()?;
-    for item in menu.elements("AXChildren", ITEMS).ok()? {
-        let values = item.attributes(&["AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXEnabled"]).ok()?;
-        let title = values[0].as_ref().and_then(|value| value.text().map(str::to_string)).unwrap_or_default();
-        let equivalent = Equivalent {
-            character: values[1].as_ref().and_then(Value::text),
-            modifiers: match values[2] {
-                Some(Value::Number(bits)) => bits as i64,
-                _ => 0,
-            },
-        };
-        path.push(title);
-        if matches(&equivalent, character, modifiers) {
-            return Some(MenuItem { path: path.clone(), enabled: values[3].as_ref().and_then(Value::boolean) != Some(false) });
+/// A walk of the menu bar for one shortcut, holding the first disabled item that lists it.
+struct Search {
+    character: char,
+    modifiers: i64,
+    deadline: Instant,
+    disabled: Option<MenuItem>,
+}
+
+/// How a walk of one menu ended.
+enum Walk {
+    /// An enabled item lists the shortcut.
+    Enabled(MenuItem),
+    /// A read failed or the deadline passed: what was found so far proves nothing.
+    Unread,
+    /// The menu was read whole.
+    Done,
+}
+
+impl Search {
+    /// Looks through the menu `parent` opens, and the submenus below it down to `depth` levels.
+    fn walk(&mut self, parent: &Element, path: &mut Vec<String>, depth: usize) -> Walk {
+        if depth == 0 {
+            return Walk::Done;
         }
-        if let Some(found) = walk(&item, character, modifiers, path, depth - 1, deadline) {
-            return Some(found);
+        let Some(menu) = parent.elements("AXChildren", 1).ok().and_then(|menus| menus.into_iter().next()) else { return Walk::Done };
+        let Ok(items) = menu.elements("AXChildren", ITEMS) else { return Walk::Unread };
+        for item in items {
+            if Instant::now() >= self.deadline {
+                return Walk::Unread;
+            }
+            let Ok(values) = item.attributes(&["AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXEnabled"]) else {
+                return Walk::Unread;
+            };
+            let title = values[0].as_ref().and_then(|value| value.text().map(str::to_string)).unwrap_or_default();
+            let equivalent = Equivalent {
+                character: values[1].as_ref().and_then(Value::text),
+                modifiers: match values[2] {
+                    Some(Value::Number(bits)) => bits as i64,
+                    _ => 0,
+                },
+            };
+            path.push(title);
+            if matches(&equivalent, self.character, self.modifiers) {
+                let found = MenuItem { path: path.clone(), enabled: values[3].as_ref().and_then(Value::boolean) != Some(false) };
+                if found.enabled {
+                    return Walk::Enabled(found);
+                }
+                self.disabled.get_or_insert(found);
+            }
+            match self.walk(&item, path, depth - 1) {
+                Walk::Done => {}
+                ended => return ended,
+            }
+            path.pop();
         }
-        path.pop();
+        Walk::Done
     }
-    None
 }
 
 #[cfg(test)]
