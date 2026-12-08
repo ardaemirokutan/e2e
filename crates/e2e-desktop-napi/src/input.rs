@@ -413,7 +413,7 @@ pub fn pointer(x: f64, y: f64, action: Pointer, proceed: &dyn Fn(i64) -> Outcome
 
 #[cfg(test)]
 mod tests {
-    use super::{MENU_CONTROL, MENU_OPTION, MENU_SHIFT, Piece, TypingRun, parse_combo, pieces};
+    use super::{Combo, Key, MENU_CONTROL, MENU_OPTION, MENU_SHIFT, Piece, TypingRun, parse_combo, pieces};
     use crate::runs::cancel_input;
     use core_graphics::event::CGEventFlags;
 
@@ -507,15 +507,22 @@ mod tests {
 
     #[test]
     fn gives_the_menu_equivalent_of_a_command_shortcut_only() {
-        assert_eq!(parse_combo("cmd+b").unwrap().menu_equivalent(), Some(('b', 0)));
-        assert_eq!(parse_combo("cmd+shift+t").unwrap().menu_equivalent(), Some(('t', MENU_SHIFT)));
-        assert_eq!(parse_combo("cmd+shift+1").unwrap().menu_equivalent(), Some(('1', MENU_SHIFT)));
-        assert_eq!(parse_combo("cmd+space").unwrap().menu_equivalent(), Some((' ', 0)));
-        assert_eq!(parse_combo("cmd+alt+w").unwrap().menu_equivalent(), Some(('w', MENU_OPTION)));
-        assert_eq!(parse_combo("ctrl+cmd+f").unwrap().menu_equivalent(), Some(('f', MENU_CONTROL)));
-        assert_eq!(parse_combo("ctrl+b").unwrap().menu_equivalent(), None);
-        assert_eq!(parse_combo("shift+left").unwrap().menu_equivalent(), None);
-        assert_eq!(parse_combo("cmd+left").unwrap().menu_equivalent(), None);
+        // Built by hand, not parsed: parsing a Command combo reads this Mac's keyboard layout, and on AZERTY no key types 1
+        // without Shift.
+        let combo = |base: Option<char>, flags: CGEventFlags| Combo { key: Key { code: 0, character: base, base }, flags };
+        let cmd = CGEventFlags::CGEventFlagCommand;
+        assert_eq!(combo(Some('b'), cmd).menu_equivalent(), Some(('b', 0)));
+        assert_eq!(combo(Some('t'), cmd | CGEventFlags::CGEventFlagShift).menu_equivalent(), Some(('t', MENU_SHIFT)));
+        assert_eq!(combo(Some('1'), cmd | CGEventFlags::CGEventFlagShift).menu_equivalent(), Some(('1', MENU_SHIFT)));
+        assert_eq!(combo(Some(' '), cmd).menu_equivalent(), Some((' ', 0)));
+        assert_eq!(combo(Some('w'), cmd | CGEventFlags::CGEventFlagAlternate).menu_equivalent(), Some(('w', MENU_OPTION)));
+        assert_eq!(combo(Some('f'), cmd | CGEventFlags::CGEventFlagControl).menu_equivalent(), Some(('f', MENU_CONTROL)));
+        assert_eq!(combo(Some('b'), CGEventFlags::CGEventFlagControl).menu_equivalent(), None);
+        assert_eq!(combo(None, cmd).menu_equivalent(), None);
+        // What parsing gives a key: its unshifted character, and none for a key that types none.
+        assert_eq!(parse_combo("shift+1").unwrap().key.base, Some('1'));
+        assert_eq!(parse_combo("space").unwrap().key.base, Some(' '));
+        assert_eq!(parse_combo("cmd+left").unwrap().key.base, None);
     }
 
     #[test]
