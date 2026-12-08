@@ -79,8 +79,8 @@ reference.
   `close_session`. A copy the user already has open is left alone, unless
   the OS reference lists `attach`.
 - The app stays in the background. Pass `headed: true` when the user wants
-  to watch, or when opening fails because the app opened no window in the
-  background.
+  to watch or keep the app, or when opening fails because the app opened no
+  window in the background.
 - To pass engine options, write `engine` as an object:
   `{engine: {package: "@e2e-dev/desktop", options: {physicalInput: true}}, app: {...}}`.
   `physicalInput` brings the app forward and moves the user's real pointer
@@ -115,9 +115,12 @@ reference.
 
 ## Finish
 
-`close_session` quits the app the session launched, so give the user the
-result in your reply. To leave the app open for the user, leave the session
-open instead: it closes after 30 idle minutes or when your client exits.
+Call `close_session` when the task is done, and give the user the result in
+your reply: closing quits the app the session launched. Keep a session open
+only when the user asks to keep the app open, and open that session with
+`headed: true` so its window is in front: an app in the background shows the
+user nothing. An open session closes after 30 idle minutes or when your
+client exits.
 
 ## When it fails
 
