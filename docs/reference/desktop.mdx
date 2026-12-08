@@ -434,7 +434,7 @@ await desktop.keyboard.type('hello');
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`: the key is not in the press grammar, has no key on this OS (`Insert` on macOS, `+`, or a character such as `!` or `é`), needs the real keyboard on Windows while the app is in the background, or is a shortcut the engine refuses. |
 | `APP_NOT_OPEN` | `press` or `type`: the app is not running. Open it with `app.open()`. |
-| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window. Nothing was sent. |
+| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS) the shortcut's menu item is disabled while the app is in the background. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
 | `ACTION_FAILED` | `type`: no field has keyboard focus, the focused control takes no text, or the text holds a NUL character. Nothing was sent. |
 
@@ -590,9 +590,14 @@ is not the key window gets none.
   punctuation needs a layout that types it without Shift: on AZERTY,
   `ControlOrMeta+2` fails as unsupported.
 - On macOS without `physicalInput`, a `ControlOrMeta` shortcut reaches only
-  the app's menu bar. A menu item's shortcut works, but one that the focused
-  control or the key window handles (Copy, Paste, Select All, a SwiftUI
-  button's `.keyboardShortcut`) does nothing, and `press` still succeeds. Use
+  the app's menu bar. A menu item's shortcut works while the item is enabled.
+  An app in the background disables the items that act on its window's
+  content, such as Bold, Close, and Save, so `press` fails with
+  `ACTION_FAILED`, names the item, and sends nothing. Run `--headed`, which
+  brings the app to the front and leaves your pointer free, or use
+  `physicalInput: true`. A shortcut that the focused control or the key
+  window handles (Copy, Paste, Select All, a SwiftUI button's
+  `.keyboardShortcut`) does nothing, and `press` still succeeds. Use
   `physicalInput: true` for those.
 - On Windows without `physicalInput`, keys and text go into the focused
   control's message queue, so the app stays in the background. A shortcut

@@ -12,6 +12,7 @@ use crate::windows;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+mod menus;
 mod pointer;
 mod scroll;
 mod select;
@@ -587,9 +588,33 @@ pub fn press(pid: i32, window: u32, combo: &str, physical: bool, focused: Option
         if physical && !frontmost(pid)? {
             return Err(Failure::refused(codes::ACTION_FAILED, "another app came forward before the key was sent, so nothing was sent"));
         }
+        if !physical {
+            background_shortcut(pid, &combo, deadline)?;
+        }
         go("press")?;
         input::press(&combo, route).map_err(Failure::delivered)
     })
+}
+
+/// Refuses a shortcut the app would ignore: one whose menu item is disabled while the app is in the background, as
+/// AppKit disables the items that act on a window's content (Bold, Close, Save) in an app with no key window. The key
+/// would still arrive, and the press would succeed with no effect.
+fn background_shortcut(pid: i32, combo: &input::Combo, deadline: Instant) -> Outcome<()> {
+    let Some((character, modifiers)) = combo.menu_equivalent() else { return Ok(()) };
+    if frontmost(pid)? {
+        return Ok(());
+    }
+    match menus::find(pid, character, modifiers, deadline) {
+        Some(item) if !item.enabled => Err(Failure::refused(
+            codes::ACTION_FAILED,
+            format!(
+                "the shortcut's menu item \"{}\" is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (open it headed, or with physicalInput) and press again",
+                item.path.join(" › ")
+            ),
+        )
+        .with_details(serde_json::json!({ "cause": "menu_item_disabled_in_background", "menuItem": item.path }))),
+        _ => Ok(()),
+    }
 }
 
 /// Whether the app is the frontmost one. A read the app did not answer in time is a stall.

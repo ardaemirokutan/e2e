@@ -150,6 +150,31 @@ pub struct Combo {
     flags: CGEventFlags,
 }
 
+/// The bits accessibility writes for a menu item's modifiers besides Command (`kAXMenuItemModifier*`).
+pub const MENU_SHIFT: i64 = 1;
+pub const MENU_OPTION: i64 = 2;
+pub const MENU_CONTROL: i64 = 4;
+
+impl Combo {
+    /// The key equivalent a menu item lists for this combo: its character and its other modifiers as accessibility
+    /// writes them (`MENU_SHIFT`, `MENU_OPTION`, `MENU_CONTROL`). `None` without Command, or for a key that types no character.
+    pub fn menu_equivalent(&self) -> Option<(char, i64)> {
+        if !self.flags.contains(CGEventFlags::CGEventFlagCommand) {
+            return None;
+        }
+        let character = self.key.character.filter(|character| !character.is_whitespace())?;
+        let mut modifiers = 0;
+        for (flag, bit) in
+            [(CGEventFlags::CGEventFlagShift, MENU_SHIFT), (CGEventFlags::CGEventFlagAlternate, MENU_OPTION), (CGEventFlags::CGEventFlagControl, MENU_CONTROL)]
+        {
+            if self.flags.contains(flag) {
+                modifiers |= bit;
+            }
+        }
+        Some((character.to_ascii_lowercase(), modifiers))
+    }
+}
+
 /// Whether a combo's key adds Shift: a capital letter does, so it types a capital, but not under Command, Control, or
 /// Option, where it is its key alone, as on the web: `cmd+A` is Command-A.
 fn adds_shift(character: char, flags: CGEventFlags) -> bool {
@@ -384,7 +409,7 @@ pub fn pointer(x: f64, y: f64, action: Pointer, proceed: &dyn Fn(i64) -> Outcome
 
 #[cfg(test)]
 mod tests {
-    use super::{Piece, TypingRun, parse_combo, pieces};
+    use super::{MENU_CONTROL, MENU_OPTION, MENU_SHIFT, Piece, TypingRun, parse_combo, pieces};
     use crate::runs::cancel_input;
     use core_graphics::event::CGEventFlags;
 
@@ -474,6 +499,17 @@ mod tests {
         // No text sends no key, and still answers once the wait for the last one ran.
         super::type_text("", super::Route::Process(-1), &TypingRun::start(None), later, &|| Ok(()), &|| finished.set(finished.get() + 1)).expect("typed");
         assert_eq!(finished.get(), 1);
+    }
+
+    #[test]
+    fn gives_the_menu_equivalent_of_a_command_shortcut_only() {
+        assert_eq!(parse_combo("cmd+b").unwrap().menu_equivalent(), Some(('b', 0)));
+        assert_eq!(parse_combo("cmd+shift+t").unwrap().menu_equivalent(), Some(('t', MENU_SHIFT)));
+        assert_eq!(parse_combo("cmd+alt+w").unwrap().menu_equivalent(), Some(('w', MENU_OPTION)));
+        assert_eq!(parse_combo("ctrl+cmd+f").unwrap().menu_equivalent(), Some(('f', MENU_CONTROL)));
+        assert_eq!(parse_combo("ctrl+b").unwrap().menu_equivalent(), None);
+        assert_eq!(parse_combo("shift+left").unwrap().menu_equivalent(), None);
+        assert_eq!(parse_combo("cmd+left").unwrap().menu_equivalent(), None);
     }
 
     #[test]
