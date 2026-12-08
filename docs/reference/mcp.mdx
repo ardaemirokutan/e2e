@@ -599,8 +599,8 @@ open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, 
 open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
 
-The server's instructions tell the agent it can open a desktop app this
-way, so a request such as "open the calculator" reaches `e2e mcp` even
+From `e2e` 0.27.0, the server's instructions tell the agent it can open a
+desktop app this way, so a request such as "open the calculator" reaches `e2e mcp` even
 without the [`desktop-computer-use` skill](/coding-agents#use-a-desktop-app).
 
 To pass options, or to name an export, write `engine` as an object:
