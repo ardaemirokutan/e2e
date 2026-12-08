@@ -15,7 +15,7 @@ makinene bağlı telefonlarda çalıştırır. [agent-device](https://github.com
 
 ## Kurulum
 
-iOS simülatör runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yi kur. Sonra
+iOS simülatör runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yı kur. Sonra
 [Hızlı başlangıç](/quickstart) sayfasını izle ve **Mobile** seç. Sihirbaz
 macOS'ta iOS'u, diğer sistemlerde Android'i seçer ve tek worker'la Ayarlar
 uygulamasını hedefler; böylece uygulamana yöneltmeden önce bir test çalışır.
@@ -38,7 +38,7 @@ bunx e2e doctor
 ```
 </CodeGroup>
 
-Komut; agent-device'ı, Xcode'u ya da Android SDK'yi, target'ın adını verdiği her
+Komut; agent-device'ı, Xcode'u ya da Android SDK'yı, target'ın adını verdiği her
 cihazı ve `appPath` derlemesini kontrol eder. `appPath` yoksa, bir cihaz açıkken
 `bundleId` değerinin kurulu olup olmadığını kontrol eder. Bkz.
 [`e2e doctor`](/reference/cli#e2e-doctor).
@@ -273,7 +273,7 @@ iOS'ta çağırmak, desteklenmeyen yetenek hatası fırlatır. `setNetwork('onli
 ya da `setAirplaneMode(false)` çağırmak ise iOS'ta zararsız bir no-op'tur; böylece
 ortak temizlik hook'ları geçmeye devam eder.
 
-Android'de `setNetwork('offline')` yalnızca Wi-Fi'yi kapatır ve uygulama hücresel
+Android'de `setNetwork('offline')` yalnızca Wi-Fi'ı kapatır ve uygulama hücresel
 ağ üzerinden çevrimiçi kalabilir. Uygulamayı çevrimdışı yapmak için
 `setAirplaneMode(true)` kullan. Android 11 ya da üstünü gerektirir. Motor, bir
 testten sonra ağı geri yüklemez; bu yüzden onu, test başarısız olduğunda da
