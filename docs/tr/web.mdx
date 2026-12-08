@@ -180,9 +180,9 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Testin [`targets`](#scoping-a-test-to-one-size) seçeneği bazılarını adlandırmıyorsa
-her test her target'ta çalışır ve target adı başına ayrı bir sonuç üretir. Her
-yeniden deneme, target'ın boyutuyla başlar.
+Her test her target'ta çalışır ve target adı başına ayrı bir sonuç üretir. Testin
+[`targets`](#scoping-a-test-to-one-size) seçeneği bazı target'ları adlandırıyorsa
+test yalnız onlarda çalışır. Her yeniden deneme, target'ın boyutuyla başlar.
 
 - Tek bir boyutu `npx e2e run --target phone` ile çalıştır. Test-target
   çiftlerini `npx e2e list` ile listele.
