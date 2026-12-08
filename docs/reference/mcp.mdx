@@ -596,7 +596,12 @@ default, so the session has no credentials, secrets, or project tools.
 ```txt
 open_session {engine: "@e2e-dev/web", app: {url: "http://localhost:3000"}}
 open_session {engine: {package: "@e2e-dev/mobile", options: {platform: "ios"}}, app: {bundleId: "com.example.app"}}
+open_session {engine: "@e2e-dev/desktop", app: {bundleId: "com.apple.calculator"}}
 ```
+
+The server's instructions tell the agent it can open a desktop app this
+way, so a request such as "open the calculator" reaches `e2e mcp` even
+without the [`desktop-computer-use` skill](/coding-agents#use-a-desktop-app).
 
 To pass options, or to name an export, write `engine` as an object:
 
