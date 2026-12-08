@@ -57,7 +57,7 @@ export default {
 
 | Seçenek | Amaç |
 | --- | --- |
-| `reuseExisting: true` | Sabit bir port'taki sunucuyu, örneğin bir [MCP oturumunun](/reference/mcp#running-tests-beside-a-session) başlattığını yeniden kullanır. CI'da e2e bu seçeneği yok sayar ve hazır olma URL'si zaten yanıt veriyorsa başarısız olur. Birden çok checkout için [port'u çalıştırıcının seçmesine izin ver](#let-the-runner-pick-the-port). |
+| `reuseExisting: true` | Sabit bir porttaki sunucuyu, örneğin bir [MCP oturumunun](/reference/mcp#running-tests-beside-a-session) başlattığını yeniden kullanır. CI'da e2e bu seçeneği yok sayar ve hazır olma URL'si zaten yanıt veriyorsa başarısız olur. Birden çok checkout için [portu çalıştırıcının seçmesine izin ver](#let-the-runner-pick-the-port). |
 | `log` | stdout ve stderr çıktısını projeye göreli bir dosyaya kaydeder. Başlatma zaman aşımında ya da beklenmedik çıkışta e2e, son çıktıyı sınırlı maskelemeyle alıntılar. Kaydedilen dosya maskelenmemiştir. |
 | `env` | Değişkenleri uygulamaya geçirir ya da bunları [servislerini](/services) okuyan bir fonksiyondan döndürür. |
 | `inheritEnv` | e2e, host ortamının tamamını geçirmez. Ayarlı değişkenleri ada ya da önek ile kopyala: `['DATABASE_URL', 'STRIPE_*']`. `env` önceliklidir. |
@@ -72,9 +72,9 @@ Uygulamadan önce bir veritabanı, bir API mock'u ya da başka bir bağımlılı
 başlatmak için onu bir [servis](/services) olarak ekle.
 </Note>
 
-### Port'u çalıştırıcı seçsin
+### Portu çalıştırıcı seçsin
 
-Port çakışması olmadan birden çok checkout çalıştırmak için `0` port'unu kullan.
+Port çakışması olmadan birden çok checkout çalıştırmak için `0` portunu kullan.
 e2e boş bir port seçer ve `args` ile `env` içindeki `{port}` ifadesini onunla
 değiştirir:
 
@@ -88,9 +88,9 @@ app: {
 
 - Komutun bağlandığı adres olan `127.0.0.1` ya da `[::1]` yaz.
   `localhost:0` reddedilir.
-- Testler, gerçek port'u içeren URL'yi `app.baseUrl` üzerinden okur.
+- Testler, gerçek portu içeren URL'yi `app.baseUrl` üzerinden okur.
 - Port değiştiğinde önbellek girdileri geçerli kalır.
-- `reuseExisting`, `0` port'uyla çalışmaz.
+- `reuseExisting`, `0` portuyla çalışmaz.
 - Bir Next.js geliştirme sunucusunun, host için bir `allowedDevOrigins` girdisine
   ihtiyacı vardır. Bkz.
   [Next.js](/frameworks/nextjs#fix-next-js-problems).
