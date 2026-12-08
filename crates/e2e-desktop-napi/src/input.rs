@@ -26,6 +26,8 @@ pub enum Route {
 struct Key {
     code: u16,
     character: Option<char>,
+    /// The character the key types without Shift: a menu lists Command-Shift-1 as `1` with the Shift bit, not as `!`.
+    base: Option<char>,
 }
 
 fn named_key(name: &str) -> Option<u16> {
@@ -162,7 +164,7 @@ impl Combo {
         if !self.flags.contains(CGEventFlags::CGEventFlagCommand) {
             return None;
         }
-        let character = self.key.character.filter(|character| !character.is_whitespace())?;
+        let character = self.key.base?;
         let mut modifiers = 0;
         for (flag, bit) in
             [(CGEventFlags::CGEventFlagShift, MENU_SHIFT), (CGEventFlags::CGEventFlagAlternate, MENU_OPTION), (CGEventFlags::CGEventFlagControl, MENU_CONTROL)]
@@ -234,12 +236,13 @@ pub fn parse_combo(combo: &str) -> Outcome<Combo> {
             };
             // With Shift the key types its shifted character; one with none on the US layout is left to the app to work out.
             let typed = if flags.contains(CGEventFlags::CGEventFlagShift) { shifted(lower) } else { Some(lower) };
-            Key { code, character: typed }
+            Key { code, character: typed, base: Some(lower) }
         }
         _ => {
             let name = last.to_ascii_lowercase();
             let code = named_key(&name).ok_or_else(|| Failure::refused(codes::ACTION_NOT_SUPPORTED, format!("\"{last}\" is not a key")))?;
-            Key { code, character: if name == "space" { Some(' ') } else { None } }
+            let character = if name == "space" { Some(' ') } else { None };
+            Key { code, character, base: character }
         }
     };
     Ok(Combo { key, flags })
@@ -334,7 +337,8 @@ pub fn type_text(text: &str, route: Route, run: &TypingRun, deadline: std::time:
         let units = match piece {
             Piece::Return | Piece::Tab => {
                 let code = if piece == Piece::Tab { 48 } else { 36 };
-                press(&Combo { key: Key { code, character: None }, flags: CGEventFlags::CGEventFlagNull }, route).map_err(|failure| stopped(failure, sent))?;
+                press(&Combo { key: Key { code, character: None, base: None }, flags: CGEventFlags::CGEventFlagNull }, route)
+                    .map_err(|failure| stopped(failure, sent))?;
                 sent = true;
                 continue;
             }
@@ -505,6 +509,8 @@ mod tests {
     fn gives_the_menu_equivalent_of_a_command_shortcut_only() {
         assert_eq!(parse_combo("cmd+b").unwrap().menu_equivalent(), Some(('b', 0)));
         assert_eq!(parse_combo("cmd+shift+t").unwrap().menu_equivalent(), Some(('t', MENU_SHIFT)));
+        assert_eq!(parse_combo("cmd+shift+1").unwrap().menu_equivalent(), Some(('1', MENU_SHIFT)));
+        assert_eq!(parse_combo("cmd+space").unwrap().menu_equivalent(), Some((' ', 0)));
         assert_eq!(parse_combo("cmd+alt+w").unwrap().menu_equivalent(), Some(('w', MENU_OPTION)));
         assert_eq!(parse_combo("ctrl+cmd+f").unwrap().menu_equivalent(), Some(('f', MENU_CONTROL)));
         assert_eq!(parse_combo("ctrl+b").unwrap().menu_equivalent(), None);

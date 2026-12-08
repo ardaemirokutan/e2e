@@ -2,7 +2,7 @@
 //! menu items that act on a window's content (Bold, Close, Save) and their shortcuts do nothing. A key sent to the
 //! process still arrives, so without this check such a press succeeds and changes nothing.
 
-use crate::ax::{Element, Value};
+use crate::ax::{self, Element, Value};
 use std::time::Instant;
 
 /// A menu item's key equivalent bit that says Command is not held (`kAXMenuItemModifierNoCommand`); the others are
@@ -81,7 +81,14 @@ impl Search {
         if depth == 0 {
             return Walk::Done;
         }
-        let Some(menu) = parent.elements("AXChildren", 1).ok().and_then(|menus| menus.into_iter().next()) else { return Walk::Done };
+        let menu = match parent.elements("AXChildren", 1) {
+            Ok(menus) => menus.into_iter().next(),
+            // The app did not answer, or the item went away: what it holds is unknown.
+            Err(ax::AX_CANNOT_COMPLETE | ax::AX_INVALID_ELEMENT) => return Walk::Unread,
+            // Any other error is an item with no submenu, as the snapshot reads one.
+            Err(_) => None,
+        };
+        let Some(menu) = menu else { return Walk::Done };
         let Ok(items) = menu.elements("AXChildren", ITEMS) else { return Walk::Unread };
         for item in items {
             if Instant::now() >= self.deadline {
