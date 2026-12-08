@@ -46,7 +46,7 @@ describe('a second user on the browser of a test', () => {
     const first = second.openTabs()[0]!.context;
     await second.openScreen(operation());
     expect(fake.calls('browsingContext.create').at(-1)!.params).toMatchObject({ type: 'tab', referenceContext: first, userContext: 'uc3', background: true });
-    // Firefox opens a tab that names no other in the window used last, the second user's: the test's own name one of theirs.
+    // A tab of the test's own names its first tab: Firefox would open one that names none in the window used last, the second user's.
     await host.openScreen(operation());
     expect(fake.calls('browsingContext.create').at(-1)!.params).toEqual({ type: 'tab', referenceContext: host.openTabs()[0]!.context, userContext: 'uc1', background: true });
 
