@@ -45,8 +45,13 @@ const NATIVE_APP_KEYS = ['bundleId', 'appPath', 'launchArguments'] as const;
  * and tabs; routes, the clock, downloads, and video are not implemented yet.
  */
 export function bidi(options: BidiOptions = {}): BidiEngine {
+  return engineOn(options, undefined);
+}
+
+/** One engine handle: the worker's, or with `host` a second user's on the worker's browser. */
+function engineOn(options: BidiOptions, host: BidiSurface | undefined): BidiEngine {
   const resolved = resolveOptions(options);
-  const surface = new BidiSurface(resolved);
+  const surface = new BidiSurface(resolved, host);
   return defineEngine<BidiFixtures, 'web', 'attempt'>({
     name: 'bidi',
     version: ownVersion(),
@@ -103,7 +108,7 @@ export function bidi(options: BidiOptions = {}): BidiEngine {
     members: {
       screen: (context) => createScreenMembers(surface, context),
     },
-    sibling: () => bidi(options),
+    sibling: () => engineOn(options, host ?? surface),
   });
 }
 

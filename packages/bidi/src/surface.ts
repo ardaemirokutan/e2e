@@ -91,7 +91,7 @@ export class BidiSurface {
   /** Set from an attempt's start to its end: a second start would replace the user context of the first and leave it running. */
   private inAttempt = false;
   private readonly tabs = new TabSet();
-  private readonly foreground = new Foreground();
+  private readonly foreground: Foreground;
   /**
    * How many tabs the engine is creating itself. The created event can come
    * before `browsingContext.create` answers, so while one is pending the
@@ -119,15 +119,21 @@ export class BidiSurface {
   /** How `init` launched the browser, so an attempt can launch it again when it went away. */
   private relaunch: ((signal: AbortSignal) => Promise<LaunchedBrowser>) | undefined;
 
-  constructor(private readonly options: ResolvedBidiOptions) {
+  /**
+   * `host` is the surface whose browser this one borrows, for a second user
+   * of a test (`context.create()`): a user context of its own in a window of
+   * its own, so neither user's tabs hide the other's.
+   */
+  constructor(private readonly options: ResolvedBidiOptions, private readonly host?: BidiSurface) {
     this.viewport = options.viewport;
+    this.foreground = host?.foreground ?? new Foreground();
   }
 
   // --- run and worker lifecycle ---
 
   /** Installs the pinned browser build the run takes (Chromium's headless shell unless it is headed), unless `executablePath` names one. */
   async prepare(info: EnginePrepareInfo): Promise<void> {
-    if (this.options.executablePath !== undefined) return;
+    if (this.options.executablePath !== undefined || this.host !== undefined) return;
     await ensureBrowser(this.options.browser, info.headed, { env: info.env, log: info.log, signal: info.signal });
   }
 
@@ -148,6 +154,14 @@ export class BidiSurface {
   async init(info: EngineInitInfo): Promise<void> {
     this.projectRoot = info.projectRoot;
     this.appInfo = info.app;
+    if (this.host !== undefined) {
+      const browser = this.host.browser;
+      if (browser?.running !== true) throw invalidState('a second context opens on the browser of a running test, which has none');
+      this.browser = browser;
+      this.foreground.windows += 1;
+      this.listen(browser);
+      return;
+    }
     const executable =
       this.options.executablePath !== undefined
         ? path.resolve(info.projectRoot, this.options.executablePath)
@@ -203,14 +217,15 @@ export class BidiSurface {
     await this.start(() => relaunch(AbortSignal.timeout(LAUNCH_TIMEOUT_MS * 2)));
   }
 
-  /** Ends the attempt that is still running and closes the browser. */
+  /** Ends the attempt that is still running and closes the browser, unless it is the host's. */
   async dispose(context: EngineCleanupContext): Promise<void> {
     await this.endAttempt(context);
     for (const stop of this.stopListening) stop();
     this.stopListening = [];
     const browser = this.browser;
     this.browser = undefined;
-    await browser?.close();
+    if (this.host === undefined) await browser?.close();
+    else if (browser !== undefined) this.foreground.windows -= 1;
   }
 
   /** Subscribes to the events the surface follows and routes them. */
@@ -219,6 +234,11 @@ export class BidiSurface {
     await connection.send('session.subscribe', { events: EVENTS });
     // A file chooser a control opens, which `setInputFiles` waits for; a browser without the event leaves such controls unsupported.
     await connection.send('session.subscribe', { events: ['input.fileDialogOpened'] }).catch(() => undefined);
+    this.listen(browser);
+  }
+
+  /** Routes the browser's events to this surface. Every surface on a browser hears them all, and takes the ones of its own user context and tabs. */
+  private listen({ connection }: LaunchedBrowser): void {
     this.stopListening.push(
       connection.on('browsingContext.contextCreated', (info) => {
         if (info.parent !== null && info.parent !== undefined) {
@@ -287,7 +307,7 @@ export class BidiSurface {
     this.creating += 1;
     let context: string | undefined;
     try {
-      ({ context } = await this.connection().send('browsingContext.create', { type: 'tab', userContext: this.userContext, background }));
+      ({ context } = await this.connection().send('browsingContext.create', { ...this.placement(), userContext: this.userContext, background }));
       this.ownContexts.add(context);
       return context;
     } finally {
@@ -298,6 +318,13 @@ export class BidiSurface {
         for (const info of held) this.adoptPopup(info);
       }
     }
+  }
+
+  /** Where a new tab goes: the browser's window, or for a second user a window of its own, opened with its first tab and kept by the ones after it. */
+  private placement(): { readonly type: 'tab' | 'window'; readonly referenceContext?: string } {
+    if (this.host === undefined) return { type: 'tab' };
+    const beside = this.tabs.open.find((tab) => !tab.closed);
+    return beside === undefined ? { type: 'window' } : { type: 'tab', referenceContext: beside.context };
   }
 
   /** The attempt's tab a browsing context belongs to, its own or a frame's. */
@@ -648,7 +675,7 @@ export class BidiSurface {
    * the screen it left for the trace.
    */
   private async act(operation: OperationContext, label: string, tab: Tab, input: (budget: Budget) => Promise<void>): Promise<void> {
-    await withBudget(operation, label, (budget) => tab.exclusive(() => this.foreground.hold(tab, this.options.browser === 'firefox' && this.tabs.open.length > 1, budget, () => this.tabs.shown, () => input(budget))));
+    await withBudget(operation, label, (budget) => tab.exclusive(() => this.foreground.hold(tab, this.options.browser === 'firefox' && (this.tabs.open.length > 1 || this.foreground.windows > 0), budget, () => this.tabs.shown, () => input(budget))));
     if (operation.origin === 'agent' && this.options.settleMs > 0) await sleep(Math.min(this.options.settleMs, operation.timeoutMs), operation.signal);
     await this.traceScreen(tab);
   }

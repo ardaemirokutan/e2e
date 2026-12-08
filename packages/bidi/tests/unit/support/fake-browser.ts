@@ -84,7 +84,7 @@ export function deferred<T>() {
 }
 
 export const signal = new AbortController().signal;
-const initInfo: EngineInitInfo = { runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined };
+export const initInfo: EngineInitInfo = { runId: 'run', targetName: 'web', projectRoot: process.cwd(), app: {}, env: {}, headed: false, workerSlot: 0, signal, log: () => undefined };
 export const attempt: EngineAttemptContext = {
   attemptId: 'a',
   artifactsDir: process.cwd(),

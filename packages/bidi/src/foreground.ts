@@ -9,6 +9,11 @@
  * ends: a document left hidden paints no frame and runs no animation frame,
  * so a wait for it to settle, and every call that names no screen, would
  * read a page that stands still.
+ *
+ * A second user of a test has a window of its own on the same browser
+ * (`context.create()`). Firefox sends keys to the window that has the
+ * focus, so there a tab also comes forward when its window lost it, and the
+ * users take turns: one `Foreground` serves every window of a browser.
  */
 
 import { EngineError, withTimeout } from '@e2e-dev/core/engine';
@@ -20,6 +25,8 @@ const SANDBOX = 'e2e-foreground';
 
 export class Foreground {
   private turn: Promise<unknown> = Promise.resolve();
+  /** How many windows the browser has beyond its first: one for each second user of the test. */
+  windows = 0;
 
   /**
    * Runs `work` once everything that took a turn before it has ended,
@@ -50,7 +57,7 @@ export class Foreground {
       budget.check();
       const sendable = (): boolean => !budget.deadline.expired() && !budget.operation.signal.aborted;
       const forward = async (): Promise<void> => {
-        if (!(await hidden(tab)) || !sendable()) return;
+        if (!(await hidden(tab, this.windows > 0)) || !sendable()) return;
         fronting = toFront(tab, sendable);
         await fronting;
       };
@@ -83,11 +90,11 @@ async function toFront(tab: Tab, sendable: () => boolean): Promise<void> {
   await tab.mouse.move(x, y);
 }
 
-/** Whether a tab's document is hidden. One that cannot say (a navigation is replacing it) counts as hidden: bringing a tab forward twice changes nothing. */
-async function hidden(tab: Tab): Promise<boolean> {
+/** Whether a tab's document is hidden, or with `focus` in a window without the focus. One that cannot say (a navigation is replacing it) counts as hidden: bringing a tab forward twice changes nothing. */
+async function hidden(tab: Tab, focus: boolean): Promise<boolean> {
   try {
     const answer = await tab.connection.send('script.evaluate', {
-      expression: 'document.visibilityState',
+      expression: focus ? "document.hasFocus() ? document.visibilityState : 'hidden'" : 'document.visibilityState',
       target: { context: tab.context, sandbox: SANDBOX },
       awaitPromise: false,
       resultOwnership: 'none',
