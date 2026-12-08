@@ -95,21 +95,27 @@ impl Search {
         result
     }
 
+    /// What a menu or an item holds, at most `max` elements. `None` when the app did not answer or the element went
+    /// away: what it holds is unknown. Any other error is an element that holds nothing, as the snapshot reads one: an
+    /// item with no submenu, or an empty menu, which answers `AX_ILLEGAL_ARGUMENT` (TextEdit's File › Import From Device
+    /// with no device near).
+    fn children(&self, element: &Element, max: usize) -> Option<Vec<Element>> {
+        match self.read(element, |element| element.elements("AXChildren", max)) {
+            Ok(children) => Some(children),
+            Err(ax::AX_CANNOT_COMPLETE | ax::AX_INVALID_ELEMENT) => None,
+            Err(_) => Some(Vec::new()),
+        }
+    }
+
     /// Looks through the menu `parent` opens, and the submenus below it down to `depth` levels.
     fn walk(&mut self, parent: &Element, path: &mut Vec<String>, depth: usize) -> Walk {
-        let menu = match self.read(parent, |parent| parent.elements("AXChildren", 1)) {
-            Ok(menus) => menus.into_iter().next(),
-            // The app did not answer, or the item went away: what it holds is unknown.
-            Err(ax::AX_CANNOT_COMPLETE | ax::AX_INVALID_ELEMENT) => return Walk::Unread,
-            // Any other error is an item with no submenu, as the snapshot reads one.
-            Err(_) => None,
-        };
-        let Some(menu) = menu else { return Walk::Done };
+        let Some(menus) = self.children(parent, 1) else { return Walk::Unread };
+        let Some(menu) = menus.into_iter().next() else { return Walk::Done };
         if depth == 0 {
             self.partial = true;
             return Walk::Done;
         }
-        let Ok(items) = self.read(&menu, |menu| menu.elements("AXChildren", ITEMS)) else { return Walk::Unread };
+        let Some(items) = self.children(&menu, ITEMS) else { return Walk::Unread };
         self.partial |= items.len() == ITEMS;
         for item in items {
             let Ok(values) = self.read(&item, |item| item.attributes(&["AXTitle", "AXMenuItemCmdChar", "AXMenuItemCmdModifiers", "AXEnabled"])) else {
