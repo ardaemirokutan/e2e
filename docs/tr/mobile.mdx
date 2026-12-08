@@ -1,0 +1,936 @@
+---
+title: Mobil
+description: "iOS ve Android uygulamalarını simülatörlerde, emülatörlerde ve bağlı telefonlarda @e2e-dev/mobile ile test et; web testleriyle aynı agent, screen ve expect API'lerini kullan."
+"og:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
+"twitter:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
+keywords: [iOS, Android, iPhone, iPad, simulator, emulator]
+---
+
+import { Video } from '../snippets/video.jsx';
+
+`@e2e-dev/mobile`, testleri iOS simülatörlerinde, Android emülatörlerinde ve
+makinene bağlı telefonlarda çalıştırır. [agent-device](https://github.com/callstack/agent-device)
+üzerine kuruludur. Testler, tarayıcı testleriyle aynı `agent`, `screen` ve
+`expect` API'lerini kullanır.
+
+## Kurulum
+
+iOS simülatör runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yı kur. Sonra
+[Hızlı başlangıç](/quickstart) sayfasını izle ve **Mobile** seç. Sihirbaz
+macOS'ta iOS'u, diğer sistemlerde Android'i seçer ve tek worker'la Ayarlar
+uygulamasını hedefler; böylece uygulamana yöneltmeden önce bir test çalışır.
+Cihazın açılması test süresi başlamadan önce olur ve `launchTimeout` içinde
+sayılmaz. Hazır kurulumlar için [örnek projelere](/example-projects) bak.
+
+Kurulumunu kontrol et:
+
+<CodeGroup>
+```bash npm
+npx e2e doctor
+```
+
+```bash pnpm
+pnpm exec e2e doctor
+```
+
+```bash bun
+bunx e2e doctor
+```
+</CodeGroup>
+
+Komut; agent-device'ı, Xcode'u ya da Android SDK'yı, target'ın adını verdiği her
+cihazı ve `appPath` derlemesini kontrol eder. `appPath` yoksa, bir cihaz açıkken
+`bundleId` değerinin kurulu olup olmadığını kontrol eder. Bkz.
+[`e2e doctor`](/reference/cli#e2e-doctor).
+
+## Uygulamanı göster
+
+Target'ın `app.bundleId` alanını uygulamanın bundle ID'sine ya da paket adına
+ayarla. `app.open()`, `app.restart()` ve `app.clearState()` bu uygulamayı
+başlatır. Bir derlemeyi (iOS için bir `.app` paketi, Android için bir `.apk`)
+adlandırmak üzere `appPath` ekle:
+
+```ts
+{
+  name: 'ios',
+  engine: mobile({ platform: 'ios' }),
+  app: {
+    bundleId: 'com.example.app',
+    appPath: './build/MyApp.app', // the iOS .app bundle
+  },
+}
+```
+
+Bir cihaz target'ı için `bundleId`, `appPath` ya da ikisi birden gerekir. Motor
+kendi başına hiçbir şey kurmaz. `device.installApp()` metodunu cihaz başına bir
+kez, [`auto: true`](/fixtures#run-a-fixture-for-every-test) olan bir
+[worker fixture'ında](/fixtures#share-a-fixture-across-a-worker) çağır. Yol
+verilmezse `app.appPath` kurulur. `bundleId` yoksa `app.open()`, derlemenin
+kurduğu uygulamayı başlatır.
+
+Test paketini CI'da çalıştırmak için bkz. [Mobil job'lar](/ci#mobile-jobs).
+
+### Başlatma argümanları ve izinler
+
+`app.launchArguments` ve `app.permissions`, her yeni başlatmaya uygulanır.
+
+```ts
+app: {
+  bundleId: 'com.example.app',
+  launchArguments: ['-e2e', 'YES'],
+  permissions: { camera: 'grant', notifications: 'deny', location: 'reset' },
+},
+```
+
+- Başlatma argümanları iOS'ta süreç argümanları, Android'de `am start`
+  argümanlarıdır. Bir nesne her argümanı adlandırır; bu yüzden `{ e2e: true }`
+  iOS'ta `-e2e YES`, Android'de `--ez e2e true` olur. Bkz.
+  [başvuru](/reference/mobile#launch-arguments-and-permissions).
+- İzinler başlatmadan önce ayarlanır; bu yüzden sistem istemi çıkmaz.
+  `app.clearState()` bunları veriyle birlikte sıfırlar, sonra yeniden ayarlar.
+- iOS'ta `deny`, uygulamaya istem göstermeden hayır der. Android'de izni geri
+  alır; bu yüzden işletim sistemi yeniden sorar.
+- `permissions: 'all'`, platformun ayarlayabildiği her izni verir: Android'de
+  uygulamanın tanımladığı her runtime iznini, iOS simülatöründe ise runtime'ın
+  ayarlayabildiği her gizlilik servisini, konumu `always` olarak. Android,
+  kurulumda verdiği `INTERNET` gibi izinleri atlar. Simülatör bildirimleri
+  ayarlamayı reddeder; bu istemi `device.alert('accept')` ile kabul et.
+- Çalıştırma öncesindeki ön ısınma ikisini de geçirmez; bu yüzden her testi
+  `app.open()` ile başlat.
+- Bir derleme modunu seçen argümanlar, uygulamanın ne olduğunu değiştirir. Kayıtları
+  ayrı kalsın diye her moda kendi `app.identity` değerini ver.
+
+Bir testi kendi argümanlarıyla başlatmak için `device.openApp` kullan. Geçtiği
+her seçenek, target'ın değerinin tamamının yerine geçer:
+`permissions: { camera: 'deny' }`, target'ın diğer izinlerini düşürür.
+Target'ın uygulamasını yeniden başlatırken geçmediğin seçenekler target'ın
+değerlerini korur:
+
+```ts
+await device.openApp('com.example.app', { relaunch: true, permissions: { camera: 'deny' } });
+```
+
+### Uygulamayı başka bir dilde çalıştır
+
+iOS'ta başlatma argümanları, o başlatma için uygulamanın dilini ve bölgesini
+ayarlar. Cihaz kendi dilini korur. Her dil için bir target ekle:
+
+```ts
+{
+  name: 'ios-fr',
+  engine: mobile({ platform: 'ios' }),
+  app: {
+    bundleId: 'com.example.app',
+    launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' },
+  },
+}
+```
+
+- Liste olarak aynı başlatma
+  `['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR']` olur.
+- Uygulama o dili içermelidir. İçermiyorsa iOS, geliştirme dilini gösterir.
+- Android'de dil için bir başlatma argümanı yoktur. Bir Android target'ında
+  nesne içinde `AppleLanguages` ya da `AppleLocale` kullanmak, yapılandırma
+  yüklenirken hata verir. Barındırılan bir cihazda `browserstack()` ya da
+  `testmu()` üzerinde `language` ve `locale` ayarla. Yerel bir cihazda,
+  çalıştırmadan önce cihazın dilini ayarla.
+
+### Expo geliştirme derlemeleri
+
+Bir geliştirme derlemesi (`expo-dev-client`) dev launcher'da açılır ve
+JavaScript'ini bir geliştirme sunucusundan yükler. Bir iOS simülatöründe şu
+başlatma argümanları sunucuyu doğrudan açar ve dev menüsünü, onun karşılama
+sayfasını ve yüzen düğmesini kapatır. `app.command` sunucuyu başlatır:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  targets: [
+    {
+      engine: mobile({ platform: 'ios' }),
+      app: {
+        bundleId: 'com.example.app',
+        launchArguments: [
+          '--initialUrl', 'http://localhost:8081',
+          '-EXDevMenuShowsAtLaunch', 'NO',
+          '-EXDevMenuIsOnboardingFinished', 'YES',
+          '-EXDevMenuShowFloatingActionButton', 'NO',
+        ],
+        command: { executable: 'npx', args: ['expo', 'start', '--port', '8081'] },
+        readyUrl: 'http://localhost:8081/status',
+      },
+    },
+  ],
+} satisfies E2EConfig;
+```
+
+- Ön ısınma uygulamayı dev launcher'da bırakır. Her testi `app.open()` ile
+  başlat.
+- İlk başlatma, geliştirme sunucusunun uygulamayı paketlemesini bekler. Testin
+  ilk kontrolüne daha uzun bir zaman aşımı ver.
+- Android'de expo-dev-launcher `--initialUrl` değerini okumaz. Sunucuyu
+  `device.openLink` ve derlemenin
+  `exp+<slug>://expo-development-client/?url=<encoded server URL>` bağlantısıyla aç.
+
+## Bir cihaz testi yaz
+
+`screen`, yerel kontrolleri `button`, `textbox`, `listitem` ve `switch` gibi
+yaygın rollere eşler. Yerel öğe tanımlayıcıları için `getByTestId` kullan.
+
+```ts
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('shows the version in dark mode', async ({ agent, app, device, screen }) => {
+  await device.setAppearance('dark');
+  await app.open();
+  await agent.act('go to General, then About');
+  await expect(screen.getByRole('button', /^iOS Version/)).toBeVisible();
+  await expect(device.locator('role=navigation-bar id=About')).toBeVisible();
+});
+```
+
+Testler arasında uygulama, son testin bıraktığı yerde kalır. Cihazlar
+`selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap` ya da `tap` ve
+`doubleTap` üzerinde `modifiers` desteklemez. Yerel kontroller üzerinde
+dokunma ve kaydırma kullan.
+
+### Framework'e göre test ID'leri
+
+`getByTestId`, iOS'ta erişilebilirlik tanımlayıcısını, Android'de resource ID'yi
+okur. Her arayüz framework'ü bunları kendi yöntemiyle ayarlar:
+
+| Framework | ID'yi şununla ayarla | Örnek |
+| --- | --- | --- |
+| React Native | `testID` | [with-expo](https://github.com/e2e-inc/e2e/tree/main/examples/with-expo) |
+| SwiftUI | `.accessibilityIdentifier()` | [with-swiftui](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui) |
+| UIKit | `view.accessibilityIdentifier` ya da Interface Builder'ın Identity inspector'ındaki Identifier | - |
+| Jetpack Compose | `Modifier.testTag()` | [with-compose](https://github.com/e2e-inc/e2e/tree/main/examples/with-compose) |
+| Compose Multiplatform | `Modifier.testTag()` | [with-kotlin-multiplatform](https://github.com/e2e-inc/e2e/tree/main/examples/with-kotlin-multiplatform) |
+| Flutter | `Semantics(identifier:)` | [with-flutter](https://github.com/e2e-inc/e2e/tree/main/examples/with-flutter) |
+| .NET MAUI | `AutomationId` | [with-maui](https://github.com/e2e-inc/e2e/tree/main/examples/with-maui) |
+| NativeScript | `testID` | [Norrix rehberi](https://docs.norrix.net/guides/e2e-testing/#3-write-a-first-test) |
+
+- Android'de yerel bir `android:id` ve bir .NET MAUI `AutomationId` değeri
+  `<package>:id/<id>` olarak okunur. `getByTestId('greet')`, iOS'taki gibi
+  uygulamanın paket adı olmadan bunları bulur. `android:id/content` gibi
+  framework ID'leri yalnızca tam olarak eşleşir.
+- Android'de Compose, bir kök composable
+  `Modifier.semantics { testTagsAsResourceId = true }` ayarlayana kadar test
+  etiketlerini gizler. Bu olmadan `getByTestId` onları bulamaz. (iOS, Compose
+  Multiplatform etiketlerini olduğu gibi okur; bu yüzden bu ayara yalnızca
+  Android activity'ne ihtiyaç var.)
+- SwiftUI'da `VStack` gibi bir kapsayıcıya `.accessibilityIdentifier()` koymak,
+  çocuklarının tanımlayıcılarının üzerine yazar ve belirsiz eşleşmelere yol açar.
+  İkisini de korumak için tanımlayıcıdan önce
+  `.accessibilityElement(children: .contain)` ekle.
+- Flutter'da bir düğmenin `Semantics` öğesini `MergeSemantics` ile sar; böylece
+  ID ve düğme rolü aynı düğüme düşer.
+- NativeScript'te `testID` ve `accessibilityIdentifier` aynı ID'yi ayarlar:
+  `getByTestId('login-button')`, her iki platformda
+  `<Button text="Login" testID="login-button" />` öğesini bulur.
+  `accessibilityLabel` ID'yi değil adı ayarlar. Android'de NativeScript onu
+  metnin önüne koyar; bu yüzden `<Button text="Help" accessibilityLabel="Open help" />`
+  öğesinin adı `Open help. Help` olur. Onu
+  `getByRole('button', /^Open help/)` ile eşleştir.
+
+## Device fixture'ı
+
+`device`, cihaz ayarlarını model çağırmadan değiştirir: ağ, izinler, görünüm,
+uygulama kurulumları ve daha fazlası. Her çağrı raporda bir `device.<method>`
+adımıdır. Tüm metotlar [mobil motor başvurusunda](/reference/mobile#device)
+listelenir.
+
+`device.locator`, yukarıdaki testte olduğu gibi, `screen` sorgularının adlandıramadığı
+kontroller için bir agent-device selector'ı alır.
+
+`device.installApp` yükseltmeleri ve temiz kurulumları da test eder:
+
+```ts
+const { app } = await device.installApp('./build/MyApp.app', { reinstall: true });
+await device.openApp(app);
+```
+
+`device.uninstallApp(id)` bir uygulamayı kaldırır, `device.isAppInstalled(id)`
+bir uygulamanın kurulu olup olmadığına bakar; ID verilmezse ikisi de sabitlenmiş
+uygulamayı kullanır.
+
+`device.openApp`, bir bundle ID, paket adı ya da görünen ad alır; asla bir
+bağlantı almaz. `device.openLink`, magic-link girişi ve deep link route'ları için
+bir deep link'i ya da web bağlantısını sabitlenmiş uygulamada ya da seçeneklerindeki
+`app` içinde açar:
+
+```ts
+await device.openLink('myapp://orders/42');
+await expect(screen.getByText('Order #42')).toBeVisible();
+```
+
+`device.setNetwork('offline')` ve `device.setAirplaneMode(true)` yalnızca
+Android'de çalışır. iOS simülatörleri host Mac'in ağını paylaştığı için bunları
+iOS'ta çağırmak, desteklenmeyen yetenek hatası fırlatır. `setNetwork('online')`
+ya da `setAirplaneMode(false)` çağırmak ise iOS'ta zararsız bir no-op'tur; böylece
+ortak temizlik hook'ları geçmeye devam eder.
+
+Android'de `setNetwork('offline')` yalnızca Wi-Fi'ı kapatır ve uygulama hücresel
+ağ üzerinden çevrimiçi kalabilir. Uygulamayı çevrimdışı yapmak için
+`setAirplaneMode(true)` kullan. Android 11 ya da üstünü gerektirir. Motor, bir
+testten sonra ağı geri yüklemez; bu yüzden onu, test başarısız olduğunda da
+çalışan `afterEach` içinde yeniden aç:
+
+```ts
+import { afterEach, test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+afterEach(async ({ device }) => {
+  await device.setAirplaneMode(false);
+});
+
+test('shows the offline banner', { platforms: ['android'] }, async ({ app, device, screen }) => {
+  await app.open();
+  await device.setAirplaneMode(true);
+  await expect(screen.getByText('You are offline')).toBeVisible();
+});
+```
+
+`device.clearKeychain()`, `app.clearState()`'in dokunmadığı simülatör
+keychain'ini sıfırlar; böylece saklanmış bir oturum token'ı bir sonraki
+başlatmada kaybolur. Yalnızca iOS'ta çalışır.
+
+`device`'ın kapsamadığı her şey için `device.unstable_raw`, testin oturumuna
+bağlı bir [agent-device](https://github.com/callstack/agent-device) client'ı, oturum
+adını, cihazın ID'sini ve adını ve bir client çağrısına yayılacak bir `selection`
+sunar. Kararsızdır ve herhangi bir sürümde değişebilir ya da kaldırılabilir:
+
+```ts
+const { client, deviceId } = device.unstable_raw;
+const { nodes } = await client.capture.snapshot({});
+```
+
+Client çağrıları adım değildir: rapor ve iz onları dışarıda bırakır, ajan
+önbelleği onları yeniden oynatmaz, onlara geçirilen gizli bilgiler maskelenmez ve
+bir çağrıdan sonra ekranın durulmasını hiçbir şey beklemez.
+
+<Accordion title="Metin boyutu ve animasyonlar">
+`device`'ta sistem metin boyutu ya da animasyonlar için bir metot yoktur; bunları
+`unstable_raw` üzerinden ayarla. Metin boyutunu `app.open()` öncesinde değiştir.
+Çalışan bir uygulama, yeniden başlatılana kadar eski boyutu koruyabilir; bu
+yüzden test ortasında bir değişiklikten sonra `app.restart()` çağır:
+
+```ts
+import { afterEach, test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+afterEach(async ({ app, device }) => {
+  const { client, selection } = device.unstable_raw;
+  await client.settings.update({ ...selection, setting: 'text-size', state: 'large' });
+});
+
+test('the checkout button shows at the largest text size', async ({ app, device, screen }) => {
+  const { client, selection } = device.unstable_raw;
+  await client.settings.update({ ...selection, setting: 'text-size', state: 'accessibility-extra-extra-extra-large' });
+  await app.open();
+  await expect(screen.getByRole('button', 'Checkout')).toBeVisible();
+});
+```
+
+`text-size`, iOS simülatörlerinde ve Android'de çalışır; ikisinde de varsayılan
+`large`'dır. `state: 'off'` ya da `'on'` ile `setting: 'animations'` yalnızca
+Android'dir ve iOS'ta başarısız olur. Android'de pencere, geçiş ve animator
+ölçeklerini 0 ya da 1 yapar. İki ayar da testten sonra da sürer; bu yüzden onları
+`afterEach` içinde geri koy. Sonraki testin `app.open()` çağrısı uygulamayı
+yeniden başlatır, bu yüzden ayarı geri yüklemek yeterlidir.
+</Accordion>
+
+<Accordion title="Seçici testi için fotoğraflar">
+`device` kütüphaneye fotoğraf ekleyemez; bu yüzden onları `app.open()` öncesinde
+host'tan ekle. Bir iOS simülatöründe bunu `xcrun simctl addmedia` yapar ve
+`deviceId`, simülatörün UDID'sidir. `addmedia` her çağrıda bir kopya ekler ve
+bir ajan adımı özdeş fotoğrafları ayırt edemez; bu yüzden örnek, simülatörün kendi
+veri dizinine bir işaret dosyası bırakır ve fotoğrafı yalnızca bir kez ekler.
+Simülatör silindiğinde işaret, kütüphaneyle birlikte gider:
+
+```ts
+import { execFileSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test, type Device } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+// Put a JPEG named receipt.jpg beside this test.
+const receipt = resolve(import.meta.dirname, 'receipt.jpg');
+
+function addPhotoOnce(device: Device, file: string): void {
+  const { deviceId } = device.unstable_raw;
+  const listing = execFileSync('xcrun', ['simctl', 'list', 'devices', '-j'], { encoding: 'utf8' });
+  const { devices } = JSON.parse(listing) as {
+    devices: Record<string, { udid: string; dataPath: string }[]>;
+  };
+  const simulator = Object.values(devices).flat().find((d) => d.udid === deviceId);
+  if (!simulator) throw new Error(`No simulator ${deviceId}`);
+  const marker = resolve(simulator.dataPath, 'tmp', 'receipt-photo-added');
+  if (existsSync(marker)) return;
+  execFileSync('xcrun', ['simctl', 'addmedia', deviceId, file]);
+  writeFileSync(marker, file);
+}
+
+test('attaches the receipt from the photo library', { platforms: ['ios'] }, async ({ app, device, screen }) => {
+  addPhotoOnce(device, receipt);
+  await app.open();
+  await screen.getByLabel('Choose photo').tap();
+  await screen.getByRole('image', /^Photo, /).first().tap();
+  await expect(screen.getByText(/^Receipt attached/)).toBeVisible();
+});
+```
+
+Sistem seçicisi uygulamanın dışında çalışır, ancak fotoğrafları screen ağacındadır;
+her biri, adı `Photo, ` ve çekildiği tarih olan bir `image`'dır. Seçici bu tarihe
+göre, en yenisi başta olacak şekilde sıralar; bu tarih fotoğrafı eklediğin gün
+değil, fotoğrafın EXIF verisindeki tarihtir.
+
+Bir Android emülatörü için dosyanın `adb` ile gönderilmesi ve bir medya taraması
+gerekir; seçicisi de kendi adlarına sahip başka bir uygulamadır. Bu sayfa
+Android'de denenmemiştir; o locator'ı yazmadan önce seçicinin ağacını izde oku.
+</Accordion>
+
+<Accordion title="Katlanabilir simülatörler ve emülatörler">
+`device.fold(pose)`, iPhone Duo simülatörünü ya da katlanabilir bir Android
+emülatörünü (bir Pixel Fold profili ya da genel "7.6in Foldable") bir menteşe
+konumuna getirir. `closed` dış ekranı yakar. `half-open` ve `open` iç ekranı
+yakar. Duo'da çağrı, menteşe konuma ulaştığında, genellikle 10 ile 16 saniye
+sonra döner; bu yüzden `actionTimeout` değerini 20 saniye ya da daha yüksek
+tut; orada `half-open`, 130° açılmış bir kitaptır. Bir Android emülatöründe
+Android eşleşen cihaz durumunu işlediğinde birkaç saniye içinde döner;
+`half-open` profilin kendi açısıdır (Pixel katlanabilirlerde 90°) ve kapak
+ekranına katlamak, emülatörün çıkardığı "Swipe up to continue" kilit ekranını
+kapatır. Sonraki gözlem, uygulamayı diğer ekranda okur.
+
+Motor konumu asla sıfırlamaz; bu yüzden bir yeniden deneme ve sonraki test, son
+testin bıraktığı yerden başlar. Test başarısız olduğunda da çalışan `afterEach`
+içinde geri katla:
+
+```ts
+import { afterEach, test } from '@e2e-dev/mobile';
+
+afterEach(async ({ device }) => {
+  await device.fold('closed');
+});
+
+test('the list and the detail split across the fold', async ({ agent, app, device }) => {
+  await app.open();
+  await device.fold('half-open');
+  await agent.assert('the list and the detail sit on either side of the fold', { vision: true });
+});
+```
+
+Bir ajan cihazı `foldTools` içindeki `fold` aracıyla katlar. Onu ajanın
+araçlarına ekle; böylece `agent.act`, `e2e explore` ve MCP sunucusu cihazı
+katlayıp açabilir. Ajanın bıraktığı bir konum da sonraki testlere taşınır; bu
+yüzden `afterEach` içindeki geri katlamayı koru:
+
+```ts
+import { foldTools, mobileTools } from '@e2e-dev/mobile/tools';
+
+tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
+```
+</Accordion>
+
+### Bir geçişi kaydet
+
+[`app.startRecording()` ve `app.stopRecording()`](/reference/app#startrecording),
+ekranın bir bölümünü `.mp4` olarak kaydeder. Bir locator'ın `boundingBox()`
+metodu, bir öğenin çerçevesini point cinsinden (Android'de fiziksel piksel) verir.
+
+```ts
+test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
+  await app.open();
+  await app.startRecording({ name: 'sheet' });
+  await screen.getByRole('button', 'Open sheet').tap();
+  await expect(screen.getByText('Sheet title')).toBeVisible();
+  const [video] = await app.stopRecording();
+});
+```
+
+Kaydı `app.open()` sonrasında başlat. `device.closeApp()` sonrasında başlatılan
+bir kayıt durduğunda cihaz oturumunu sonlandırır; bu yüzden sonrasında uygulamayı
+yeniden aç. [`videoTouches`](/reference/mobile#videotouches) `true` olduğunda
+dokunmalar görünür; bir cihaz sağlayıcısının kendi kaydında bu geçerli değildir.
+
+## Birden çok cihaz
+
+<Video>
+  <video src="/images/cross-platform.mp4" aria-label="Tek bir test paketi web, iOS ve Android'de aynı anda çalışır." muted loop playsInline controls />
+
+  Tek bir test paketi web, iOS ve Android'de çalışır.
+</Video>
+
+Her platform için bir target ekle:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+const app = { bundleId: 'com.example.app' };
+
+export default {
+  targets: [
+    { name: 'iphone', engine: mobile({ platform: 'ios' }), app },
+    { name: 'pixel', engine: mobile({ platform: 'android' }), app },
+  ],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+Testler iki target'ta da çalışır. Platforma özgü label'ları ya da davranışı olan
+bir testte `platforms: ['ios']` ya da `platforms: ['android']` ayarla.
+
+Dosyaları paralel çalıştırmak için bir cihaz havuzu ver ve `workers` değerini en
+az havuz boyutuna ayarla. Her cihaz bir worker alır:
+
+```ts
+mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] })
+```
+
+`device` verilmezse motor, worker sınırına kadar açık cihazları kullanır. Erişilebilen
+(USB ya da ağ üzerinden) eşleştirilmiş bir iPhone ya da iPad açık sayılır. Hiçbiri
+açık değilse kapalı olan birini açar: iOS'ta bir iPhone'u iPad'den, iPad'i
+Apple TV'den önce; Android'de bir telefonu ya da tableti TV'den önce, sonra en yeni
+işletim sistemini, sonra ad sırasını seçer. İki worker asla aynı cihazı sürmez.
+
+Bir target'ı tek bir çalıştırma için başka bir cihazda çalıştırmak üzere
+`--device` ile cihazın adını, bir simülatör UDID'sini ya da bir emülatör seri
+numarasını ver; seçilen birkaç target bir cihaz alabiliyorsa `--target` ile
+target'ı da ver:
+`e2e run --target iphone --device 'iPad Pro 13-inch (M5)'`.
+Çalıştırma, target'ın `device` değeri yerine yalnızca o cihazı sürer.
+
+## Ajan araçları
+
+Ajanda `tap`, `type` ve `scroll` gibi temel eylemler zaten vardır. Uygulama
+değiştirme ve sistem uyarıları için `mobileTools` ekle. Yapılandırmadaki her
+cihaz motorunu tek bir çağrıya ver:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { mobileTools } from '@e2e-dev/mobile/tools';
+import { gateway } from 'ai';
+
+const app = { bundleId: 'com.example.app' };
+const iphone = mobile({ platform: 'ios' });
+const pixel = mobile({ platform: 'android' });
+
+export default {
+  targets: [
+    { name: 'iphone', engine: iphone, app },
+    { name: 'pixel', engine: pixel, app },
+  ],
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast'), tools: mobileTools(iphone, pixel) } },
+} satisfies E2EConfig;
+```
+
+Çağrılar, mevcut denemeyi çalıştıran motora gider. `open_app` ve `alert` cihaz
+durumunu değiştirir; bu yüzden ajan bunları önbellek yeniden oynatması sırasında
+canlı çalıştırır. Her aracı [mobil motor başvurusu](/reference/mobile#agent-tools)
+anlatır. Yanlarına kendi araçlarını eklemek için bkz.
+[Proje araçları](/tools).
+
+## Fiziksel cihazlar
+
+agent-device, makinene takılı bir telefonu simülatörü sürdüğü gibi sürer; başka
+bir motor ya da seçenek gerekmez. Gördüğü cihazları listele:
+
+<CodeGroup>
+```bash npm
+npx agent-device devices --platform ios
+```
+
+```bash pnpm
+pnpm exec agent-device devices --platform ios
+```
+
+```bash bun
+bunx agent-device devices --platform ios
+```
+</CodeGroup>
+
+Sonra telefonu `device` içinde adıyla ya da ID'siyle belirt:
+
+```ts
+mobile({ platform: 'ios', device: 'QA iPhone' })
+mobile({ platform: 'ios', device: '00008030-001A2B3C0E12802E' })
+```
+
+ID, o listenin gösterdiği ID'dir: iOS'ta telefonun donanım UDID'si
+(`xcrun devicectl list devices` çıktısındaki Identifier sütunu değil, o farklı
+bir ID'dir), Android'de `adb devices` çıktısındaki seri numarası. Aynı modelden iki
+telefonu ayırt etmek için ID'yi kullan. Ada göre belirtince eşleşen ilk cihaz
+kazanır. `device` verilmezse, erişilebilen (USB ya da ağ üzerinden) eşleştirilmiş
+bir iPhone ya da iPad veya bağlı bir Android telefon açık sayılır ve açık
+simülatörlerin yanında havuza katılır.
+
+Telefon için tek seferlik kurulum:
+
+<Tabs>
+  <Tab title="iOS">
+  - Telefonu eşleştir ve güven, kilidini aç ve Geliştirici Modu'nu aç.
+  - agent-device, XCTest runner'ını telefon için derler ve imzalar.
+    `AGENT_DEVICE_IOS_TEAM_ID` değişkenini takım ID'ne,
+    `AGENT_DEVICE_IOS_BUNDLE_ID` değişkenini `com.example.agentdevice.runner`
+    gibi benzersiz bir ters DNS ID'sine ayarla. İmza profili bu ID'ye ve
+    `<id>.uitests` değerine izin vermelidir. İlk çalıştırma runner'ı derler ve
+    daha uzun sürer.
+  - Bu değişkenleri değiştirdikten sonra `npx agent-device daemon stop` çalıştır.
+    Çalışan bir daemon, başladığı ortamı korur.
+  - `app.appPath` bir simülatör `.app` değil, imzalı bir cihaz derlemesi olmalıdır.
+
+  iOS imzalamanın ayrıntıları için `npx agent-device help physical-device` komutuna bak.
+  </Tab>
+  <Tab title="Android">
+  - USB hata ayıklamayı aç ve telefonu yetkilendir. `adb devices` onu
+    `device` olarak listeler.
+  - `app.appPath`, emülatördekiyle aynı `.apk` dosyasıdır.
+  </Tab>
+</Tabs>
+
+Bir telefonda, uygulamadaki `localhost` telefonun kendisidir. Uygulamayı
+makinenin ağ adresine yönelt ya da Android'de port'u
+`adb reverse tcp:<port> tcp:<port>` ile yönlendir.
+
+<Accordion title="Telefonda çalışmayanlar">
+Bazı cihaz kontrolleri bir simülatör ya da emülatör gerektirir. Telefonda bunlar,
+agent-device'ın mesajıyla başarısız olur.
+
+- Bir iPhone'da her cihaz ayarı yalnızca simülatöre özgüdür: `app.permissions`,
+  `device.setPermission`, `app.clearState()`, `device.setLocation`,
+  `device.clearLocation`, `device.setAppearance`, biyometrik metotlar ve
+  `device.clearKeychain`. `device.clipboard`, `device.setClipboard`,
+  `device.fold`, `device.lock` ve `device.unlock` da öyledir.
+- Bir iPhone'da temiz başlangıç için
+  `device.installApp(path, { reinstall: true })` ile yeniden kur. agent-device'ın
+  hangi uygulamayı kaldıracağını bilmesi için `app.bundleId` ya da `app`
+  seçeneğini ayarla.
+- `xcrun devicectl list devices` bir iPhone'u listelemiyorsa agent-device onu
+  CoreDevice olmadan sürer. Dokunmalar, yazma ve ekran çalışır. Kurulumlar,
+  `--video`, `device.openLink` ve `app.launchArguments` başarısız olur.
+  Derlemeyi Xcode'dan kur ve `app.bundleId` değerini sabitle.
+- Bir Android telefonda `device.setLocation` yalnızca emülatörlerde çalışır.
+  `device.setBiometrics('fingerprint', ...)` yalnızca telefonun `cmd fingerprint`
+  sunduğu yerlerde çalışır.
+- Bir iPhone'da `--video`, saniyede yaklaşık 15 kare hızında ekran
+  görüntülerinden oluşturulur ve kare kaçırır.
+</Accordion>
+
+## Barındırılan cihazlar
+
+Otomatik uygulama kurulumu ve cihaz temizliğiyle barındırılan iOS simülatörleri
+ve Android emülatörleri için [Limrun](/integrations/limrun) kullan.
+
+Bir servisin barındırdığı cihazlarda çalıştırmak için `device` değerini bir
+`DeviceProvider` yap. Bir simülatörün, emülatörün ya da telefonun yanında bir
+agent-device daemon'u çalıştıran her servis işe yarar. Sağlayıcı, çalıştırma
+başlarken her worker yuvası için bir cihaz kiralar ve çalıştırma bitince serbest
+bırakır.
+
+[Expo Simulators](/integrations/eas) için `@e2e-dev/eas` paketinden
+`expoSimulators()` kullan. [TestMu AI](/integrations/testmu) için
+`@e2e-dev/testmu` paketinden `testmu()` kullan. [BrowserStack](/integrations/browserstack)
+için `@e2e-dev/browserstack` paketinden `browserstack()` kullan. [E2B](/integrations/e2b)
+üzerinde Android için `@e2e-dev/e2b` paketinden `e2b()` kullan.
+[Revyl](/integrations/revyl) için `@e2e-dev/revyl` paketinden `revyl()` kullan.
+Başka bir servis için, aşağıdaki örnekteki `hostedDevices` gibi birkaç düzine
+satırlık bir sağlayıcı yaz:
+
+```ts
+mobile({
+  platform: 'ios',
+  device: hostedDevices({ serviceUrl: 'https://devices.example.com', image: 'ios-18-iphone-17' }),
+})
+```
+
+- Her worker kendi oturumunu kiralar ve bir servis, oturum çalıştığı sürece
+  faturalar. `workers` değerini test paketinin doldurabileceği kadar tut.
+- Yeniden oynatma önbelleği `app.bundleId` ile anahtarlanır; bu yüzden yerelde
+  yapılan kayıtlar barındırılan cihazlarda yeniden oynatılır.
+- Kiralanan cihazlar, yerel cihazlar gibi test süresi başlamadan önce ısınır.
+
+<Accordion title="DeviceProvider sözleşmesi">
+```ts
+export interface DeviceProvider {
+  /** Label in progress lines and error messages. */
+  readonly name: string;
+  acquire(request: DeviceRequest): Promise<DeviceLease>;
+  release(lease: DeviceLease, context: DeviceReleaseContext): Promise<void>;
+  record?(lease: DeviceLease, context: ProviderRecordContext): Promise<ProviderRecording>;
+}
+
+export interface DeviceLease {
+  /** The provider's handle (a session id), handed back to `release`. */
+  readonly id: string;
+  /** The agent-device daemon the worker connects to; a lease names this, `client`, or both. */
+  readonly daemon?: { readonly baseUrl: string; readonly authToken?: string };
+  /** agent-device client configuration the worker's client is created with: a lease scope, a `stateDir`. */
+  readonly client?: DeviceClientConfig;
+  /** Device to select inside that daemon, when it hosts more than one. */
+  readonly device?: string;
+  /** Device to select inside that daemon by the id agent-device lists it under: a simulator UDID or an Android serial. */
+  readonly deviceId?: string;
+  /** Bundle id or package the provider installed itself; skips the target's `app.appPath`. */
+  readonly installedApp?: string;
+}
+```
+
+**`acquire`**, çalıştırıcı sürecinde her worker yuvası için aynı anda çalışır.
+İstek şunları taşır: `platform`, `runId`, `targetName`, `slot`, `slots`, `app`
+(target'ın `app.bundleId` değeri), çözümlenmiş `appPath`, `agentDeviceVersion`
+(seçilmiş bir sürümde daemon başlatan bir servis için), `projectRoot`, `env`,
+bir kesinti `signal`'i ve reporter'a ulaşan bir `log`.
+
+- Token'ları `process.env` yerine `request.env` üzerinden oku. Proje dosyalarını
+  `process.cwd()` yerine `request.projectRoot` altından oku.
+- Çalıştıracak bir şeyi olmayan bir target hiçbir şey kiralamaz.
+- `installedApp` değerini yalnızca isteğin bir `appPath` değeri varsa ayarla.
+  Aksi hâlde çalıştırma başarısız olur.
+- İsteğin `appPath` değerini kiralamanın daemon'u üzerinden kurmak için
+  `@e2e-dev/mobile/lease` paketinden `installLeasedApp(request, lease)` döndür.
+
+**`release`**, son worker çıktıktan sonra, `cleanupTimeout` içinde, her çıkış
+yolunda çalışır: bir hata, bir kesinti ya da hata fırlatan bir `prepare`. Bir
+sağlayıcı kendi alanlarını tutabilsin diye `acquire`'ın döndürdüğü nesneyi alır;
+ayrıca `release` başladığında kalan temizlik bütçesini milisaniye cinsinden
+taşıyan `timeoutMs` içeren `context` alır. Worker'lara yalnızca `DeviceLease`
+alanları ulaşır. Bir yuva kiralanamazsa çalıştırma hiçbir test olmadan biter ve
+motor aldığı her kiralamayı yine de serbest bırakır. `acquire` ya da
+`release` tarafından fırlatılan ve eksik bir API anahtarı gibi bir durumu
+anlatan `e2e/engine` kaynaklı `ConfigurationError`, çalıştırmayı sağlayıcının
+koduyla, örneğin `INVALID_CONFIG` (çıkış kodu 2) ile bir yapılandırma hatası
+olarak başarısız kılar; diğer her hata `ENGINE_FAILURE` (çıkış kodu 3) olur.
+
+**`client`**, oturum adının ve `daemon` adresinin üzerine uygulanan, JSON verisi
+olarak agent-device client yapılandırmasıdır. `session`, `daemonBaseUrl`,
+`daemonAuthToken` ya da `daemonTransport` ayarlayan bir kiralama reddedilir.
+agent-device'ın kendi cihaz bulutu runtime'ları için `client`,
+`leases.allocate` tarafından döndürülen kiralama kapsamını taşır: `tenant`,
+`runId`, `leaseId`, `leaseBackend` ve `leaseProvider`. Kapsamı olmayan bir komut
+yerel cihazlara döner. `client` içindeki bir `stateDir`, worker'ı sağlayıcının
+başlattığı bir daemon'a yöneltir; bu yüzden bir `daemon` adresi gerekmez.
+
+**`record`** isteğe bağlıdır. Bir deneme video kaydediyorsa worker, agent-device'ın
+ekran kaydı yerine onu çağırır. Worker başka bir süreç olabilir; bu yüzden
+`record` yalnızca kiralama alanlarını alır, `acquire`'ın tuttuğu durumu almaz.
+Bir `ProviderRecording` (`e2e/engine` içindeki bir tip) döndürür; onun `stop`
+metodu ya aldığı dizine bir dosya yazar ve `video/<file>` olarak tutulan
+`{ file }` döndürür, ya da servisin sakladığı bir kayıt için rapora bağlanan
+`{ url, mediaType }` döndürür. Başarısız olan bir `record`, denemenin başlatmasını
+başarısız kılar. Başarısız olan bir `stop`, deneme bittiğinde bir kez daha denenir.
+</Accordion>
+
+<Accordion title="Örnek: bir oturum API'si için sağlayıcı">
+Tipik bir oturum API'si üç istek gerektirir: bir oturum oluşturmak, daemon'a
+ulaşılabilir olana kadar onu yoklamak ve durdurmak.
+
+```ts title="device-provider.ts" expandable
+import type { DeviceProvider } from '@e2e-dev/mobile';
+
+/**
+ * Leases devices from a service that starts an agent-device daemon per
+ * session. Replace the three requests with your service's API.
+ */
+export function hostedDevices(options: { serviceUrl: string; image: string }): DeviceProvider {
+  return {
+    name: 'hosted-devices',
+    async acquire(request) {
+      const token = request.env['DEVICE_SERVICE_TOKEN'];
+      if (token === undefined || token === '') throw new Error('DEVICE_SERVICE_TOKEN is not set');
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      // 1. Ask for a device; name the session after the run so it can be found later.
+      const created = await fetch(`${options.serviceUrl}/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          platform: request.platform,
+          image: options.image,
+          name: `e2e ${request.runId} ${request.targetName} ${request.slot + 1}/${request.slots}`,
+        }),
+        signal: request.signal,
+      });
+      if (!created.ok) throw new Error(`device service: HTTP ${created.status}`);
+      const { id } = (await created.json()) as { id: string };
+      // 2. Wait until the session exposes its agent-device daemon.
+      for (;;) {
+        const response = await fetch(`${options.serviceUrl}/sessions/${id}`, { headers, signal: request.signal });
+        const session = (await response.json()) as { status: string; daemonUrl?: string; daemonToken?: string; viewerUrl?: string };
+        if (session.status === 'ready' && session.daemonUrl !== undefined) {
+          if (session.viewerUrl !== undefined) request.log(`watch at ${session.viewerUrl}`);
+          return { id, daemon: { baseUrl: session.daemonUrl, authToken: session.daemonToken } };
+        }
+        if (session.status !== 'starting') throw new Error(`device service: session ${id} is ${session.status}`);
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+      }
+    },
+    async release(lease, context) {
+      // 3. Stop the session; the run waits for this within cleanupTimeout.
+      const token = context.env['DEVICE_SERVICE_TOKEN'] ?? '';
+      await fetch(`${options.serviceUrl}/sessions/${lease.id}/stop`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: context.signal,
+      });
+    },
+  };
+}
+```
+</Accordion>
+
+<Accordion title="Örnek: agent-device'ın desteklediği bir cihaz bulutu">
+agent-device'ın kendisinin konuştuğu bir cihaz bulutu için kendi oturum API'ne
+ihtiyacın yoktur. `@e2e-dev/mobile/lease` paketindeki `agentDeviceLeases()`, her
+worker yuvası için `env` içindeki kimlik bilgileriyle bir agent-device daemon'u
+başlatır, `selectors` ile bir kiralama ayırır, çalıştırma onu tuttuğu sürece
+canlı tutar ve serbest bırakırken agent-device oturumun bittiğini doğrulamazsa
+başarısız olur. `@e2e-dev/testmu` paketindeki `testmu()`, [TestMu AI](/integrations/testmu)
+için; `@e2e-dev/browserstack` paketindeki `browserstack()`,
+[BrowserStack](/integrations/browserstack) için; `@e2e-dev/revyl` paketindeki
+`revyl()`, [Revyl](/integrations/revyl) için bu şekilde çalışır.
+
+Bulut bir agent-device sağlayıcı eklentisi gerektiriyorsa ona bağımlı ol ve
+`agentDevicePlugin(import.meta.resolve('@agent-device/<plugin>'))` ver:
+`acquire` içinde eklentinin `assertVersion(request.agentDeviceVersion)`
+metodunu çağır ve eklentiyi daemon'un home dizinine kaydeden `prepareHome`
+metodunu kiralamayla birlikte geç.
+
+```ts title="device-cloud-provider.ts" expandable
+import type { DeviceProvider } from '@e2e-dev/mobile';
+import { agentDeviceLeases } from '@e2e-dev/mobile/lease';
+
+/**
+ * Leases devices from a device cloud agent-device itself speaks to. Each
+ * worker slot gets its own agent-device daemon, whose runtime for the cloud
+ * starts the session when the lease is allocated and ends it on release.
+ * `provider` is agent-device's name for the cloud.
+ */
+export function cloudDevices(options: { provider: string; device: string; osVersion: string; app: string }): DeviceProvider {
+  const leases = agentDeviceLeases({ provider: options.provider, label: options.provider });
+  return {
+    name: options.provider,
+    async acquire(request) {
+      const token = request.env['CLOUD_TOKEN'];
+      if (token === undefined || token === '') throw new Error('CLOUD_TOKEN is not set');
+      return leases.acquire(request, {
+        // The daemon's runtime reads the credentials from its environment.
+        env: { CLOUD_TOKEN: token },
+        selectors: { device: options.device, providerOsVersion: options.osVersion, providerApp: options.app },
+        summary: `${options.device}, ${request.platform} ${options.osVersion}`,
+      });
+    },
+    release: (lease, context) => leases.release(lease, context),
+  };
+}
+```
+</Accordion>
+
+## Web'den farkları
+
+| Web'de | Cihazda |
+| --- | --- |
+| `app.open('/path')` ve ajanın `navigate` fiili | Uygulama URL'si ve `navigate` yoktur. `app.open()`, `app.bundleId` uygulamasını sıfırdan başlatır; `device.openLink(url)` ise ona bir bağlantı açar. [`app.linkBase`](/reference/config#linkbase) ile `app.open('/path')` yolu bir bağlantı olarak açar |
+| `test.setup` bir oturum kaydeder, `session:` onu geri yükler | Kullanılamaz. Bir simülatörün taşınabilir bir oturum snapshot'ı yoktur; her testte giriş yap ya da uygulamayı hazır veriyle başlat |
+| Gizli bilgi girişi | `type_secret` ve `screen.getByLabel(...).fill(secret)`, tanımlanmış gizli bilgileri güvenli alanlara doldurur |
+| `--video` bir WebM ekran kaydı yazar | `--video` cihaz ekranının bir MP4'ünü yazar (`videoTouches: true` dokunmaları gösterir) ya da bir cihaz sağlayıcısının kendi kaydını korur |
+| Önbellek sayfa yoluna demirlenir | Önbellek, `<bundle id> / <screen title>` konumuna demirlenir; başlık iOS'ta gezinme çubuğundan, Android'de araç çubuğundan okunur |
+
+### Bilinen cihaz sınırlamaları
+
+- Bir cihaz düğümü `getAttribute()` ile yalnızca `label`, `resource-id`,
+  `class`, `placeholder` ve Android'in `content-desc` değerini sunar. Bkz.
+  [`getAttribute`](/reference/screen#getattribute).
+- iOS'ta bir React Native sekmesinin (`accessibilityRole="tab"`) rolü `other`'dır.
+  Onu test ID'sine ya da label'a göre sorgula ve `toBeSelected` doğrula.
+  Onay kutuları, radyo düğmeleri ve `toBeChecked` her iki platformda çalışır.
+- iOS'ta düz bir React Native `View` öğesinin ağaçta çocuğu yoktur; bu yüzden
+  üzerindeki `filter({ has })` ve ona kapsamlanmış sorgular hiçbir şeyle
+  eşleşmez, `filter({ hasNot })` ise dışlamak istediğin satır dahil böyle her
+  satırı tutar. Sorguyu screen'in `ScrollView` öğesiyle sınırla
+  (`device.locator('role=scroll-area')`) ya da çocuklara test ID'si ver.
+- 48dp'den küçük çizilmiş bir Jetpack Compose tıklanabilir öğesi ağaçta iki düğme
+  olarak görünür ve dokunma `has no parent-owned touch point` hatasıyla başarısız
+  olur. Kontrolü Android'in asgari dokunma hedefi olan en az 48dp yap.
+- `display: none` ile gizlenmiş bir öğe ağaçta olmaz; bu yüzden `toBeAttached`
+  başarısız olur. Bunun yerine `toHaveCount(0)` ya da `toBeHidden` doğrula.
+- Merkezini yazılım klavyesinin kapattığı bir düğüm, ekran dışına kaydırılmış
+  gibi gizli sayılır. Klavyenin tuşları, öneri çubuğu ve dock'u görünür kalır,
+  odaklanmış alan da öyle. Bir kapsayıcı, çocuklarından biri klavyenin üstünde
+  göründüğü sürece görünür kalır. `toBeVisible()` kapatılan diğer düğümlerde
+  başarısız olur ve onlara dokunma `ACTION_FAILED` ile başarısız olur. Önce
+  `device.dismissKeyboard()` çağır ya da düğümü açığa kaydır. Bkz.
+  [Görünürlük](/reference/mobile#visibility).
+- iOS'ta `doubleTap()` ve `screen.doubleTapAt()`, aralarında yaklaşık 285 ile 335
+  ms olan iki dokunmadır. Bir çift dokunma algılayıcısına 350 ms ya da daha
+  fazla bir pencere ver.
+- iOS'ta `device.foregroundApp()`, `device.home()` sonrasında hâlâ oturumun
+  uygulamasının adını verir. Bunun yerine ekranı kontrol et.
+- Pano servisi için shell komutu olmayan bir Android derlemesinde (Android 16
+  emülatörü böyledir) `device.clipboard()` ve `device.setClipboard()`
+  `UNSUPPORTED_CAPABILITY` fırlatır. Bir kopyalamayı kontrol etmek için bir alana
+  yapıştır ve alanı geri oku.
+- iPhone Duo'da `--video`, kayıt başladığında yanan ekranı kaydeder.
+  `device.fold` uygulamayı diğer ekrana taşıdıktan sonra videonun geri kalanı
+  siyahtır.
+
+## Sorun giderme
+
+Cihaz hataları agent-device'ın altta yatan hata mesajını yüzeye çıkarır; yalnızca
+sarmalayıcı hata koduna değil, mesajın kendisine bak.
+
+**iOS otomasyon runner'ı meşgul ya da takılı.** Ağır animasyonlar ya da Ctrl-C ile
+kesilmiş bir çalıştırma runner'ı kilitleyebilir. Bir kez yeniden çalıştırmayı dene;
+sürerse aşağıdaki komutlarla daemon'u durdur ve simülatörü yeniden başlat.
+
+**`device.installApp()` Android paketini algılayamıyor.** agent-device APK
+manifest'ini okuyamıyorsa yapılandırmanda `app.bundleId` değerini açıkça ayarla
+ya da `ANDROID_HOME` değişkenini dışa aktar ve agent-device daemon'unu yeniden
+başlat.
+
+**Android yetersiz ön plan içeriği bildiriyor / iOS uygulamanın çalışmadığını
+bildiriyor.** Bu genellikle uygulamanın hâlâ soğuk başlatıldığı anlamına gelir.
+Bekleyen locator'lar ve `expect()` soğuk başlatmaları bekler; `isVisible()` ya da
+`count()` gibi anlık okumalar ise hiç eşleşme görmez. Bu yüzden, render etmeden
+çöken bir uygulama dahil, ekran okunamazken `not.toBeVisible()` geçebilir.
+Başlatmadan sonra olumlu `expect(...).toBeVisible()` kontrollerini tercih et.
+
+**Cihaz zaman aşımları.** Bir simülatör açılışı, başlatma ya da eylem zaman
+aşımına uğrarsa e2e, cihaza zaten ulaşmış olabilecek bir eylemi yeniden denemek
+yerine adımı başarısız kılar. `longPress` gibi uzun hareketlerde `actionTimeout`
+değerini artır ya da çağrı başına bir `timeout` ver.
+
+<CodeGroup>
+```bash npm
+npx e2e doctor                   # agent-device, the toolchain, the devices, the app
+npx agent-device daemon stop     # after a wedge: drops every session, the next run starts the daemon
+xcrun simctl shutdown <udid> && xcrun simctl boot <udid>
+```
+
+```bash pnpm
+pnpm exec e2e doctor                   # agent-device, the toolchain, the devices, the app
+pnpm exec agent-device daemon stop     # after a wedge: drops every session, the next run starts the daemon
+xcrun simctl shutdown <udid> && xcrun simctl boot <udid>
+```
+
+```bash bun
+bunx e2e doctor                   # agent-device, the toolchain, the devices, the app
+bunx agent-device daemon stop     # after a wedge: drops every session, the next run starts the daemon
+xcrun simctl shutdown <udid> && xcrun simctl boot <udid>
+```
+</CodeGroup>
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Mobil motor başvurusu" icon="mobile-screen" href="/reference/mobile">
+    Her seçenek, `device` fixture'ı ve araç paketi.
+  </Card>
+  <Card title="Locator'lar" icon="crosshairs" href="/core-concepts#locators">
+    Her platformda `screen` ve `expect` ile kesin dokunmalar, kaydırmalar ve kontroller.
+  </Card>
+</CardGroup>

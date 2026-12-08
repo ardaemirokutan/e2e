@@ -1,0 +1,193 @@
+---
+title: Temel kavramlar
+description: "e2e'de üç tür test adımını (ajan hedefleri, yapay zeka doğrulamaları ve kesin locator'lar), ajan tabanlı ile deterministik adımlar arasında nasıl seçim yapacağını ve bunları tek testte nasıl karıştıracağını öğren."
+"og:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
+"twitter:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
+---
+
+Bir test üç tür adımdan oluşur ve testin ne kadar ajan tabanlı olacağına sen
+karar verirsin. Ajan, bir hedefin gerektirdiği etkileşimleri kendisi çözer ve
+bir doğrulamayı kendisi değerlendirir. Locator ise yazdığın şeyi birebir yapar.
+
+| Adım | API | Model çağırır mı? |
+| --- | --- | --- |
+| [Hedef](#goals) | `agent.act` | Evet, [önbellekten](/cache) yeniden oynatılmıyorsa |
+| [Doğrulama](#assertions) | `agent.assert`, `agent.waitFor`, `agent.extract` | Evet |
+| [Locator](#locators) | `screen` ve `expect` | Hayır |
+
+Bir test tamamen deterministik olabilir: yalnızca locator'larla yazılırsa hiç
+model çağırmaz ve API anahtarı gerektirmez. Tamamen ajan tabanlı da olabilir ya
+da ikisini karıştırabilir. İkisinden birinden başla, sonra adımları tek tek
+değiştir.
+
+Model çağırmayan deterministik bir test:
+
+```ts title="tests/add-todo.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('adds a todo', async ({ app, screen }) => {
+  await app.open('/todos');
+  await screen.getByLabel('New todo').fill('Buy milk');
+  await screen.getByRole('button', 'Add').tap();
+
+  await expect(screen.getByTestId('todo')).toHaveCount(1);
+  await expect(screen.getByText('Buy milk')).toBeVisible();
+});
+```
+
+Aynı uygulama, araya ajan adımları karıştırılmış hâliyle:
+
+```ts title="tests/todos.e2e.ts"
+import { describe, test, expect } from 'e2e';
+
+describe('todos', () => {
+  test('the Done filter shows only completed todos', async ({ app, agent, screen }) => {
+    await app.open('/todos');
+    await agent.act('add todos "Buy milk" and "Walk the dog"');
+    await agent.act('complete "Buy milk"');
+    await agent.waitFor('"Buy milk" is completed and "Walk the dog" is open');
+
+    await screen.getByRole('tab', 'Done').tap();
+
+    await expect(screen.getByTestId('todo')).toHaveCount(1);
+    await agent.assert('the only todo listed is "Buy milk"');
+  });
+});
+```
+
+Her test tek bir davranışı kontrol eder: başlangıç durumunu hazırla, tek bir
+hedefe doğru ilerle, sonra sonucu doğrula. Her `agent`, `screen` ve
+`expect.poll` çağrısına mutlaka `await` ekle. Bir test, hâlâ çalışan bir adımla
+çıkarsa e2e testi başarısız sayar.
+
+## Hedefler
+
+`agent.act` doğal dilde bir talimat alır, hedefe ulaşmak için gereken
+etkileşimleri yapar ve yapamazsa hata fırlatır. Sen kullanıcının ne istediğini
+anlatırsın, örneğin bir indirim kodu uygulamak; hangi kontrolleri kullanacağını
+ajan bulur:
+
+```ts
+await app.open('/checkout');
+await agent.act('apply the discount code SUMMER');
+```
+
+Arayüz değişiklikleri seni sürekli selector güncellemeye zorluyorsa ya da bir
+akış çok sayıda etkileşim gerektirmesine rağmen düz bir dille kolayca
+anlatılabiliyorsa (örneğin bir formu doldurup göndermek) hedef kullan. Bir
+düğmeyi taşısan ya da formu baştan tasarlasan bile ajan, ekranda ne varsa
+onunla niyeti yine yerine getirir. Hedefler ayrıca staging ya da production
+ortamını gerçek veriyle izlemeni sağlar; veriyi önceden hazırlaman gerekmez. Model
+ekranda görünenleri gördüğü için orada bir test hesabı kullan. Bkz.
+[Güvenlik](/security).
+
+Testteki sonraki bir kontrol geçtiğinde e2e eylemleri kaydeder ve bir sonraki
+çalıştırmada model çağırmadan [yeniden oynatır](/cache). Arayüz değişip kayıt
+artık uyuşmadığında ajan
+[devreye girip uyum sağlar](/self-healing).
+
+Test edilen davranış için tek bir çağrıyla başla ve ekranda görünen adları
+kullan. Sonraki adım bilinen bir durum gerektiriyorsa
+[akışı böl](/agent-steps#split-a-long-flow-into-goals).
+Test verisini `params` ile geçir: [`Secret`](/authentication) bir parolayı
+modelden uzak tutar, [`unique()`](/cache#what-must-match) ise her çalıştırmada
+değişen bir değerin yine de yeniden oynatılabilmesini sağlar.
+
+## Doğrulamalar
+
+Ajan doğrulaması, mevcut ekranı tek başına değerlendirir. Model önceki adımları
+ya da `agent.act` özetlerini görmez.
+
+- **`agent.assert`** ekranı o anda kontrol eder; ifade yanlışsa ya da yeterli
+  kanıt yoksa başarısız olur.
+- **`agent.waitFor`** bir koşul doğru olana kadar bekler.
+- **`agent.extract`** ekrandaki yapılandırılmış veriyi bir şemaya (örneğin bir
+  Zod nesnesine) okur.
+
+Aynı gereksinimi birden fazla ifade ya da yerleşim karşılayabiliyorsa bunlardan
+birini kullan. Örneğin sorunu açıklayan ama tek bir cümleyle eşleşmesi gerekmeyen
+bir doğrulama mesajı:
+
+```ts
+await agent.assert('the error message explains that an email address is required');
+```
+
+Anlam üzerinden doğrula; ifadenin birebir aynı olması önemliyse
+[locator](#locators) kullan. Bir grafik ya da yerleşim için
+[`vision: true`](/reference/agent#vision) ver. [Ajan adımları nasıl
+çalışır](/agent-steps) sayfası, modelin neyi gördüğünü ve bir adımın maliyetini
+anlatır.
+
+## Locator'lar
+
+Locator'lar, bildiğin kontrolleri model çağırmadan doğrudan hedefler. Tam olarak
+hangi etkileşimi yapacağını ya da hangi değeri kontrol edeceğini biliyorsan
+`screen` ve `expect` kullan:
+
+```ts
+await screen.getByLabel('Discount code').fill('SUMMER');
+await screen.getByRole('button', 'Apply').tap();
+await expect(screen.getByRole('status')).toHaveText('10% off');
+```
+
+Locator'ları, testin kendisinin sınadığı mekanikler için kullan: boş bir
+gönderim, bir klavye kısayolu ya da bir sürükleme mesafesi gibi. Giriş yapma
+kurulum testlerinde ve model olmadan çalışan projelerde de locator kullan.
+Sonuç tam bir değer, sayı ya da durumsa veya bir mesaj belirli bir ifadeyle
+yazılmak zorundaysa `expect` kullan.
+
+Önce rol ve ada göre, sonra label'a göre, en son test ID'ye göre sorgula; böylece
+test, kullanıcının tanıdığı kontrollere işaret eder. Locator birden fazla öğeyle
+eşleşirse tek bir öğe üzerindeki eylem ya da doğrulama başarısız olur; bu
+yüzden `.filter()`, `.first()` veya `.nth()` ile daralt. `expect`, geçene ya da
+zaman aşımına uğrayana kadar yeniden dener. [Screen başvurusuna](/reference/screen) ve
+[expect başvurusuna](/reference/expect#locator-matchers) bak; route, cookie,
+dialog ve indirmeler için [web başvurusu](/reference/web) var.
+
+## Birlikte kullan
+
+Eylemleri ve doğrulamaları birbirinden bağımsız seç. Ajan, değişen bir arayüzde
+yolunu bulsun, sonra kesin bir değeri `expect` ile kontrol et:
+
+```ts
+await agent.act('apply the discount code SUMMER');
+await expect(screen.getByRole('status')).toHaveText('10% off');
+```
+
+Ya da bir formu locator'larla doldurup gönder, sonra doğrulama mesajının sorunu
+açıkladığını `agent.assert` ile kontrol et.
+
+- **Hedef, yazdığına uyum sağlar.** Belirsiz bir talimat, istemediğin bir
+  sonuca izin verebilir. Belirli bir yol önemliyse hedefte o yolu belirt ya da
+  o eylemler için locator kullan. `agent.act` sonrasındaki bir `expect`, yanlış
+  yoldan geçen bir hedefi yakalar.
+- **Model çağrıları gecikme, maliyet ve ara sıra hata getirir.**
+  [Yeniden oynatma önbelleği](/cache) bunların çoğunu `agent.act` için ortadan
+  kaldırır; ajan doğrulamaları ise her zaman canlı çalışır.
+
+## Testleri düzenle
+
+Testleri `describe` ile grupla; bir grupta ya da testte `tags`, `retries` veya
+`timeout` ayarla. Tüm seçenekler [test başvurusunda](/reference/test) var.
+
+- **Test ettiğin ekranın yakınından başla.** Her test kendi denemesinde
+  çalışır; bu yüzden veriyi bir [fixture](/fixtures) içinde oluştur,
+  [kayıtlı bir oturumu](/authentication) geri yükle, doğrudan bir URL aç ya da
+  mobilde bir [deep link](/mobile#the-device-fixture) kullan.
+- **Tekrar edeni paylaş.** Tekrarlanan bir locator için `const`, kurulum için
+  hook ya da fixture, birkaç testin kullandığı bir ekran için
+  [page object](/page-object-model) kullan.
+- **Birbirine bağlı testleri zincirle.** Bir `describe` üzerinde
+  [`{ serial: true }`](/reference/test#serial) kullan. Testler tek bir worker'da
+  sırayla çalışır ve birlikte yeniden denenir.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Ajan adımları nasıl çalışır" icon="list-check" href="/agent-steps">
+    Kararlar, çıkış kodları ve modelin gördükleri.
+  </Card>
+  <Card title="Kendini onaran testler" icon="bandage" href="/self-healing">
+    Kaydedilmiş bir akış değiştiğinde ajanın nasıl toparlandığını gör.
+  </Card>
+</CardGroup>

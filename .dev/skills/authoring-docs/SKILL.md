@@ -539,7 +539,7 @@ Each group opens with one table, one row per entry. Keep it to the minimum:
 `docs/<language>/<path>.mdx` translates `docs/<path>.mdx`: `docs/ja/` is
 Japanese, `docs/zh/` Simplified Chinese, `docs/cs/` Czech, `docs/es/` Spanish,
 `docs/pt/` Brazilian Portuguese, `docs/hi/` Hindi, `docs/fr/` French,
-`docs/pl/` Polish, `docs/id/` Indonesian, and `docs/uk/` Ukrainian. Each language's
+`docs/pl/` Polish, `docs/id/` Indonesian, `docs/uk/` Ukrainian, and `docs/tr/` Turkish. Each language's
 README ([`docs/ja/README.md`](../../../docs/ja/README.md),
 [`docs/zh/README.md`](../../../docs/zh/README.md),
 [`docs/cs/README.md`](../../../docs/cs/README.md),
@@ -549,7 +549,8 @@ README ([`docs/ja/README.md`](../../../docs/ja/README.md),
 [`docs/fr/README.md`](../../../docs/fr/README.md),
 [`docs/pl/README.md`](../../../docs/pl/README.md),
 [`docs/id/README.md`](../../../docs/id/README.md),
-[`docs/uk/README.md`](../../../docs/uk/README.md)) has its rules, style,
+[`docs/uk/README.md`](../../../docs/uk/README.md),
+[`docs/tr/README.md`](../../../docs/tr/README.md)) has its rules, style,
 and glossary.
 
 Translations are best effort. English is the source of truth and every

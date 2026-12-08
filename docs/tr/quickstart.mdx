@@ -1,0 +1,326 @@
+---
+title: Hızlı başlangıç
+description: "e2e'yi kur ve ilk uçtan uca testini dakikalar içinde çalıştır: Claude Code ya da Cursor gibi bir kodlama ajanına tek bir prompt ver veya npx e2e init ile adım adım ilerle."
+"og:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
+"twitter:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
+---
+
+import { ModelProvider } from '../snippets/model-provider.jsx';
+import { SetupPrompt } from '../snippets/setup-prompt-card.jsx';
+import { Video } from '../snippets/video.jsx';
+import { VideoCard } from '../snippets/video-card.jsx';
+
+export const setupPrompt = `Bu projede e2e uçtan uca testlerini kur. Dokümantasyon: \`https://e2e.com/docs/quickstart.md\`
+
+1. \`npx e2e init --yes\` komutunu çalıştır (bu proje pnpm ya da bun kullanıyorsa onların karşılığını kullan). Komut; Vercel AI Gateway kullanan bir web yapılandırması, örnek bir test, e2e skill'i, \`AGENTS.md\` ve \`CLAUDE.md\` dosyalarında skill'e işaret eden bir satır ve MCP yapılandırması yazar. Henüz hiçbir şey kurmaz.
+2. e2e skill'ini oku (\`npx e2e guide\` skill'i yazdırır, \`npx e2e guide <topic>\` bir konuyu yazdırır) ve aşağıdaki her adımda onu izle.
+3. Hedefi bu uygulamaya yönelt. Web uygulamasında URL'sini ve geliştirme sunucusunu başlatan komutu ayarla. iOS ya da Android uygulamasında @e2e-dev/web yerine @e2e-dev/mobile kullan ve örnek testi mobil motora göre yeniden yaz.
+4. Ajan adımları için hangi modeli kullanacağımı bana sor: ChatGPT, GitHub Copilot, OpenCode Console ya da SuperGrok aboneliği, bir API anahtarı ya da yerel bir model. Modeli kendi sağlayıcı paketiyle yapılandır. Giriş gerekiyorsa bana \`npx e2e login\` komutunu ver ve onaylamamı bekle.
+5. Bağımlılıkları kur, örnek testi çalıştır ve geçene kadar kurulum hatalarını düzelt.
+6. Bu uygulamadaki en önemli kullanıcı akışı için bir test yaz, çalıştır ve geçene kadar üzerinde çalış.`;
+
+<VideoCard
+  id="4_9z6QWShLc"
+  title="4 dakikada ajan tabanlı e2e'ye başlangıç"
+  subtitle="Bu videoda Kacper, basit bir Next.js uygulamasını sıfırdan çalışan bir ajan tabanlı test paketine götürüyor."
+/>
+
+## Kodlama ajanınla kur
+
+Bu prompt'u Claude Code, Codex, Cursor ya da başka bir kodlama ajanına,
+uygulamanın dizininde yapıştır:
+
+<SetupPrompt>
+
+<Prompt description={setupPrompt} children={setupPrompt} actions={["copy", "cursor"]} />
+
+</SetupPrompt>
+
+Ajan [e2e skill'ini](/coding-agents) kurar; böylece "ödeme için bir test ekle"
+gibi sonraki prompt'lar ek kurulum gerektirmez.
+
+<Note>
+Web testleri için Node.js 24.8 ya da üstünü (Node.js 22'de 22.22.3 ya da üstünü) veya [Bun](/reference/cli#bun) 1.4.3 ya da üstünü kullan. Windows'ta WSL içinde çalıştır. Mobil testler ayrıca iOS simülatör
+runtime'ı olan Xcode'u ya da emülatörlü Android SDK'yı gerektirir.
+</Note>
+
+## Elle kur
+
+### İlk testini çalıştır
+
+<Steps>
+  <Step title="Test projesini oluştur">
+  Uygulamanın dizininde:
+
+  <CodeGroup>
+  ```bash npm
+  npx e2e init
+  ```
+
+  ```bash pnpm
+  pnpm dlx e2e init
+  ```
+
+  ```bash bun
+  bunx e2e init
+  ```
+  </CodeGroup>
+
+  **Web** ya da **Mobile** seç, sonra bir abonelik, bir model sağlayıcı ya da
+  yapay zekasız testler için **Skip for now** seç. Kurulum sihirbazı bir
+  yapılandırma ve örnek test yazar, bağımlılıkları ekler ve kodlama ajanını
+  da kurmayı önerir. Var olan dosyalara dokunmaz.
+
+  <Tabs>
+    <Tab title="Web">
+    Uygulamanın geliştirme sunucusunu `http://localhost:3000` adresinde başlat
+    ya da adresi `e2e.config.ts` içinde ayarla. [e2e'nin başlatmasını da
+    sağlayabilirsin](/web#starting-your-app).
+
+    <Accordion title="Örnek web yapılandırması ve testi">
+    Bu yapılandırma Vercel AI Gateway kullanır. Sihirbaz seçtiğin sağlayıcıyı yapılandırır.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+} satisfies E2EConfig;
+```
+
+```ts title="tests/example.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('app opens', async ({ app, browser }) => {
+  await app.open('/');
+  await expect(browser.locator('body')).toBeVisible();
+});
+```
+    </Accordion>
+    </Tab>
+    <Tab title="Mobile">
+    Kurulumunu kontrol etmek için `npx e2e doctor` çalıştır. Sihirbaz macOS'ta
+    iOS'u, diğer sistemlerde Android'i seçer. Örnek test Ayarlar uygulamasını açar.
+
+    <Accordion title="Örnek iOS yapılandırması ve testi">
+    Bu yapılandırma Vercel AI Gateway kullanır. Android için sihirbaz
+    `platform: 'android'` ve `app: { bundleId: 'com.android.settings' }` ayarlar.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { gateway } from 'ai';
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [{ name: 'ios', engine: mobile({ platform: 'ios' }), app: { bundleId: 'Settings' } }],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+```ts title="tests/example.e2e.ts"
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('Settings opens', async ({ app, screen }) => {
+  await app.open();
+  await expect(screen.getByRole('button', 'General')).toBeVisible();
+});
+```
+    </Accordion>
+
+    Kendi uygulamanı kullanmak için [Mobil](/mobile) sayfasına bak.
+    </Tab>
+  </Tabs>
+  </Step>
+  <Step title="Örneği çalıştır">
+  <CodeGroup>
+  ```bash npm
+  npx e2e run
+  ```
+
+  ```bash pnpm
+  pnpm exec e2e run
+  ```
+
+  ```bash bun
+  bunx e2e run
+  ```
+  </CodeGroup>
+
+  e2e bir tarayıcı indirir (ya da simülatörünü/emülatörünü açar), uygulamanın
+  açıldığını kontrol eder ve sonucu yazdırır. Örnek model çağırmadığı için
+  henüz bir girişe ya da API anahtarına ihtiyacın yok.
+  </Step>
+</Steps>
+
+<Video>
+  <video src="/images/init.mp4" aria-label="npx e2e init bir motor, bir model gateway'i ve kodlama ajanı kurulumu sorar, sonra yazacağı dosyaları listeler." muted loop playsInline controls />
+
+  `npx e2e init` birkaç soru sorar, sonra hiçbir şey yazmadan önce tüm değişiklikleri gösterir.
+</Video>
+
+### Abonelik ya da API anahtarı kullan
+
+<Tabs>
+  <Tab title="Abonelik">
+  | Plan | Nasıl bağlanılır |
+  | --- | --- |
+  | ChatGPT Plus ya da Pro | `npx e2e login openai` |
+  | GitHub Copilot | `npx e2e login github-copilot` |
+  | OpenCode Console (OpenCode Zen ve OpenCode Go) | `npx e2e login opencode-console` |
+  | SuperGrok ya da X Premium+ | `npx e2e login spacexsi` |
+  | Claude Max ya da Team (Claude Code) | Planın aylık API kredilerinden alınan API anahtarı. Bkz. [Claude Max ya da Team](/subscriptions#claude-max-or-team). |
+
+  Copilot, varsa GitHub CLI girişini kullanır. Bkz.
+  [Abonelikler](/subscriptions).
+  </Tab>
+  <Tab title="API anahtarı">
+  Sağlayıcını seç. Paketini kur ve okuduğu değişkenleri (varsa), e2e'yi
+  çalıştırdığın terminalde ayarla.
+
+  <ModelProvider show="select" />
+
+  <ModelProvider show="install" />
+
+  <ModelProvider show="env" />
+
+  Sihirbaz; Vercel AI Gateway, OpenRouter, OpenAI uyumlu uç noktalar ve `e2e`
+  0.27.0'dan itibaren [Claude Code ve Codex](/subscriptions#use-your-coding-agent)
+  için yapılandırmayı yazar. Başka bir sağlayıcı için `e2e.config.ts` içindeki
+  model import'unu ve `model` değerini değiştir; `agent`'ı `agents.default`
+  olarak kullan:
+
+  <ModelProvider show="model" />
+
+  Yerel modeller ve diğer seçenekler için [Modeller](/models) sayfasına bak.
+  </Tab>
+</Tabs>
+
+### Ajan adımı ekle
+
+`agent.act`'e tek bir [hedefe](/core-concepts#goals) giden adımları ver, sonra
+sonucu kontrol et. Örneği uygulamandaki bir akışa uyarla:
+
+<Tabs>
+  <Tab title="Web">
+```ts title="tests/agent.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('a visitor signs up for a trial', async ({ app, agent, screen }) => {
+  await app.open('/');
+
+  await agent.act('sign up for a free trial as {name} with email {email}', {
+    params: { name: 'Ada Lovelace', email: 'ada@example.test' },
+  });
+
+  await agent.assert('the welcome screen greets Ada by name');
+  await expect(screen.getByRole('status')).toContainText('trial');
+});
+```
+  </Tab>
+  <Tab title="Mobile (iOS)">
+```ts title="tests/agent.e2e.ts"
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('the agent opens General', async ({ agent, app, device }) => {
+  await app.open();
+  await agent.act('open {section} settings', { params: { section: 'General' } });
+
+  await agent.assert('the General settings screen is showing');
+  await expect(device.locator('role=navigation-bar id=General')).toBeVisible();
+});
+```
+
+  `app.open()` uygulamayı sıfırdan başlatır; böylece her test, öncekinin
+  kaldığı yerden değil temiz bir durumdan başlar. `device.locator`
+  [agent-device selector'larını](/mobile#the-device-fixture) kabul eder.
+  </Tab>
+</Tabs>
+
+`params`, hedefteki yer tutucuları doldurur, `agent.assert` ekranı modelle
+kontrol eder, `expect` ise kesin bir değeri kontrol eder.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/agent.e2e.ts
+```
+
+```bash pnpm
+pnpm exec e2e run tests/agent.e2e.ts
+```
+
+```bash bun
+bunx e2e run tests/agent.e2e.ts
+```
+</CodeGroup>
+
+Sihirbazda **Skip for now** seçtiysen önce [bir model ekle](/models).
+Bir web testini izlemek için `--headed`, önbelleğe alınmış eylemleri yeniden
+oynatmak yerine modeli çağırmak için `--no-cache` ver.
+
+### Projeyi yapılandır
+
+`e2e.config.ts` proje ayarlarını tutar. Çoğu proje `init` sonrasında şunları
+değiştirir:
+
+| Amaç | Ayar |
+| --- | --- |
+| uygulamana yönelmek | [`app.url`](/reference/config#the-app-under-test), mobilde `app.bundleId` |
+| uygulamayı çalıştırmayla birlikte başlatmak | [`app.command`](/web#starting-your-app) |
+| bir model kullanmak | [`agents.default.model`](/models) |
+| birkaç tarayıcıyı ya da cihazı test etmek | her biri için bir [`targets`](/reference/config#targets) girdisi |
+
+[Yapılandırma başvurusu](/reference/config); zaman aşımları, yeniden denemeler,
+worker'lar, kayıt ve reporter'lar gibi tüm anahtarları listeler.
+
+<Accordion title="Yaygın seçeneklerle örnek yapılandırma">
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const app = {
+  url: process.env.APP_URL ?? 'http://localhost:3000',
+  command: { executable: 'npm', args: ['run', 'dev'], reuseExisting: true },
+};
+
+export default {
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast') } },
+  targets: [
+    { name: 'chromium', engine: web({ viewport: { width: 1440, height: 900 } }), app },
+    { name: 'firefox', engine: web({ browser: 'firefox' }), app },
+  ],
+  timeout: 180_000,
+  workers: 4,
+  reporters: ['list', 'junit'],
+  video: 'retain-on-failure',
+} satisfies E2EConfig;
+```
+
+`--target firefox` tek bir target'ı çalıştırır. Aynı `command`'ı paylaşan
+target'lar tek bir sunucu sürecini paylaşır.
+</Accordion>
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Temel kavramlar" icon="pen-to-square" href="/core-concepts">
+    Hedefler, doğrulamalar ve locator'lar.
+  </Card>
+  <Card title="Kimlik doğrulama" icon="key" href="/authentication">
+    Bir uygulama girişini yeniden kullan ve parolaları model girdisinden uzak tut.
+  </Card>
+  <Card title="Hata ayıklama" icon="bug" href="/debugging">
+    Hataları, ekran görüntülerini ve izleri oku.
+  </Card>
+  <Card title="Sürekli entegrasyon" icon="code-branch" href="/ci">
+    Testlerini GitHub Actions, Expo Workflows, Bitrise ya da Codemagic üzerinde çalıştır.
+  </Card>
+</CardGroup>

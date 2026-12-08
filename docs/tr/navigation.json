@@ -1,0 +1,26 @@
+{
+  "tabs": {
+    "Documentation": "Dokümantasyon",
+    "Reference": "Başvuru",
+    "Examples": "Örnekler"
+  },
+  "groups": {
+    "Get started": "Başlangıç",
+    "Platforms": "Platformlar",
+    "Frameworks": "Framework'ler",
+    "Features": "Özellikler",
+    "Models and agents": "Modeller ve ajanlar",
+    "Run in CI": "CI'da çalıştırma",
+    "Integrations": "Entegrasyonlar",
+    "Extend": "Genişletme",
+    "Engines": "Motorlar",
+    "Guides": "Rehberler",
+    "Migrate": "Geçiş",
+    "Test API": "Test API'si",
+    "Project": "Proje",
+    "Browsers and devices": "Tarayıcılar ve cihazlar",
+    "Email": "E-posta",
+    "Digital twins": "Dijital ikizler",
+    "Ecosystem": "Ekosistem"
+  }
+}

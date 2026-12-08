@@ -1,0 +1,316 @@
+---
+title: Sürekli entegrasyon
+sidebarTitle: CI kurulumu
+description: "e2e testlerini GitHub Actions, Vercel, GitLab CI/CD, Expo Workflows, Bitrise, Codemagic, Norrix ya da Node çalıştıran herhangi bir CI servisinde, raporlama ve shard'lamayla çalıştır."
+"og:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+"twitter:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+keywords: [CI, continuous integration, pipeline, sharding]
+---
+
+e2e, Node 24.8+ (Node 22'de 22.22.3+) ya da web testleri için
+[Bun](/reference/cli#bun) 1.4.3+ çalıştıran her CI sağlayıcısında çalışır. Tipik
+bir job bağımlılıkları kurar, uygulamayı ya da cihazı başlatır, `e2e run`
+çalıştırır ve `.e2e/` dizinini yükler.
+
+## CI servisini seç
+
+<CardGroup cols={2}>
+  <Card title="GitHub Actions" icon="/images/integrations/github-actions.svg" href="/ci/github-actions">
+    Web ve mobil workflow'ları. Sonuçları pull request yorumu olarak paylaş.
+  </Card>
+  <Card title="Vercel Previews" icon="/images/integrations/vercel.svg" href="/ci/vercel-previews">
+    Her dağıtımı test et ve testler geçene kadar production sürümlerini beklet.
+  </Card>
+  <Card title="GitLab CI/CD" icon="/images/integrations/gitlab.svg" href="/ci/gitlab">
+    Web ve mobil job'ları. Sonuçları merge request içinde göster.
+  </Card>
+  <Card title="Expo Workflows" icon="/images/integrations/expo.svg" href="/ci/eas-workflows">
+    Expo uygulamasını Expo Build ile derle, sonra üzerinde iOS ve Android testlerini çalıştır.
+  </Card>
+  <Card title="Bitrise" icon="/images/integrations/bitrise.svg" href="/ci/bitrise">
+    Simülatör ve emülatör adımlarıyla iOS ve Android workflow'ları.
+  </Card>
+  <Card title="Codemagic" icon="/images/integrations/codemagic.svg" href="/ci/codemagic">
+    Mac mini ve Linux makinelerinde iOS ve Android workflow'ları.
+  </Card>
+  <Card title="Norrix" icon="/images/integrations/norrix.png" href="/ci/norrix">
+    Bir NativeScript uygulamasını Norrix ile derle, sonra test paketini bir Norrix simülatöründe ya da emülatöründe çalıştır.
+  </Card>
+</CardGroup>
+
+Başka bir CI servisi için [GitHub Actions](/ci/github-actions) workflow'unu
+kopyala. Barındırılan bir servisten tarayıcı ya da cihaz kiralamak için bkz.
+[Entegrasyonlar](/integrations).
+
+## Raporları yükle
+
+Testler başarısız olsa bile bir job'un sonunda `.e2e/` dizinini her zaman yükle:
+
+| Yol | İçindekiler |
+| --- | --- |
+| `report.json` | Çalıştırmanın tam JSON raporu |
+| `junit.xml` | JUnit XML (`--reporter list,junit` ile); filtrelenen testleri atlanmış olarak ve başlatma hatalarını da içerir |
+| `results/` | İz sayfaları, ekran görüntüleri, ekran dökümleri ve videolar (`--video` ile) |
+
+CI sağlayıcının test raporu görünümünü `.e2e/junit.xml` dosyasına yönelt.
+GitLab'da `junit.xml`, hata ekran görüntülerini satır içinde otomatik olarak
+bağlar. `.e2e/` dizinini [`output`](/reference/config#output) seçeneğiyle
+taşıyabilirsin.
+
+## Model kimlik bilgileri
+
+Sağlayıcının beklediği API anahtarını geç, örneğin `AI_GATEWAY_API_KEY` (bkz.
+[Modeller](/models)). Yalnızca locator kullanan test paketleri hiçbir model
+anahtarına ihtiyaç duymaz.
+
+<Warning>
+API anahtarı olan her job, bu anahtarı test kodunun, yapılandırmanın ve
+bağımlılıkların erişimine açar. Gizli bilgileri yalnızca güvendiğin branch'lere
+ver. Güvenilmeyen pull request kodunu gizli bilgi ve yazma token'ı olmadan
+çalıştır. Bkz. [Güvenlik](/security).
+</Warning>
+
+Anahtarları CI secret'larında sakla ve sağlayıcın destekliyorsa harcama limitleri
+koy. GitHub Actions, fork pull request'lerinden secret'ları otomatik olarak
+esirger.
+
+## CI neyi değiştirir
+
+`CI` ortam değişkeni boş, `0` ya da `false` dışında herhangi bir şeye ayarlıysa
+CI modu açılır. CI davranışını yerelde denemek için `CI=1 npx e2e run`
+çalıştır.
+
+e2e varsayılan olarak tek worker kullanır, başarısız testleri bir kez yeniden
+dener ve önbelleği yazmadan yalnızca okur. CI ayrıca odaklanmış testleri
+(`.only`) reddeder ve `command.reuseExisting` seçeneğini yok sayar. Ayrıntılar
+için bkz. [CI varsayılanları](/reference/config#ci).
+
+Worker ve yeniden deneme varsayılanlarını değiştirmek için parametre kullan:
+
+<CodeGroup>
+```bash npm
+npx e2e run --workers 4 --retries 0
+```
+
+```bash pnpm
+pnpm exec e2e run --workers 4 --retries 0
+```
+
+```bash bun
+bunx e2e run --workers 4 --retries 0
+```
+</CodeGroup>
+
+CI'dan hiç [telemetri](/telemetry#in-ci) göndermemek için job'un `env`
+bölümüne `E2E_TELEMETRY_DISABLED: '1'` ekle.
+
+## Mobil job'lar
+
+[Barındırılan bir cihaz servisi](/mobile#hosted-devices) olmadan her platformun
+kendi makinesi, derlemesi ve cihazı gerekir:
+
+| | iOS | Android |
+| --- | --- | --- |
+| Makine | Xcode ve bir simülatör runtime'ı olan macOS | KVM'li (iç içe sanallaştırma) Linux |
+| Derleme | Release simülatör `.app`, imzasız | Release `.apk` |
+| Cihaz | Açılmış bir simülatör | Açılmış bir emülatör |
+
+Her iki platformda da Release derlemesi al. Bir React Native ya da Expo debug
+derlemesi JavaScript'ini Metro'dan yükler; bu job'lar Metro'yu başlatmadığı için
+uygulama bir hata ekranında açılır. Örnekler, repoda `ios/` ve `android/`
+dizinleri olan bir React Native projesi kullanır. Bunlar olmayan bir Expo
+projesinde önce `npx expo prebuild` çalıştır.
+
+Derlemeyi kur, sonra test paketini çalıştır:
+
+<CodeGroup>
+```bash npm
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+npx e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+npx e2e run --target android --reporter list,junit
+```
+
+```bash pnpm
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+pnpm exec e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+pnpm exec e2e run --target android --reporter list,junit
+```
+
+```bash bun
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+bunx e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+bunx e2e run --target android --reporter list,junit
+```
+</CodeGroup>
+
+Komutlar, `ios` ve `android` adlı iki target olduğunu varsayar; her biri
+uygulamanın `bundleId` değerine sahip bir `mobile()` motorudur. Bkz.
+[Uygulamanı göster](/mobile#point-at-your-app). Derlemeyi test paketinin
+kurmasını istiyorsan `app.appPath` ayarla ve `device.installApp()` çağır.
+
+Bu kurallar her serviste geçerlidir:
+
+- **Her platform için bir job.** `--target ios` komutunu bir Mac'te,
+  `--target android` komutunu KVM'li bir Linux'ta çalıştır. Barındırılan
+  Mac'ler Apple Silicon kullanır ve iç içe sanallaştırma yapamaz; bu yüzden
+  Android emülatörü onlarda başlamaz.
+- **Cihazı kendi adımında aç.** Açılmış bir cihaz yoksa motor, agent-device'tan
+  bir cihaz açmasını ister; ancak yeni bir Linux runner'da emülatör imajı
+  bulunmaz. Ayrı bir adım, açılış hatasını test hatasından da ayırır.
+- **iOS runtime'ını sabitle.** Ada göre seçilen bir simülatör (`iPhone 17`),
+  imajın varsayılan iOS sürümüyle çalışır ve erişilebilirlik ağacı iOS sürümleri
+  arasında değişir. Runner imajı güncellenince, kodunda hiçbir değişiklik
+  olmadan bir locator doğrulaması başarısız olabilir. Örnekler, adı verilmiş bir
+  runtime'da simülatör oluşturur ve onu UDID ile açar. `iOS-26-5` yerine imajda
+  bulunan bir runtime yaz (`xcrun simctl list runtimes`).
+- **`~/.agent-device/apple-runner/derived` dizinini önbelleğe al.**
+  agent-device, XCUITest runner'ını bir simülatörü ilk sürdüğünde burada derler.
+  Tüm `~/.agent-device` dizinini önbelleğe alma. Geri kalanı son daemon'un
+  durumudur ve geri yüklenen bir kopya, sonraki çalıştırmayı
+  `Failed to communicate with daemon` hatasıyla durdurabilir.
+- **Yerel kayıtları yeniden oynat.** Yeniden oynatma önbelleği anahtarı cihazı
+  değil uygulamayı içerir; bu yüzden senin simülatöründe kaydedilen bir adım,
+  CI'daki simülatörde de yeniden oynatılır.
+  [Yeniden oynatma önbelleğini commit'le](/cache#commit-the-replay-cache).
+
+## Pull request'leri kapıdan geçir
+
+Sıfırdan farklı her çıkış, başarısız ajan adımları dahil job'u başarısız yapar.
+Hatalarda birleştirmeyi engellemek için e2e job'unu zorunlu kontrol yap; yalnızca
+bir rapor dosyasından başarısız testleri saymaya güvenme, çünkü bu yöntem
+çalıştırma düzeyindeki hataları kaçırır. Çıkış kodları için bkz.
+[Hatalar](/reference/errors#exit-codes).
+
+PR kontrollerini hızlı ve öngörülebilir tutmak için:
+
+- Her `agent.act`'e tek bir [hedefe](/core-concepts#goals) giden adımları ver;
+  ardından bir locator doğrulaması ya da `agent.assert` ekle.
+- [Yeniden oynatma önbelleğini commit'le](/cache#commit-the-replay-cache); böylece
+  kaydedilmiş `agent.act` adımları hiç model çağrısı yapmadan yeniden oynatılır.
+  (Önbellek ıskalamaları, ajana devretmeler ve ajan kararları yine modeli çağırır.)
+- Kararsız testlere dikkat et: e2e, yalnızca yeniden denemede geçen her testi
+  kararsız (flaky) olarak işaretler.
+- Bozuk bir dağıtımda kalan her test için model çağrısı harcamak yerine erken
+  çıkmak için `--max-failures <n>` kullan.
+- Test yürütme süresine üst sınır koymak için `--max-duration <ms>` kullan
+  (zamanlayıcı testler başlayınca başlar, uygulamanın açılışı hariçtir).
+
+## Yalnızca etkilenen testleri çalıştır
+
+Pull request'lerde `--changed-since` ver; böylece bir [test filtresi](/filters),
+diff'in etkileme ihtimali düşük testleri atlar ve en riskli dosyaları ilk çalıştırır.
+Parametre olmadan (örneğin `main` üzerinde) tüm test paketi çalışır. Bkz.
+[Karar filtresini ekle](/filters#add-the-decision-filter).
+
+## Süre geçmişini önbelleğe al
+
+Birden çok worker ile çalışırken `e2e run`, en yavaş test dosyalarını önce
+başlatmak için `<output>/timings.json` dosyasını (varsayılan olarak
+`.e2e/timings.json`) kullanır. Yeni checkout'larda da bu hızlanma sürsün diye bu
+dosyayı CI önbelleğinde kaydet ve geri yükle. Bir örnek için bkz.
+[GitHub Actions](/ci/github-actions#cache-the-timings-history).
+
+- Dosya yalnızca tavsiye niteliğindedir: eksik ya da geçersiz bir dosya test
+  sonuçlarını hiçbir zaman etkilemez.
+- Kısmi çalıştırmalar (`--grep`, `--last-failed`), tam çalıştırmadıkları
+  dosyaların sürelerinin üzerine yazmaz.
+- Önbelleği branch'e göre anahtarla ve geri dönüş olarak `main` kullan
+  ([shard'lama](#sharding) kullanıyorsan shard dizinini de anahtara ekle).
+- CI'ın varsayılanının `workers: 1` olduğunu unutma; paralel çalıştırmak için
+  `workers` ayarla ya da `--workers` geç.
+
+## Shard'lama
+
+Bir test paketini paralel CI job'larına bölmek için `--shard <index/total>` geç.
+Her makine paketi deterministik olarak dilimler. Bir shard sıfır teste kalabiliyorsa
+(örneğin matris, test paketinden geniş olduğunda) `--pass-with-no-tests` ekle.
+Dilimleme ayrıntıları için bkz. [CLI başvurusu](/reference/cli#flags).
+
+GitHub Actions'ta bir matris her shard için bir job çalıştırır:
+
+```yaml
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      # ...
+      - run: npx e2e run --shard ${{ matrix.shard }}/3 --pass-with-no-tests --output .e2e/shard-${{ matrix.shard }}
+```
+
+Bir shard'ın hatalarını yüklemeden önce yeniden çalıştırmak için o shard'ın
+özgün `--output` değeriyle `e2e run --last-failed` çalıştır. `--shard` parametresini
+verme; böylece yeniden çalıştırma, o shard'dan zaten seçilmiş hataları kullanır.
+
+Matris için tek bir rapor yayımlamak üzere son bir job kullan:
+
+1. Her shard'ın çıktı dizinini `if: always()` ile yükle. `report.json`, varsa
+   `report-with-reruns.json` ve `results/` dosyalarını ekle.
+2. Birleştirme job'una `needs: e2e` ve `if: always()` ver. Aynı revizyonu checkout
+   et, projeyi kur ve bu workflow çalıştırmasının ve denemesinin artifact'lerini
+   `.e2e/shard-1`, `.e2e/shard-2` ve `.e2e/shard-3` gibi ayrı dizinlere indir.
+3. Bu dizinlerde [`e2e merge-reports`](/reference/cli#e2e-merge-reports) çalıştır.
+   Boş olanlar dahil her shard bulunmalıdır. İz bağlantılarının çalışmaya devam
+   etmesi için birleştirilmiş dizinin tamamını `if: always()` ile yükle.
+
+<CodeGroup>
+```bash npm
+npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash pnpm
+pnpm exec e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash bun
+bunx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+</CodeGroup>
+
+`github()` gibi PR yayımlayıcılarını yalnızca birleştirme job'unda, örneğin orada
+ayrı bir `--config` vererek yapılandır. Bu job'a yayımlayıcının izinlerini ver.
+Birleştirme yapılandırmasını bir alt dizinde tutuyorsan raporu o dizinin dışına
+koymak için mutlak bir `--output` yolu ver. Tüm matristeki hataları yeniden
+çalıştırmak için birleştirilmiş dizini indir ve çalıştırma komutuna o dizinin
+yoluyla `--last-failed --output` ver.
+
+## Hataları yeniden çalıştırma
+
+`--last-failed`, yalnızca önceki çalıştırmada başarısız olan testleri yeniden
+çalıştırır (`.e2e/report.json` dosyasından okunur). Bunu aynı CI adımında
+zincirleyebilirsin:
+
+```yaml
+      - run: npx e2e run || npx e2e run --last-failed
+```
+
+Yeniden çalıştırma özgün artifact'leri korur, kendi artifact'lerini `rerun-<n>/`
+altına kaydeder ve `report.json` yanına birleşik bir `report-with-reruns.json`
+yazar. Yeniden denemeyi ayrı bir CI job'unda çalıştırıyorsan önceki job'un
+`report.json` dosyasını (tam geçmişi istiyorsan `report-with-reruns.json` ve
+`results/` dosyalarını da) indir.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Pull request yorumları" icon="code-pull-request" href="/github">
+    Her çalıştırma için bir yorum; yeniden çalıştırmada yerinde düzenlenir.
+  </Card>
+  <Card title="CLI başvurusu" icon="terminal" href="/reference/cli">
+    Parametreler, reporter'lar ve tüm çıkış kodları.
+  </Card>
+</CardGroup>

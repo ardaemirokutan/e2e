@@ -1,0 +1,350 @@
+---
+title: Web
+description: "@e2e-dev/web ile bir web uygulamasını Chromium, Firefox ya da WebKit'te, URL'ne ya da çalıştırıcının başlattığı bir geliştirme sunucusuna yönelterek, farklı viewport boyutlarında test et."
+"og:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
+"twitter:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
+keywords: [browser, Chromium, Firefox, WebKit, Safari]
+---
+
+`@e2e-dev/web`, testleri uygulamanın URL'sine karşı bir tarayıcıda çalıştırır.
+[Route'lar](/reference/web#route), [cookie'ler](/reference/web#setcookies),
+[dialog'lar](/reference/web#ondialog) ve
+[indirmeler](/reference/web#waitfordownload) için
+[web motoru başvurusuna](/reference/web) bak.
+
+## Uygulamanı başlat
+
+Uygulamanın URL'sini target'ın `app` alanında ayarla. `app.open('/path')` bu
+URL'ye göre çözülür:
+
+```ts title="Target fragment"
+engine: web(),
+app: { url: process.env.APP_URL ?? 'http://localhost:3000' },
+```
+
+Şeması olmayan bir URL HTTPS kullanır; loopback bir host için HTTP kullanır. Düz
+HTTP yalnızca loopback bir host'ta çalışır. Bir `file:` URL'si, sunucu olmadan
+[diskten tek bir dosyayı](/reference/config#a-file-as-the-app) açar.
+
+### Çalıştırıcı başlatsın
+
+`app.command` ekle; e2e geliştirme sunucunu başlatır, `app.url` yanıt verene
+kadar bekler ve çalıştırma bitince (hata ya da Ctrl-C olsa bile) kapatır:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{
+    engine: web(),
+    app: {
+      url: process.env.APP_URL ?? 'http://localhost:3000',
+      command: {
+        executable: 'npm',
+        args: ['run', 'dev'],
+        reuseExisting: true,
+        log: '.e2e/logs/app.log',
+      },
+    },
+  }],
+} satisfies E2EConfig;
+```
+
+```text
+ ✓ target "web" command at http://localhost:3000/ ready 1.20s
+```
+
+| Seçenek | Amaç |
+| --- | --- |
+| `reuseExisting: true` | Sabit bir port'taki sunucuyu, örneğin bir [MCP oturumunun](/reference/mcp#running-tests-beside-a-session) başlattığını yeniden kullanır. CI'da e2e bu seçeneği yok sayar ve hazır olma URL'si zaten yanıt veriyorsa başarısız olur. Birden çok checkout için [port'u çalıştırıcının seçmesine izin ver](#let-the-runner-pick-the-port). |
+| `log` | stdout ve stderr çıktısını projeye göreli bir dosyaya kaydeder. Başlatma zaman aşımında ya da beklenmedik çıkışta e2e, son çıktıyı sınırlı maskelemeyle alıntılar. Kaydedilen dosya maskelenmemiştir. |
+| `env` | Değişkenleri uygulamaya geçirir ya da bunları [servislerini](/services) okuyan bir fonksiyondan döndürür. |
+| `inheritEnv` | e2e, host ortamının tamamını geçirmez. Ayarlı değişkenleri ada ya da önek ile kopyala: `['DATABASE_URL', 'STRIPE_*']`. `env` önceliklidir. |
+| `startupTimeout` | Yavaş bir uygulamanın yanıt vermesi için e2e'nin bekleme süresini artırır. |
+| `app.readyUrl` | `app.url` yerine bir sağlık uç noktasını yoklamak için `command` yanına koy. |
+
+Yürütme kuralları, varsayılan ortam ve zaman aşımları, log alıntılarının neleri
+içerip neleri maskelediği için [command başvurusuna](/reference/config#command) bak.
+
+<Note>
+Uygulamadan önce bir veritabanı, bir API mock'u ya da başka bir bağımlılık
+başlatmak için onu bir [servis](/services) olarak ekle.
+</Note>
+
+### Port'u çalıştırıcı seçsin
+
+Port çakışması olmadan birden çok checkout çalıştırmak için `0` port'unu kullan.
+e2e boş bir port seçer ve `args` ile `env` içindeki `{port}` ifadesini onunla
+değiştirir:
+
+```ts title="Target fragment"
+engine: web(),
+app: {
+  url: 'http://127.0.0.1:0',
+  command: { executable: 'pnpm', args: ['dev', '--port', '{port}'], env: { PORT: '{port}' } },
+},
+```
+
+- Komutun bağlandığı adres olan `127.0.0.1` ya da `[::1]` yaz.
+  `localhost:0` reddedilir.
+- Testler, gerçek port'u içeren URL'yi `app.baseUrl` üzerinden okur.
+- Port değiştiğinde önbellek girdileri geçerli kalır.
+- `reuseExisting`, `0` port'uyla çalışmaz.
+- Bir Next.js geliştirme sunucusunun, host için bir `allowedDevOrigins` girdisine
+  ihtiyacı vardır. Bkz.
+  [Next.js](/frameworks/nextjs#fix-next-js-problems).
+
+Bkz. [boş port'lar](/reference/config#free-ports).
+
+## Korumalı önizlemeler
+
+Korumalı bir önizlemeyi açmak ya da bir tünelin uyarı sayfasını atlamak için
+`headers` kullan. Örneğin bir Vercel önizlemesi koruma atlatma header'ı alır:
+
+```ts title="Target fragment"
+engine: web({
+  headers: {
+    'x-vercel-protection-bypass': process.env.VERCEL_AUTOMATION_BYPASS_SECRET ?? '',
+  },
+}),
+app: {
+  url: process.env.PREVIEW_URL ?? 'http://localhost:3000',
+  identity: 'storefront',
+},
+```
+
+Tarayıcı `headers` değerlerini yalnızca `app.url` origin'inden başlayan isteklere
+gönderir ve her origin'e yapılan yönlendirmelerde de korur. Aynı kapının
+arkasındaki bir API host'u gibi başka bir origin'i de eklemek için onu
+`credentialOrigins` içinde listele (bkz.
+[istek kimlik bilgileri](/reference/security#request-credentials)). ngrok için
+`'ngrok-skip-browser-warning': '1'` kullan. `app.identity` ayarlamak, önizleme
+URL'leri değiştiğinde yeniden oynatma önbelleği anahtarlarını sabit tutar.
+
+<Note>
+`headers` ayarlamak tarayıcının HTTP önbelleğini devre dışı bırakır ve service
+worker'ları engeller.
+</Note>
+
+HTTP basic auth için `basicAuth` kullan. `app.url`'den ve `credentialOrigins`
+içindeki her origin'den gelen bir `401` yanıtını karşılar (WebKit'te, bunlardan
+biri varsayılan bir port ya da IPv6 host kullanıyorsa her origin'den). Parolayı
+`secrets` altında tanımla ve `secrets.get(name)` ile geç; böylece e2e onu
+raporlardan, loglardan ve model girdisinden uzak tutar:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { secrets } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [
+    {
+      engine: web({
+        basicAuth: { username: 'preview', password: secrets.get('previewPassword') },
+      }),
+      app: { url: 'https://staging.example.com' },
+    },
+  ],
+  secrets: { previewPassword: () => process.env.PREVIEW_PASSWORD ?? '' },
+} satisfies E2EConfig;
+```
+
+Düz metin parolalar da çalışır, ancak yalnızca `secrets.get()` ile verilen
+parolalar maskelenir.
+
+## Viewport'lar
+
+Bir test paketini belirli bir boyutta çalıştırmak için target'a bir viewport ver
+ya da test sırasında `browser.setViewport()` çağır. Ajan, boyutu
+[`resize_viewport`](/reference/agent#action-tools) aracıyla değiştirir.
+
+### Target başına tek boyut
+
+`viewport`, her denemenin başlangıç boyutunu piksel olarak ayarlar. Varsayılan
+1280 x 720'dir. Her boyut için bir target ekle:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+const app = { url: 'http://localhost:3000' };
+
+export default {
+  targets: [
+    { name: 'desktop', engine: web(), app },
+    { name: 'tablet', engine: web({ viewport: { width: 820, height: 1180 } }), app },
+    { name: 'phone', engine: web({ browser: 'webkit', viewport: { width: 390, height: 844 } }), app },
+  ],
+} satisfies E2EConfig;
+```
+
+Testin [`targets`](#scoping-a-test-to-one-size) seçeneği bazılarını adlandırmıyorsa
+her test her target'ta çalışır ve target adı başına ayrı bir sonuç üretir. Her
+yeniden deneme, target'ın boyutuyla başlar.
+
+- Tek bir boyutu `npx e2e run --target phone` ile çalıştır. Test-target
+  çiftlerini `npx e2e list` ile listele.
+- Aynı `app.command` tanımını yapan target'lar tek bir geliştirme sunucusunu
+  paylaşır.
+- Bir cihaz target'ı da aynı listede durabilir. Bkz.
+  [Mobil motor başvurusu](/reference/mobile).
+
+### Yüksek yoğunluklu ekranlar
+
+`deviceScaleFactor`, kaç cihaz pikselinin bir CSS pikselini çizeceğini belirler.
+2 olduğunda sayfa bir Retina ekrandaki gibi render edilir ve kaydedilen ekran
+görüntüleri, viewport'un her kenarının iki katı boyutunda olur:
+
+```ts title="Target fragment"
+{ name: 'retina', engine: web({ deviceScaleFactor: 2 }), app }
+```
+
+Bu çarpan, modelin okuduğu görüntüyü ya da `toHaveScreenshot` ile
+karşılaştırılan görüntüyü değiştirmez.
+
+### Pencereyi doldur
+
+`viewport: null` bir boyut belirlemez; sayfa tarayıcı penceresini doldurur ve
+ajan, ekran görüntüleri ve videolar bu boyutu kullanır. Bunu headed bir
+çalıştırmada ya da canlı görünümü 1280 x 720'lik bir sayfayı köşede
+gösterecek olan barındırılan bir tarayıcıda kullan:
+
+```ts title="Target fragment"
+{ name: 'window', engine: web({ viewport: null }), app }
+```
+
+Yerel bir headed başlatma küçük bir pencere açar. Barındırılan bir tarayıcı,
+servisten istediğin pencere boyutunu kullanır. `browser.setViewport` yine de
+çalışır.
+
+### Test sırasında yeniden boyutlandır
+
+`browser.setViewport`, denemenin geri kalanı için sayfayı yeniden boyutlandırır;
+`app.restart()` ve `app.clearState()` sonrasında da geçerlidir. Tek bir test bir
+yerleşimi yeniden boyutlandırmadan önce ve sonra kontrol ediyorsa kullan:
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('the menu collapses on a narrow screen', async ({ app, screen, browser }) => {
+  await app.open('/');
+  await expect(screen.getByRole('navigation')).toBeVisible();
+
+  await browser.setViewport({ width: 390, height: 844 });
+  await expect(screen.getByRole('button', 'Menu')).toBeVisible();
+  await expect(screen.getByRole('navigation')).toBeHidden();
+});
+```
+
+İlk sayfayı o boyutta, önce masaüstü render'ı olmadan yüklemek için bunu
+`app.open` öncesinde çağır.
+
+### Ajan ne görür
+
+Ajan her gözlemle birlikte mevcut viewport boyutunu alır; bu yüzden
+`agent.act` çağırmadan önce yeniden boyutlandır. Ekran görüntüleri görünür
+viewport'u yakalar; ekran dışındaki öğeler ise erişilebilirlik ağacında yine
+görünebilir (dokunmalar onları otomatik olarak görünüme kaydırır ve ajan tembel
+yüklemeyi tetiklemek için kaydırabilir).
+
+Yerel input'u bir label altında görsel olarak gizlenmiş, stillendirilmiş
+onay kutuları ve radyo düğmeleri, label bir bağlantıyı ya da başka bir
+kontrolü de sarmıyorsa ajan için yine görünür (ve onlara dokunmak label'a
+tıklar). Locator'larda bunları `toBeVisible()` yerine `toBeChecked()` ile
+kontrol et.
+
+### Bir testi tek boyutla sınırla
+
+`platforms` bir viewport seçemez, çünkü her tarayıcı target'ının platformu
+`web`'dir. Bunun yerine bir test ya da `describe` üzerinde
+[`targets`](/reference/test#targets) içinde target'ları adlandır.
+`e2e` 0.27.0'dan itibaren kullanılabilir:
+
+```ts
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
+  await app.open('/');
+  await expect(screen.getByRole('complementary')).toBeVisible();
+});
+```
+
+### Sınırlar
+
+Dar bir viewport yalnızca duyarlı yerleşimi test eder. Tarayıcı hâlâ bir
+masaüstü tarayıcısıdır: ölçek çarpanı 1, masaüstü işaretçisi ve her zamanki
+user agent'ı. Dokunmatik emülasyonu yapmaz. Bir simülatörde ya da emülatörde test
+etmek için [mobil motoru](/mobile) kullan. Karanlık mod ve azaltılmış hareket
+için bkz. [medya emülasyonu](/reference/web#media-emulation).
+
+Bir video, kayıt başladığında sayfanın sahip olduğu boyutu korur. Tek bir sabit
+boyut için `web({ screencast: { size } })` ayarla. [Kernel](/integrations/kernel#recordings)
+gibi kayıt yapan bir tarayıcı sağlayıcısı bunun yerine tüm ekranı kaydeder.
+
+## Tarayıcı izinleri ver
+
+Headless Chromium, target'ın vermediği bir izni reddeder; bu yüzden
+`navigator.clipboard.writeText`, bir tıklamadan sonra bile başarısız olur.
+Uygulamanın panoyu kullanabilmesi için izni target üzerinde ver:
+
+```ts
+{
+  engine: web(),
+  app: {
+    url: 'http://localhost:3000',
+    permissions: { 'clipboard-read': 'grant', 'clipboard-write': 'grant' },
+  },
+}
+```
+
+- İzinler, o target için her sayfaya ve origin'e uygulanır.
+- Web target'ları yalnızca `'grant'` kabul eder (`'deny'` ya da `'reset'` vermek
+  yerine bir izni dışarıda bırak).
+- İzin adları Playwright'ın listesini izler ve tarayıcıya göre değişir. Bkz.
+  [`permissions`](/reference/config#permissions).
+- `permissions: 'all'`, target tarayıcısının desteklediği her izni verir.
+
+## Bir popup ya da yeni sekmeyle çalış
+
+`e2e` 0.27.0 ile `@e2e-dev/web` 0.18.0'dan itibaren kullanılabilir: önceki
+sürümler `screen`'i yeni sekmeye taşır.
+
+`screen`, testin tamamı boyunca ilk sekmedir. Uygulamanın açtığı bir sekme kendi
+başına bir screen'dir: `context.waitForScreen()` onu açan adımı çalıştırır ve
+sekmeyi döndürür.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+Popup'ta her `screen` sorgusu ve eylemi ile `title()`, `url()`, `goto()`,
+`evaluate()` ve `close()` bulunur. Arka planda çalışır: hiçbir şey sekme
+değiştirmez. `context.screens()` açık sekmeleri listeler, `context.newScreen()`
+boş bir sekme açar.
+
+Ajan ve `browser`, hâlâ ilk sekme olan etkin sekmede çalışır. Popup'ta çalışması
+gereken bir `agent.act` öncesinde `checkout.activate()` çağır. Bkz.
+[`context` başvurusu](/reference/context).
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Web motoru başvurusu" icon="masks-theater" href="/reference/web">
+    Her `web()` seçeneği ve her `browser` metodu: route'lar, cookie'ler, dialog'lar ve indirmeler.
+  </Card>
+  <Card title="Barındırılan tarayıcılar" icon="globe" href="/reference/web#hosted-browsers">
+    Tarayıcıları yerelde başlatmak yerine bir servisten kirala.
+  </Card>
+</CardGroup>

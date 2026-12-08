@@ -1,0 +1,90 @@
+---
+title: Giriş
+description: "e2e; web, iOS ve Android uygulamaları için açık kaynak bir yapay zeka test framework'üdür. Uçtan uca testleri kesin locator'lar, doğal dilde ajan adımları ya da ikisinin karışımıyla yazarsın."
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+e2e, web ve mobil uygulamalar için açık kaynak bir test framework'üdür.
+Kesin [locator'lar](/core-concepts#locators) ve
+[doğrulamalar](/reference/expect#locator-matchers) yazabilir, bir yapay zeka
+ajanının yürüttüğü doğal dilde [hedefler](/core-concepts#goals) verebilir ya
+da ikisini aynı testte karıştırabilirsin.
+
+<VideoCard
+  id="NEawZb6Hssw"
+  title="e2e'yi 2 dakikada izle"
+  subtitle="Ajan hedeflerini locator kontrolleriyle zincirle, tek bir testi web, iOS ve Android'de çalıştır ve bir projeyi bir dakikada kur."
+/>
+
+```ts title="tests/checkout.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('a member upgrades to Pro', async ({ app, agent, screen }) => {
+  await app.open('/settings/billing');
+
+  await agent.act('upgrade the workspace to the Pro plan');
+  await agent.assert('the invoice preview shows a prorated amount');
+
+  await expect(screen.getByRole('status')).toContainText('Pro');
+});
+```
+
+## Neden e2e
+
+- **Daha az test bakımı.** Kırılgan selector ve bekleme zincirleri yerine
+  kullanıcının hedefini anlatırsın. Arayüz değiştiğinde ajan buna uyum sağlar,
+  böylece daha az testi düzeltirsin.
+- **Hızlı ve ucuz yeniden çalıştırmalar.** Bir `agent.act` adımı geçtikten ve
+  sonraki bir kontrol sonucu doğruladıktan sonra e2e
+  [kaydedilen eylemleri önbelleğe alır](/cache). Sonraki çalıştırmalar bunları
+  hiç model çağrısı yapmadan yeniden oynatır, ajana yalnızca uygulama
+  değiştiğinde döner.
+
+## Nasıl çalışır
+
+- **Target'lar.** Bir testi bir kez yaz, Chromium, Firefox, WebKit, iOS
+  simülatörleri ya da Android emülatörlerinde çalıştır. [Web motoru](/web)
+  tarayıcıları Playwright ile, [mobil motor](/mobile) cihazları agent-device
+  ile yönetir; ayrıca [kendi motorunu bağlayabilirsin](/writing-an-engine).
+- **Ajan adımları.** `agent.act` bir hedefi tamamlar; `agent.assert`,
+  `agent.waitFor` ve `agent.extract` ekranı inceler. Kendi
+  [aboneliğini](/subscriptions), [API anahtarını ya da yerel modelini](/models)
+  getirebilirsin.
+- **Raporlar ve güvenlik.** e2e, [kayıtlı gizli bilgileri](/security) model
+  girdisinden maskeler; adımları, ekran görüntülerini ve izleri senin ya da
+  kodlama ajanının okuyabileceği bir [rapora](/debugging) yazar.
+
+## CI'da sürüm kapısı
+
+Sürüm kapılarının her commit'te deterministik sonuç vermesi gerekir. e2e'yi CI'da
+model çağırmadan çalıştırabilirsin:
+
+- **Yalnızca locator kullanan testler.** Testleri locator'larla ve `expect()`
+  ile yaz (ya da [kodlama ajanına](/coding-agents) yazdır). Model ya da API
+  anahtarı gerekmez.
+- **Commit'lenmiş kayıtlar.** [Yeniden oynatma önbelleğini commit'le](/cache#commit-the-replay-cache);
+  böylece CI, kaydedilmiş `agent.act` adımlarını hiç model çağrısı yapmadan
+  yeniden oynatır. [`--strict-cache`](/cache#fail-on-a-stale-recording) verirsen
+  `agent.act` hiçbir zaman model çağırmaz: kaydı eksik, yarım ya da eski bir
+  adım başarısız olur.
+- **Deterministik kontroller.** `expect(locator)` model olmadan yerelde çalışır.
+  Yerleşik ajanla `agent.assert`, `agent.waitFor` ve `agent.extract` her zaman
+  modeli çağırır.
+
+## Başlangıç
+
+<CardGroup cols={2}>
+  <Card title="Hızlı başlangıç" icon="rocket" href="/quickstart">
+    Kodlama ajanına tek bir prompt ver ya da elle kur.
+  </Card>
+  <Card title="Örnek projeler" icon="folder-open" href="/example-projects">
+    e2e testleri hazır, bağımsız bir web ya da mobil uygulamayı çalıştır.
+  </Card>
+  <Card title="Temel kavramlar" icon="pen-to-square" href="/core-concepts">
+    Hedefler, doğrulamalar ve locator'lar.
+  </Card>
+  <Card title="Kodlama ajanları" icon="robot" href="/coding-agents">
+    Kodlama ajanın testleri yazsın, çalıştırsın ve hatalarını ayıklasın.
+  </Card>
+</CardGroup>
