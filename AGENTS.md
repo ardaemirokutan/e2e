@@ -1090,8 +1090,8 @@ trees, on both platforms, without a device.
   queue merges only when every check is green on the queued tree. The
   queue catches what breaks when a pull request's base has moved, so it
   runs a fast subset: `spec` keeps `check`, the testbed, and `pnpm test` on
-  Node 26 only; `mobile` runs no suite. A push to main runs every job the
-  queue skipped. Each
+  Node 26 only, and runs a failed `test` leg once more before it fails;
+  `mobile` runs no suite. A push to main runs every job the queue skipped. Each
   of the four ends in a `<workflow> gate` job, the only checks the `Main`
   ruleset requires (`spec gate`, `benchmark gate`, `mobile gate`, `docs
   gate`); it fails when any job it needs failed or was cancelled and passes
