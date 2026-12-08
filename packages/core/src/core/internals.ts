@@ -137,16 +137,26 @@ export function sessionGuest(): SessionGuest {
   return opener === undefined ? visitingGuest() : ownedGuest(opener);
 }
 
+/** The screenshots and recordings a guest's steps are still saving, which a session waits out before it closes. */
+function pendingCaptures(): { track(work: Promise<void> | undefined): void; settle(): Promise<void> } {
+  const pending = new Set<Promise<void>>();
+  return {
+    track: (work) => {
+      if (work === undefined) return;
+      pending.add(work);
+      void work.finally(() => pending.delete(work));
+    },
+    settle: async () => {
+      while (pending.size > 0) await Promise.all(pending);
+    },
+  };
+}
+
 /** The guest of a session a running test is opening: `made` for a context the test made, else a `launch()` session, told under the next `launch-N`. */
 export function ownedGuest(opener: AttemptGuests, made?: MadeGuest): OwnedGuest {
   const seat = opener.session(made);
   let steps: GuestSteps | undefined;
-  const pendingCaptures = new Set<Promise<void>>();
-  const trackCapture = (work: Promise<void> | undefined): void => {
-    if (work === undefined) return;
-    pendingCaptures.add(work);
-    void work.finally(() => pendingCaptures.delete(work));
-  };
+  const captures = pendingCaptures();
   return {
     recordsVideo: opener.video,
     signal: seat.signal,
@@ -164,11 +174,9 @@ export function ownedGuest(opener: AttemptGuests, made?: MadeGuest): OwnedGuest 
     get attached() {
       return steps !== undefined;
     },
-    screenshot: (capture) => trackCapture(steps?.screenshot?.(capture)),
-    recording: (capture) => trackCapture(steps?.recording?.(capture)),
-    settleScreenshots: async () => {
-      while (pendingCaptures.size > 0) await Promise.all(pendingCaptures);
-    },
+    screenshot: (capture) => captures.track(steps?.screenshot?.(capture)),
+    recording: (capture) => captures.track(steps?.recording?.(capture)),
+    settleScreenshots: captures.settle,
     videos: async (recordings) => {
       for (const recording of recordings) await steps?.video(recording);
     },
@@ -181,12 +189,7 @@ function visitingGuest(): SessionGuest {
   let session: GuestSession | undefined;
   /** The test the session last started a step in, and where that test takes its steps. */
   let visited: { readonly guests: AttemptGuests | undefined; readonly steps: GuestSteps | undefined } = { guests: undefined, steps: undefined };
-  const pendingCaptures = new Set<Promise<void>>();
-  const trackCapture = (work: Promise<void> | undefined): void => {
-    if (work === undefined) return;
-    pendingCaptures.add(work);
-    void work.finally(() => pendingCaptures.delete(work));
-  };
+  const captures = pendingCaptures();
   return {
     recordsVideo: false,
     signal: undefined,
@@ -203,11 +206,9 @@ function visitingGuest(): SessionGuest {
       session = opened;
       return true;
     },
-    screenshot: (capture) => trackCapture(visited.steps?.screenshot?.(capture)),
-    recording: (capture) => trackCapture(visited.steps?.recording?.(capture)),
-    settleScreenshots: async () => {
-      while (pendingCaptures.size > 0) await Promise.all(pendingCaptures);
-    },
+    screenshot: (capture) => captures.track(visited.steps?.screenshot?.(capture)),
+    recording: (capture) => captures.track(visited.steps?.recording?.(capture)),
+    settleScreenshots: captures.settle,
     videos: () => Promise.resolve(),
   };
 }

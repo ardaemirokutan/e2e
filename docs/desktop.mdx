@@ -144,6 +144,9 @@ On macOS, an `e2e mcp` session can work in the copy you already run instead,
 with [`desktop({ attach: true })`](/reference/desktop#attach). Closing the
 session leaves that copy open. Test runs refuse the option.
 
+To let a coding agent use a desktop app for you, with no e2e project, see
+[Use a desktop app](/coding-agents#use-a-desktop-app).
+
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';
@@ -216,7 +219,7 @@ the app's focused window. See
 | Keys | `press` and typing reach only the focused control in the app's key window. Shortcuts that quit, lock, or log out, like `ControlOrMeta+q` on macOS and `Alt+F4` on Windows, are blocked: `desktop.closeApp()` ends the app instead. `ControlOrMeta` is Command on macOS and Control on Windows, and some shortcuts need `physicalInput`. See [Keys](/reference/desktop#keys) |
 | Select | `selectOption` matches by option label, not index. For editable combo boxes, use `fill()` instead. See [Select](/reference/desktop#select) |
 | Windows | `screen` reads the app's [first window](#work-with-several-windows), with its sheets and open menus. Minimized windows and rows scrolled out of their list read as hidden, so `getByRole` skips them. See [Visibility](/reference/desktop#visibility) |
-| Reading | If the screen is locked or the window is too deep or too large to read whole, locators keep retrying until timeout instead of returning false negatives. See [Reading a window](/reference/desktop#reading-a-window) |
+| Reading | A read that finds the screen locked fails at once. If the window is too deep or too large to read whole, locators keep retrying until timeout instead of returning false negatives. See [Reading a window](/reference/desktop#reading-a-window) |
 | Menu bar | The app's menu bar isn't readable yet; trigger menu items with a key shortcut (`press`). |
 | Web content | Browser windows, Electron apps, and web views aren't supported. Use `@e2e-dev/web` for web apps and [`@e2e-dev/electron`](/electron) for Electron apps. |
 | Workers | Limited to one worker per desktop target. If you run two desktop targets with `physicalInput: true`, set `workers: 1` so they don't fight over the cursor and keyboard. |

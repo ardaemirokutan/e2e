@@ -1,13 +1,17 @@
 ---
 title: Web
-description: Wskaż silnikowi webowemu swoją aplikację albo pozwól runnerowi ją wystartować i uruchamiaj zestaw testów w kilku rozmiarach viewportu.
+description: "Testuj aplikację webową w Chromium, Firefoksie albo WebKicie z @e2e-dev/web, pod twoim URL-em albo na serwerze deweloperskim uruchamianym przez runner, w kilku rozmiarach viewportu."
 "og:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
 "twitter:image": "https://e2e.com/docs/images/og/web.png?v=e860636537"
+keywords: [browser, Chromium, Firefox, WebKit, Safari]
 ---
 
 `@e2e-dev/web` uruchamia testy w przeglądarce pod adresem URL twojej aplikacji.
-Przechwytywanie żądań, ciasteczka, okna dialogowe i pobieranie plików opisuje strona
-[Praca z przeglądarką](/reference/web).
+[Przechwytywanie żądań](/reference/web#route),
+[ciasteczka](/reference/web#setcookies),
+[okna dialogowe](/reference/web#ondialog) i
+[pobieranie plików](/reference/web#waitfordownload) opisuje
+[dokumentacja silnika webowego](/reference/web).
 
 ## Uruchamianie aplikacji
 
@@ -19,14 +23,15 @@ engine: web(),
 app: { url: process.env.APP_URL ?? 'http://localhost:3000' },
 ```
 
-URL bez schematu dostaje HTTPS, a URL hosta loopback dostaje HTTP. Zwykłe
-HTTP działa tylko na hoście loopback.
+URL bez schematu otwiera się przez HTTPS, a jeśli wskazuje host loopback —
+przez HTTP. Zwykłe HTTP działa tylko na hoście loopback. URL `file:` otwiera
+[jeden plik z dysku](/reference/config#a-file-as-the-app), bez serwera.
 
 ### Niech runner uruchomi aplikację
 
-Dodaj `app.command`, a runner sam wystartuje serwer deweloperski. Poczeka, aż
-`app.url` zacznie odpowiadać, a serwer, który sam wystartował, zatrzyma, gdy
-uruchomienie się skończy, zakończy błędem albo zostanie przerwane:
+Gdy dodasz `app.command`, e2e uruchomi twój serwer deweloperski, poczeka, aż
+`app.url` zacznie odpowiadać, i zamknie go po zakończeniu przebiegu testów
+(także po błędach albo Ctrl-C):
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -52,31 +57,28 @@ export default {
  ✓ target "web" command at http://localhost:3000/ ready 1.20s
 ```
 
-Polecenie działa bez powłoki: runner szuka `executable` w `PATH`, a `args`
-przekazuje bez zmian. Proces potomny dostaje tylko `PATH`, `HOME`, zmienne
-wskazujące katalog tymczasowy, `inheritEnv` i `env`.
-
 | Opcja | Do czego służy |
 | --- | --- |
-| `reuseExisting: true` | Używa serwera, który już działa, np. uruchomionego przez [sesję MCP](/coding-agents). W CI e2e ignoruje tę opcję, a serwer, który już odpowiada, powoduje błąd `APP_ALREADY_RUNNING`. |
-| `log` | Zapisuje stdout i stderr aplikacji do pliku (ścieżka względem katalogu projektu). Przy błędzie startu albo nieoczekiwanym zakończeniu procesu podczas `e2e run` komunikat cytuje linie, które dowolny proces dopisał do pliku od startu polecenia. Log, który ma do 40 linii i mieści się w 8 KiB, trafia do cytatu w całości; w przeciwnym razie cytat obejmuje do 20 linii z początku i z końca, rozdzielonych znacznikiem `[startup output omitted]`, a przy logu większym niż 8 KiB te linie pochodzą z jego pierwszych i ostatnich 4 KiB. Wartości z `command.env` i `inheritEnv`, które mają co najmniej cztery znaki, e2e maskuje w cytacie. Samego pliku nie maskuje. |
-| `env` | Zmienne środowiskowe dla aplikacji. |
-| `inheritEnv` | Zmienne hosta, które runner przekazuje dalej, jeśli są ustawione; podajesz je po nazwie albo prefiksie: `['DATABASE_URL', 'STRIPE_*']`. `env` ma przed nimi pierwszeństwo. |
-| `startupTimeout` | Jak długo czekać, aż aplikacja zacznie odpowiadać. Domyślnie 60 sekund. |
-| `readyUrl` | Ustaw obok `command` (nie wewnątrz), żeby odpytywać endpoint health checka zamiast `app.url`. |
+| `reuseExisting: true` | Korzystaj z już działającego serwera na stałym porcie, np. uruchomionego przez [sesję MCP](/reference/mcp#running-tests-beside-a-session). W CI e2e ignoruje tę opcję i kończy się błędem, jeśli URL, pod którym sprawdza gotowość, już odpowiada. Przy kilku kopiach repozytorium [pozwól runnerowi wybrać port](#let-the-runner-pick-the-port). |
+| `log` | Zapisz stdout i stderr do pliku (ścieżka względem katalogu projektu). Gdy start przekroczy limit czasu albo proces nieoczekiwanie się zakończy, e2e przytacza ostatnie linie wyjścia, maskując je tylko częściowo. Zapisany plik nie jest maskowany. |
+| `env` | Przekaż zmienne do aplikacji albo zwróć je z funkcji, która odczytuje twoje [usługi](/services). |
+| `inheritEnv` | e2e nie przekazuje całego środowiska hosta. Skopiuj ustawione zmienne po nazwie albo prefiksie: `['DATABASE_URL', 'STRIPE_*']`. `env` ma pierwszeństwo. |
+| `startupTimeout` | Wydłuż czas, przez jaki e2e czeka, aż wolna aplikacja zacznie odpowiadać. |
+| `app.readyUrl` | Ustaw obok `command`, żeby odpytywać endpoint health checka zamiast `app.url`. |
 
-Wszystkie opcje znajdziesz w [dokumentacji opcji command](/reference/config#command).
+[Dokumentacja opcji command](/reference/config#command) opisuje zasady
+wykonania polecenia, domyślne środowisko i limity czasu oraz to, co
+zawierają i maskują fragmenty logu.
 
 <Note>
-Runner uruchamia tylko `app.command`. Bazy danych, mocki i inne usługi
-wystartuj przed uruchomieniem testów albo zrób z `app.command` skrypt, który
-je startuje i serwuje aplikację. API usług wróci w jednym z kolejnych wydań.
+Żeby uruchomić bazę danych, mock API albo inną zależność przed aplikacją,
+dodaj ją jako [usługę](/services).
 </Note>
 
 ### Niech runner wybierze port
 
 Użyj portu `0`, żeby uruchamiać kilka kopii repozytorium bez konfliktów portów.
-Runner wybiera wolny port i podstawia go za `{port}` w `args` i `env` polecenia:
+e2e wybiera wolny port i podstawia go za `{port}` w `args` i `env`:
 
 ```ts title="Target fragment"
 engine: web(),
@@ -87,7 +89,7 @@ app: {
 ```
 
 - Wpisz `127.0.0.1` albo `[::1]`, czyli adres, na którym nasłuchuje polecenie.
-  Runner odrzuca `localhost:0`.
+  e2e odrzuca `localhost:0`.
 - URL z faktycznym portem testy odczytują z `app.baseUrl`.
 - Wpisy w cache'u pozostają ważne po zmianie portu.
 - `reuseExisting` nie działa z portem `0`.
@@ -114,24 +116,24 @@ app: {
 },
 ```
 
-Przeglądarka dodaje `headers` tylko do żądań, które zaczynają się w originie
-`app.url`, czyli pod tym samym schematem, hostem i portem. Żądanie zachowuje
-je przy przekierowaniach, dokądkolwiek prowadzą. Żeby dodawać je także dla
-innego originu, np. hosta API za tą samą ochroną, wpisz go do
-`credentialOrigins`. Zobacz [poświadczenia żądań](/reference/security#request-credentials).
-Dla ngroka użyj `'ngrok-skip-browser-warning': '1'`.
-`app.identity` utrzymuje stałą tożsamość cache'u, gdy zmienia się URL preview.
+Przeglądarka wysyła `headers` tylko w żądaniach skierowanych do originu
+`app.url`, i zachowuje je przy przekierowaniach do dowolnego originu. Żeby
+objąć nimi inny origin, np. host API za tą samą ochroną, wpisz go do
+`credentialOrigins` (zobacz
+[dane uwierzytelniające żądań](/reference/security#request-credentials)). Dla ngroka
+użyj `'ngrok-skip-browser-warning': '1'`. Ustawienie `app.identity` utrzymuje
+stałe klucze cache'u odtwarzania, gdy zmieniają się URL-e preview.
 
 <Note>
 Ustawienie `headers` wyłącza cache HTTP przeglądarki i blokuje service
 workery.
 </Note>
 
-Do uwierzytelniania HTTP Basic użyj `basicAuth`. Przeglądarka podaje dane
-logowania w odpowiedzi na `401` z originu `app.url` i z każdego originu
-w `credentialOrigins`. WebKit podaje je dowolnemu originowi, jeśli któryś
-z tych originów używa domyślnego portu (np. URL `https://` bez portu) albo ma
-host IPv6. Zadeklaruj hasło w `secrets` i przekaż `secrets.get(name)`:
+Do uwierzytelniania HTTP Basic użyj `basicAuth`. Odpowiada na `401` z `app.url`
+i z każdego originu w `credentialOrigins` (w WebKicie z dowolnego originu, jeśli
+któryś z nich używa domyślnego portu albo hosta IPv6). Zadeklaruj hasło
+w `secrets` i przekaż `secrets.get(name)`, żeby e2e nie dopuścił go do raportów,
+logów ani do tego, co trafia do modelu:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -151,10 +153,8 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Silnik pobiera sekret na początku każdej próby, a runner nie dopuszcza go do
-raportów, logów ani do tego, co czyta agent. Niezadeklarowana nazwa przerywa
-wczytywanie konfiguracji błędem `INVALID_CONFIG`. Hasło jako zwykły string też
-działa, ale e2e maskuje tylko hasło z `secrets.get`.
+Hasła jako zwykłe stringi też działają, ale e2e maskuje tylko hasła
+z `secrets.get()`.
 
 ## Viewporty
 
@@ -183,7 +183,8 @@ export default {
 ```
 
 Każdy test uruchamia się na każdym targecie, z osobnym wynikiem dla każdej
-nazwy targetu. Każda ponowna próba startuje z rozmiarem targetu.
+nazwy targetu, chyba że jego opcja [`targets`](#scoping-a-test-to-one-size)
+wskazuje tylko niektóre. Każda ponowna próba startuje z rozmiarem targetu.
 
 - Jeden rozmiar uruchomisz przez `npx e2e run --target phone`. Pary test-target
   wypiszesz przez `npx e2e list`.
@@ -191,6 +192,19 @@ nazwy targetu. Każda ponowna próba startuje z rozmiarem targetu.
   deweloperski.
 - Na tej samej liście może się znaleźć target urządzenia. Zobacz
   [dokumentację silnika mobilnego](/reference/mobile).
+
+### Ekrany o wysokiej gęstości pikseli
+
+`deviceScaleFactor` ustawia, iloma pikselami urządzenia rysowany jest jeden
+piksel CSS. Przy wartości 2 strona renderuje się jak na ekranie Retina,
+a zapisane zrzuty ekranu są dwa razy większe od viewportu w każdym wymiarze:
+
+```ts title="Target fragment"
+{ name: 'retina', engine: web({ deviceScaleFactor: 2 }), app }
+```
+
+Współczynnik nie zmienia obrazu, który czyta model, ani tego, który porównuje
+`toHaveScreenshot`.
 
 ### Wypełnienie okna
 
@@ -204,7 +218,7 @@ pokazałby stronę 1280 na 720 w rogu okna:
 ```
 
 Lokalnie w trybie headed przeglądarka otwiera małe okno. Przeglądarka
-w chmurze ma taki rozmiar okna, jaki ustawisz w usłudze.
+w chmurze ma taki rozmiar okna, o jaki poprosisz usługę.
 `browser.setViewport` nadal działa.
 
 ### Zmiana rozmiaru w trakcie testu
@@ -233,40 +247,29 @@ rozmiarze, bez wcześniejszego renderowania w wersji desktopowej.
 ### Co widzi agent
 
 Agent dostaje bieżący rozmiar viewportu z każdą obserwacją, więc zmień rozmiar
-przed `agent.act`. Zrzuty ekranu obejmują viewport. Elementy poza ekranem mogą
-mimo to być w drzewie, tapnięcie samo przewija do nich stronę, a agent może
-przewinąć stronę, żeby doładować treści ładowane leniwie (lazy loading).
+przed wywołaniem `agent.act`. Zrzuty ekranu obejmują widoczny viewport, ale
+elementy poza ekranem mogą mimo to być w drzewie dostępności (tapnięcie samo
+przewija do nich stronę, a agent może przewinąć stronę, żeby wywołać leniwe
+ładowanie treści).
 
-Zdanie z linkiem, wyróżnieniem albo kodem trafia do agenta w całości, a link
-jest dodatkowo wymieniony jako kontrolka. Agent czyta pierwsze 512 znaków
-każdego bloku tekstu. W dłuższym bloku e2e wypisuje też osobno jego linki
-i wyróżniony tekst.
-
-Agent widzi też, razem ze stanem zaznaczenia, checkbox albo radio button,
-który biblioteka komponentów zmniejsza do zera i chowa pod jego własną
-etykietą (tak robi np. Element Plus). Tapnięcie takiej kontrolki klika
-etykietę. Gdy etykieta jest linkiem albo zawiera link lub inną kontrolkę,
-agent widzi tekst etykiety i tę kontrolkę, ale nie checkbox, bo kliknięcie
-etykiety mogłoby trafić w link. Locatory nadal uznają taki checkbox lub radio
-button za ukryty, tak jak Playwright, więc sprawdzaj go przez `toBeChecked()`,
-a nie `toBeVisible()`.
+Ostylowane checkboxy i radio buttony, których natywny input jest wizualnie
+ukryty pod etykietą, nadal są widoczne dla agenta (a tapnięcie w nie klika
+etykietę), chyba że ta etykieta obejmuje też link albo inną kontrolkę.
+W locatorach sprawdzaj je przez `toBeChecked()` zamiast `toBeVisible()`.
 
 ### Ograniczenie testu do jednego rozmiaru
 
-`platforms` nie wybierze viewportu, bo każdy target przeglądarkowy
-ma platformę `web`. Żeby pominąć test w niektórych rozmiarach, odczytaj
-szerokość w teście:
+`platforms` nie wybierze viewportu, bo każdy target przeglądarkowy ma
+platformę `web`. Zamiast tego wymień targety w
+[`targets`](/reference/test#targets), w teście albo w `describe`. Ta opcja
+jest dostępna od `e2e` 0.27.0:
 
 ```ts
-test('the sidebar stays open', async ({ app, screen, browser }) => {
+test('the sidebar stays open', { targets: ['desktop'] }, async ({ app, screen }) => {
   await app.open('/');
-  test.skip((await browser.evaluate(() => window.innerWidth)) < 768, 'desktop layout only');
   await expect(screen.getByRole('complementary')).toBeVisible();
 });
 ```
-
-Jeśli chcesz trzymać osobno grupę testów dla konkretnych rozmiarów, wydziel
-dla nich osobną konfigurację i uruchamiaj ją z `--config`.
 
 ### Ograniczenia
 
@@ -274,8 +277,7 @@ Wąski viewport sprawdza tylko responsywność układu. Przeglądarka pozostaje
 desktopowa: współczynnik skalowania 1, desktopowy wskaźnik i jej zwykły user
 agent. Nie emuluje dotyku. Do testów na symulatorze lub emulatorze
 użyj [silnika mobilnego](/mobile). Tryb ciemny i ograniczenie animacji opisuje
-sekcja
-[Emulacja trybu ciemnego i ograniczenia animacji](/reference/web).
+sekcja [Emulacja mediów](/reference/web#media-emulation).
 
 Nagranie wideo zachowuje rozmiar, jaki strona miała na początku nagrywania.
 Ustaw `web({ screencast: { size } })`, żeby nagrywać w jednym stałym
@@ -299,18 +301,21 @@ uprawnienie w targecie:
 }
 ```
 
-- Uprawnienie obowiązuje na każdej stronie w każdej próbie, w dowolnym
-  originie.
-- Target webowy przyjmuje tylko `'grant'`. `'deny'` i `'reset'` kończą się
-  błędem `INVALID_CONFIG`: zamiast tego po prostu pomiń uprawnienie.
-- Nazwy pochodzą z Playwrighta, a każda przeglądarka obsługuje własny zestaw
-  uprawnień.
-  Zobacz [`permissions`](/reference/config#permissions).
+- Uprawnienia obowiązują na każdej stronie i w każdym originie tego targetu.
+- Target webowy przyjmuje tylko `'grant'` (zamiast przekazywać `'deny'` albo
+  `'reset'`, po prostu pomiń uprawnienie).
+- Nazwy uprawnień pochodzą z listy Playwrighta i różnią się między
+  przeglądarkami. Zobacz [`permissions`](/reference/config#permissions).
+- `permissions: 'all'` nadaje wszystkie uprawnienia, które obsługuje
+  przeglądarka targetu.
 
 ## Co dalej
 
 <CardGroup cols={2}>
   <Card title="Referencja silnika webowego" icon="masks-theater" href="/reference/web">
-    Wszystkie opcje `web()` i wszystkie metody `browser`.
+    Wszystkie opcje `web()` i wszystkie metody `browser`: przechwytywanie żądań, ciasteczka, okna dialogowe i pobieranie plików.
+  </Card>
+  <Card title="Przeglądarki w chmurze" icon="globe" href="/reference/web#hosted-browsers">
+    Rezerwuj przeglądarki w usłudze w chmurze, zamiast uruchamiać je lokalnie.
   </Card>
 </CardGroup>

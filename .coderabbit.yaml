@@ -1,0 +1,88 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+language: 'en-US'
+early_access: false
+
+reviews:
+  profile: 'chill'
+  request_changes_workflow: false
+  high_level_summary: false
+  poem: false
+  review_status: false
+  collapse_walkthrough: true
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    - '**'
+    - '!pnpm-lock.yaml'
+    - '!**/CHANGELOG.md'
+    - '!**/dist/**'
+    - '!plugins/e2e/skills/**/*.md'
+    - '!docs/ja/**'
+    - '!docs/zh/**'
+    - '!docs/cs/**'
+    - '!docs/es/**'
+    - '!docs/pt/**'
+    - '!docs/hi/**'
+    - '!docs/fr/**'
+    - '!docs/pl/**'
+    - '!docs/id/**'
+    - '!docs/uk/**'
+    - '!**/goldens/**'
+    - '!**/boxes/**'
+    - '!apps/*/.e2e/cache/**'
+    - '!packages/desktop/src/native.ts'
+
+  path_instructions:
+    - path: '**/*'
+      instructions: |-
+        Review only lines added or modified by this PR. Never report
+        pre-existing bugs in surrounding code or list general parity deltas
+        against external specs (Fetch, Playwright, etc.) unless the PR claims
+        parity for that case. Only flag defects with a concrete reachable
+        failure scenario (wrong user-visible behavior, security, contract break,
+        or data loss). Zero comments on a clean PR is a good review. Do not
+        duplicate checks CI runs (oxlint, fallow, typecheck, docs:check,
+        clippy). Cap non-blocking nits at 3.
+    - path: '**/tests/**'
+      instructions: |-
+        Request a new test only when you can name a realistic regression that
+        TypeScript, lint, and existing tests miss. Do not ask for tests of
+        exotic or speculative edges.
+    - path: 'docs/**/*.mdx'
+      instructions: |-
+        Flag factual errors, wrong API names, wrong defaults, or broken
+        instructions. Skip wording micro-qualifications and style preferences.
+        Outside docs/reference/, never ask to document an edge case, limit,
+        or error in a guide; those belong in the docs/reference/ entry.
+
+  tools:
+    oxc:
+      enabled: false
+    clippy:
+      enabled: false
+    actionlint:
+      enabled: false
+
+  finishing_touches:
+    docstrings:
+      enabled: false
+
+  pre_merge_checks:
+    docstrings:
+      mode: 'off'
+
+knowledge_base:
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - 'AGENTS.md'
+      - 'CONTRIBUTING.md'
+
+chat:
+  auto_reply: false

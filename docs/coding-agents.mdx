@@ -44,7 +44,7 @@ Without `init`, install the skill with `npx skills add e2e-inc/e2e` and add
 that line yourself, or print the skill with `npx e2e guide [topic]`. The
 package also ships these docs offline in `node_modules/e2e/docs/`.
 
-Claude Code, Codex, and Cursor can also install the three e2e skills as a
+Claude Code, Codex, and Cursor can also install the four e2e skills as a
 [plugin](/reference/cli#plugins-and-skill-registries), and pnpm can
 [link the skill](/reference/cli#skills-linked-by-pnpm) instead of keeping a
 copy.
@@ -230,6 +230,24 @@ The `migrate-to-e2e` skill moves a Playwright, Cypress, Selenium, Appium,
 Detox, Maestro, or TesterArmy suite to e2e one slice per session, while the
 old suite keeps running. See
 [Let an agent migrate the suite](/migrate#let-an-agent-migrate-the-suite).
+
+## Use a desktop app
+
+The `desktop-computer-use` skill lets an agent use a native app on your
+computer for you, such as "open the calculator and compute 12 × 34". The
+agent opens the app over `e2e mcp` with no project or config, reads its
+controls as text from the accessibility tree, and acts on them while your
+pointer and keyboard stay free in most apps. Install it with the plugin or
+with `npx skills add e2e-inc/e2e --skill desktop-computer-use`. It runs where the
+[desktop engine](/desktop) does, and the first session tells the agent to
+install the engine once in `~/.e2e/engines`.
+
+It suits apps made of controls: buttons, lists, forms, and settings screens.
+Content an app draws itself, such as a spreadsheet's cell grid or a design
+canvas, is not in the accessibility tree. On macOS, an app in the background
+turns off commands such as Bold and Save, so the agent brings the app to the
+front to edit a document: your pointer stays free, but your typing goes to
+that app while it is in front.
 
 ## Next
 

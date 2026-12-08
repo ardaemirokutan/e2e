@@ -1,6 +1,6 @@
 ---
 title: Szybki start
-description: Skonfiguruj e2e jednym promptem dla agenta kodującego albo krok po kroku.
+description: "Zainstaluj e2e i uruchom pierwszy test end-to-end w kilka minut: jednym promptem dla agenta kodującego, takiego jak Claude Code czy Cursor, albo krok po kroku przez npx e2e init."
 "og:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
 "twitter:image": "https://e2e.com/docs/images/og/quickstart.png?v=4a3569d569"
 ---
@@ -12,10 +12,10 @@ import { VideoCard } from '../snippets/video-card.jsx';
 
 export const setupPrompt = `Skonfiguruj w tym projekcie testy end-to-end w e2e. Dokumentacja: \`https://e2e.com/docs/quickstart.md\`
 
-1. Uruchom \`npx e2e init --yes\` (albo odpowiednik dla pnpm lub bun, jeśli projekt ich używa). Polecenie tworzy konfigurację web opartą na Vercel AI Gateway, przykładowy test, skill e2e i konfigurację MCP. Na razie niczego nie instaluje.
+1. Uruchom \`npx e2e init --yes\` (albo odpowiednik dla pnpm lub bun, jeśli projekt ich używa). Polecenie tworzy konfigurację webową opartą na Vercel AI Gateway, przykładowy test, skill e2e, linijkę w \`AGENTS.md\` i \`CLAUDE.md\`, która wskazuje na ten skill, oraz konfigurację MCP. Na razie niczego nie instaluje.
 2. Przeczytaj skill e2e (\`npx e2e guide\` wypisuje cały skill, \`npx e2e guide <topic>\` wybrany temat) i trzymaj się go we wszystkich kolejnych krokach.
-3. Wskaż tę aplikację w targecie. W aplikacji webowej ustaw jej URL i polecenie, które uruchamia serwer deweloperski. W aplikacji na iOS lub Androida zamień @e2e-dev/web na @e2e-dev/mobile i przepisz przykładowy test pod silnik mobilny.
-4. Zapytaj mnie, jakiego modelu użyć w krokach agenta: z subskrypcji ChatGPT, GitHub Copilot, OpenCode Console lub SuperGrok, z klucza API czy lokalny model. Skonfiguruj go za pomocą pakietu jego dostawcy. Jeśli wymaga zalogowania, podaj mi polecenie \`npx e2e login\` i poczekaj, aż potwierdzę.
+3. Ustaw target tak, żeby wskazywał tę aplikację. W aplikacji webowej ustaw jej URL i polecenie, które uruchamia serwer deweloperski. W aplikacji na iOS lub Androida zamień @e2e-dev/web na @e2e-dev/mobile i przepisz przykładowy test pod silnik mobilny.
+4. Zapytaj mnie, jakiego modelu użyć w krokach agenta: z subskrypcji ChatGPT, GitHub Copilot, OpenCode Console lub SuperGrok, z klucza API czy lokalnego modelu. Skonfiguruj go za pomocą pakietu jego dostawcy. Jeśli wymaga zalogowania, podaj mi polecenie \`npx e2e login\` i poczekaj, aż potwierdzę.
 5. Zainstaluj zależności, uruchom przykładowy test i poprawiaj błędy konfiguracji, aż test przejdzie.
 6. Napisz jeden test najważniejszej ścieżki użytkownika w tej aplikacji, uruchom go i poprawiaj, aż przejdzie.`;
 
@@ -27,7 +27,7 @@ export const setupPrompt = `Skonfiguruj w tym projekcie testy end-to-end w e2e. 
 
 ## Konfiguracja z agentem kodującym
 
-Wklej ten prompt do Claude Code, Codex, Cursora lub innego agenta kodującego
+Wklej ten prompt do Claude Code, Codexa, Cursora lub innego agenta kodującego
 uruchomionego w katalogu twojej aplikacji:
 
 <SetupPrompt>
@@ -37,7 +37,7 @@ uruchomionego w katalogu twojej aplikacji:
 </SetupPrompt>
 
 Agent instaluje [skill e2e](/coding-agents), więc kolejne prompty, np.
-„dodaj test checkoutu”, nie wymagają już żadnej konfiguracji.
+„dodaj test checkoutu”, nie wymagają już dodatkowej konfiguracji.
 
 <Note>
 Używaj Node.js 24.8 lub nowszego (w linii Node.js 22: 22.22.3 lub nowszego), a w testach webowych możesz też użyć [Bun](/reference/cli#bun) 1.4.3 lub nowszego. Na Windowsie uruchamiaj e2e w WSL. Testy mobilne
@@ -66,8 +66,8 @@ wymagają też Xcode z runtime'em symulatora iOS albo Android SDK z emulatorem.
   ```
   </CodeGroup>
 
-  Wybierz **Web (Playwright)** lub **Mobile (iOS/Android)**, a potem
-  subskrypcję, dostawcę modelu albo **None** dla testów bez AI. Kreator
+  Wybierz **Web** lub **Mobile**, a potem
+  subskrypcję, dostawcę modelu albo **Skip for now** dla testów bez AI. Kreator
   tworzy konfigurację i przykładowy test, dodaje zależności i proponuje
   skonfigurowanie agenta kodującego. Istniejących plików nie nadpisuje.
 
@@ -75,9 +75,9 @@ wymagają też Xcode z runtime'em symulatora iOS albo Android SDK z emulatorem.
     <Tab title="Web">
     Uruchom serwer deweloperski aplikacji pod adresem `http://localhost:3000`
     albo ustaw jego adres w `e2e.config.ts`. Możesz też
-    [zlecić jego uruchamianie e2e](/web#starting-your-app).
+    [pozwolić, żeby uruchamiało go e2e](/web#starting-your-app).
 
-    <Accordion title="Przykładowa konfiguracja i test dla weba">
+    <Accordion title="Przykładowa konfiguracja i test webowy">
     Ta konfiguracja korzysta z Vercel AI Gateway. Kreator konfiguruje wybranego przez ciebie dostawcę.
 
 ```ts title="e2e.config.ts"
@@ -153,9 +153,9 @@ test('Settings opens', async ({ app, screen }) => {
   ```
   </CodeGroup>
 
-  e2e pobiera przeglądarkę albo uruchamia symulator lub emulator, sprawdza,
-  czy aplikacja się otwiera, i wypisuje wynik. Przykład nie wywołuje modelu,
-  więc nie wymaga logowania ani klucza API.
+  e2e pobiera przeglądarkę (albo uruchamia twój symulator lub emulator),
+  sprawdza, czy aplikacja się otwiera, i wypisuje wynik. Przykład nie wywołuje
+  modelu, więc na razie nie potrzebujesz logowania ani klucza API.
   </Step>
 </Steps>
 
@@ -190,9 +190,10 @@ test('Settings opens', async ({ app, screen }) => {
 
   <ModelProvider show="env" />
 
-  Kreator tworzy konfigurację dla Vercel AI Gateway, OpenRoutera i endpointów
-  zgodnych z OpenAI. Przy innym dostawcy zamień import modelu i wartość
-  `model` w `e2e.config.ts`, a jako `agents.default` podaj `agent`:
+  Kreator tworzy konfigurację dla Vercel AI Gateway, OpenRoutera, endpointów
+  zgodnych z OpenAI, a od wersji `e2e` 0.27.0 także dla
+  [Claude Code i Codexa](/subscriptions#use-your-coding-agent). Przy innym dostawcy zamień import modelu i wartość
+  `model` w `e2e.config.ts`, a w `agents.default` użyj `agent`:
 
   <ModelProvider show="model" />
 
@@ -202,8 +203,8 @@ test('Settings opens', async ({ app, screen }) => {
 
 ### Dodaj krok agenta
 
-Przekazuj do `agent.act` jeden [atomowy cel](/core-concepts#goals) na
-wywołanie, a potem sprawdzaj wynik. Dostosuj przykład do jakiejś ścieżki
+Przekaż do `agent.act` kroki prowadzące do jednego [celu](/core-concepts#goals),
+a potem sprawdź wynik. Dostosuj przykład do jakiegoś scenariusza
 w swojej aplikacji:
 
 <Tabs>
@@ -238,14 +239,14 @@ test('the agent opens General', async ({ agent, app, device }) => {
 });
 ```
 
-  `app.open()` uruchamia aplikację od nowa. Bez tego wywołania test zaczyna
-  od stanu, w jakim poprzedni test zostawił urządzenie. `device.locator` przyjmuje
+  `app.open()` uruchamia aplikację od nowa, więc każdy test zaczyna od czystego
+  stanu, a nie od miejsca, w którym skończył poprzedni. `device.locator` przyjmuje
   [selektory agent-device](/mobile#the-device-fixture).
   </Tab>
 </Tabs>
 
-`params` uzupełniają placeholdery w treści celu. `agent.assert` ocenia ekran.
-`expect` sprawdza dokładną wartość.
+`params` uzupełniają placeholdery w treści celu, `agent.assert` sprawdza ekran
+za pomocą modelu, a `expect` sprawdza dokładną wartość.
 
 <CodeGroup>
 ```bash npm
@@ -261,29 +262,24 @@ bunx e2e run tests/agent.e2e.ts
 ```
 </CodeGroup>
 
-Jeśli w kreatorze wybierzesz **None**, najpierw [dodaj model](/models). Dodaj
-`--headed`, żeby oglądać przebieg testu webowego. Dodaj `--no-cache`, żeby wywołać
-model zamiast odtwarzać akcje zapisane w cache'u.
+Jeśli w kreatorze została wybrana opcja **Skip for now**, najpierw [dodaj model](/models).
+Dodaj flagę `--headed`, żeby oglądać przebieg testu webowego, albo `--no-cache`,
+żeby wywołać model zamiast odtwarzać akcje zapisane w cache'u.
 
 ### Skonfiguruj projekt
 
-Opcje znajdziesz w `e2e.config.ts`. Oto te, które większość projektów
-zmienia po `init`:
+Ustawienia projektu znajdziesz w `e2e.config.ts`. Oto te, które większość
+projektów zmienia po `init`:
 
-| Aby | Ustaw | Zobacz |
-| --- | --- | --- |
-| wskazać swoją aplikację | `app.url`, a w aplikacji mobilnej `app.bundleId` | [Testowana aplikacja](/reference/config#the-app-under-test) |
-| uruchamiać aplikację razem z testami | `app.command` | [Uruchamianie aplikacji](/web#starting-your-app) |
-| użyć modelu | `agents.default.model` | [Modele](/models) |
-| testować w kilku przeglądarkach lub na kilku urządzeniach | osobny wpis w `targets` na każde z nich, z polem `name` | [targets](/reference/config#targets) |
-| dać testom więcej czasu | `timeout`, `actionTimeout`, `assertionTimeout` | [timeout](/reference/config#timeout) |
-| ponawiać nieudane testy | `retries`, w CI `1` | [retries](/reference/config#retries) |
-| uruchamiać testy równolegle | `workers`, w CI `1` | [workers](/reference/config#workers) |
-| wybrać pliki testów | `tests` | [tests](/reference/config#tests) |
-| zachowywać trace'y i nagrania wideo | `trace`, `video` | [Nagrywanie](/reference/config#recording) |
-| zapisywać raport JUnit | `reporters: ['list', 'junit']` | [reporters](/reference/config#reporters) |
-| logować się i przekazywać klucze API | `credentials`, `secrets` | [Uwierzytelnianie](/authentication) |
-| zapisywać cache odtwarzania w CI | `cache: 'read-write'` | [Cache](/cache) |
+| Aby | Ustaw |
+| --- | --- |
+| wskazać swoją aplikację | [`app.url`](/reference/config#the-app-under-test), a w aplikacji mobilnej `app.bundleId` |
+| uruchamiać aplikację razem z testami | [`app.command`](/web#starting-your-app) |
+| użyć modelu | [`agents.default.model`](/models) |
+| testować w kilku przeglądarkach lub na kilku urządzeniach | osobny wpis w [`targets`](/reference/config#targets) na każde z nich |
+
+[Dokumentacja konfiguracji](/reference/config) opisuje wszystkie klucze, np.
+limity czasu, ponowne próby, workery, nagrywanie i reportery.
 
 <Accordion title="Przykładowa konfiguracja z popularnymi opcjami">
 ```ts title="e2e.config.ts"
@@ -320,7 +316,7 @@ współdzielą jeden proces serwera.
     Cele, asercje i locatory.
   </Card>
   <Card title="Uwierzytelnianie" icon="key" href="/authentication">
-    Używaj ponownie zapisanego logowania i nie wysyłaj haseł do modelu.
+    Korzystaj z zapisanej sesji logowania i nie wysyłaj haseł do modelu.
   </Card>
   <Card title="Debugowanie" icon="bug" href="/debugging">
     Analizuj błędy, zrzuty ekranu i trace'y.

@@ -1,0 +1,242 @@
+---
+title: 코딩 에이전트
+description: "Claude Code, Codex, Cursor가 e2e 스킬, e2e MCP 서버의 라이브 앱 세션, 트레이스 리포트로 e2e 테스트를 작성·실행·디버깅하게 합니다."
+"og:image": "https://e2e.com/docs/images/og/coding-agents.png?v=c6990935d7"
+"twitter:image": "https://e2e.com/docs/images/og/coding-agents.png?v=c6990935d7"
+---
+
+Claude Code, Codex, Cursor 같은 코딩 에이전트는 e2e 테스트를 작성·실행·
+디버깅할 수 있습니다. 스킬로 e2e를 배우고, `e2e mcp` 서버로 앱을 쓰며,
+실패한 테스트의 트레이스 페이지를 읽습니다.
+
+## 스킬 설치
+
+<CodeGroup>
+```bash npm
+npx e2e init
+```
+
+```bash pnpm
+pnpm dlx e2e init
+```
+
+```bash bun
+bunx e2e init
+```
+</CodeGroup>
+
+| 경로 | 사용처 |
+| --- | --- |
+| `.agents/skills/e2e/` | Codex, Cursor, OpenCode, 그리고 `.agents/skills`를 읽는 다른 에이전트 |
+| `.claude/skills/e2e/` | Claude Code. 둘 다 설치되면 `.agents/skills/e2e/`로의 심볼릭 링크입니다. |
+
+`init`은 여기에 `SKILL.md`와 주제 레퍼런스를 쓰고,
+[`e2e upgrade`](/reference/cli#e2e-upgrade)가 최신으로 유지합니다. 또한
+`AGENTS.md`(그리고 `.claude/skills` 경로로 `CLAUDE.md`)에 포인터를
+추가하고, 없으면 파일을 만듭니다. «체크아웃용 테스트 추가» 같은
+프롬프트가 스킬을 집어 올리게 합니다.
+
+```md title="AGENTS.md"
+End-to-end tests use e2e; read .agents/skills/e2e/SKILL.md before writing or running one.
+```
+
+`init` 없이 쓰려면 `npx skills add e2e-inc/e2e`로 스킬을 설치하고 위
+줄을 직접 추가하거나, `npx e2e guide [topic]`으로 스킬을 출력하세요.
+패키지는 `node_modules/e2e/docs/`에도 이 문서를 오프라인으로 포함합니다.
+
+Claude Code, Codex, Cursor는 세 e2e 스킬을
+[플러그인](/reference/cli#plugins-and-skill-registries)으로도 설치할 수
+있고, pnpm은 복사본 대신 [스킬을 링크](/reference/cli#skills-linked-by-pnpm)할
+수 있습니다.
+
+## 에이전트가 앱을 쓰게 하기
+
+`e2e mcp`는 웹·iOS·Android에서 앱의 라이브 세션을 에이전트에 주는 MCP
+서버입니다. 에이전트는 화면을 보고, 조작하고, 결과를 확인합니다.
+
+| 작업 | `e2e mcp` 없이 | `e2e mcp`와 함께 |
+| --- | --- | --- |
+| 테스트 작성 | 로케이터를 추측하고, 실행하고, 실패하고, 다시 추측 | 세션이 확인한 테스트 줄로 플로우를 따라가며 작성 |
+| UI 변경 | 컴파일되면 끝 | 페이지를 열고 결과를 확인 |
+| 버그 재현 | 코드에서 추측 | 앱에서 단계를 따름 |
+| 실패 테스트 수정 | 플로우를 다시 클릭 | 테스트를 실행하고 실패 지점에서 멈춤 |
+| PR에서 변경 보여 주기 | 설명만 | 영상을 녹화 |
+
+서버는 모델이 필요 없습니다. 캐시되지 않은 에이전트 스텝이 있는 테스트를
+에이전트가 실행할 때만 모델이 필요합니다.
+
+### 서버 등록
+
+`e2e init`은 Claude Code, Cursor, Codex용 등록을 쓸지 묻고, 각 e2e
+플러그인에도 서버가 포함됩니다. 수동으로 추가하려면 의존성을 설치하고
+프로젝트 디렉터리에서 클라이언트를 시작하세요.
+
+<Tabs>
+  <Tab title="Claude Code">
+    ```json title=".mcp.json"
+    {
+      "mcpServers": {
+        "e2e": { "command": "npx", "args": ["e2e", "mcp"] }
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="Codex">
+    ```toml title=".codex/config.toml"
+    [mcp_servers.e2e]
+    command = "npx"
+    args = ["e2e", "mcp"]
+    ```
+  </Tab>
+  <Tab title="Cursor">
+    ```json title=".cursor/mcp.json"
+    {
+      "mcpServers": {
+        "e2e": { "command": "npx", "args": ["e2e", "mcp"] }
+      }
+    }
+    ```
+  </Tab>
+  <Tab title="OpenCode">
+    ```json title="opencode.json"
+    {
+      "$schema": "https://opencode.ai/config.json",
+      "mcp": {
+        "e2e": { "type": "local", "command": ["npx", "e2e", "mcp"] }
+      }
+    }
+    ```
+  </Tab>
+</Tabs>
+
+Codex에서는 프로젝트를 신뢰하고, 어떤 클라이언트든 새 세션을
+시작하세요. 타깃에 `app.command`가 있으면 세션이 앱을 시작하고 URL과
+포트를 출력합니다. 설정은 에이전트 셸이 아니라 MCP 서버 환경을 읽습니다.
+
+`claude mcp add`, 다른 패키지 매니저, `Connection closed` 오류는
+[설정](/reference/mcp#setup)을 보세요. `e2e.config.ts`가 없으면 에이전트는
+[엔진을 지정](/reference/mcp#without-a-config)해 세션을 엽니다.
+
+## 에이전트에게 요청하기
+
+- "로그인 폼에 Remember me 체크박스를 추가하세요. 앱에서 e2e로 확인하세요."
+- "앱에서 따라가면서 체크아웃용 테스트를 작성하세요."
+- "앱에서 issue #123을 재현하고 영상을 녹화하세요."
+
+로컬 브라우저나 시뮬레이터를 보려면 «headed»를 붙이세요.
+
+## 에이전트가 테스트를 작성·실행하는 방식
+
+스킬은 먼저 설정과 기존 테스트를 읽으라고 합니다. `e2e mcp`가 있으면
+세션에서 플로우를 걷습니다. 각 동작은 그것을 반복하는
+[테스트 줄](/reference/mcp#test_lines)로 응답하고, 에이전트는 어설션처럼
+다른 줄을 쓰기 전에 [`run_code`](/reference/mcp#run_code)로 시도합니다.
+
+```text wrap
+Tapped #n31.
+Test line: await screen.getByRole("button", "Sign in").tap();
+```
+
+각 테스트는 하나의 동작을 확인합니다. 시작 상태를 준비하고, 하나의
+목표를 향해 행동한 뒤, 마지막에 결과를 확인합니다.
+
+```ts title="tests/shop.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('filters the shop to items under $20', { session: 'customer' }, async ({ app, agent, screen }) => {
+  const results = screen.getByRole('status', 'Results');
+  const products = screen.getByRole('list', 'Products').getByRole('listitem');
+  await app.open('/shop');
+  await results.waitFor();
+  await products.filter({ hasText: 'Leather Backpack, $90' }).waitFor();
+
+  await agent.act('show only items under $20');
+
+  await expect(results).toHaveText('2 items under $20');
+  await expect(products).toHaveText(['Canvas Tote, $14', 'Steel Bottle, $18']);
+});
+```
+
+- **테스트당 하나의 동작과 하나의 [목표](/core-concepts#goals).** 에이전트는
+  이후 스텝에 알려진 상태가 필요할 때만
+  [긴 플로우를 나눕니다](/agent-steps#split-a-long-flow-into-goals).
+  끝의 확인은 [기록](/cache#when-a-recording-is-written)도
+  확정합니다.
+- **이름 있는 로케이터, 슬립 없음.** `results`처럼 두 번 쓰는 로케이터는
+  `const`로 두어 이름이 바뀌면 한 곳만 고칩니다. 로케이터는 폴링하고,
+  동작은 타깃을 기다리며, `expect`는 타임아웃까지 재시도합니다.
+- **사용자마다 별도 세션, 테스트에 시크릿 없음.**
+  [설정 테스트](/authentication)가 `credentials.user(name)`으로 로그인하고
+  그 사용자 세션을 저장합니다. 채팅 같은 플로우는
+  [두 번째 세션을 열고](/core#open-a-host-inside-a-test),
+  `launch({ secrets })`로 시크릿을 받습니다.
+
+반복하는 동안 에이전트는 수정 중인 테스트만 줄 번호로 실행합니다. 예:
+`npx e2e run tests/checkout.e2e.ts:3 --action-timeout 5000`. 잘못된
+로케이터는 30초가 아니라 5초 만에 실패합니다. 리플레이 캐시는 켜 두고,
+테스트가 통과하면 `--action-timeout`을 빼고 `--no-cache`로 한 번
+실행합니다.
+[고치는 동안 테스트 재실행](/cache#rerun-a-test-while-you-fix-it)을
+보세요.
+
+<a id="run-tests-next-to-a-session" />
+
+세션은 `e2e run` 중에도 열려 있을 수 있습니다. 단, 둘이
+[포트나 모바일 디바이스에서 충돌](/reference/mcp#running-tests-beside-a-session)하지
+않을 때입니다. 서브에이전트를 포함해 각 에이전트는
+[자체 세션](/reference/mcp#several-sessions)을 엽니다.
+
+## 에이전트가 실패를 읽는 방식
+
+터미널은 각 실패 아래에 [트레이스 페이지](/debugging#traces) 경로를
+출력합니다 (`❯ trace .e2e/results/<test>/trace.md`). 에이전트는 원본
+`report.json`보다 `trace.md`를 읽습니다. 실패한 줄, 각 스텝의 타깃과
+결과, 콘솔 오류, 실패한 네트워크 요청, 에이전트의 마지막 턴들, 실패 시점
+화면이 있습니다.
+
+- **트레이스에 없는 화면.** 에이전트는 플로우를 다시 따라가지 않고 세션에서
+  그 URL을 엽니다.
+- **실패한 화면 자체.** `open_session {test: "tests/checkout.e2e.ts:12"}`는
+  [세션에서 테스트를 실행](/reference/mcp#running-a-test)하고 실패한
+  곳에서 멈춥니다. 에이전트는 거기서 줄을 고칩니다.
+- **개별 모델 호출.** 에이전트는 `--ai-trace --no-cache`로 다시 실행하고
+  [unbox-ai](/debugging#agent-steps)로 출력을 읽습니다. 원본
+  `ai-trace.json`은 쓰지 마세요. 턴마다 프롬프트를 반복하고 수 메가바이트까지
+  커질 수 있습니다.
+
+## 앱용 검증 스킬 생성
+
+`e2e` 스킬은 프레임워크를 가르치고 앱은 가르치지 않습니다.
+`create-verification-skill` 스킬은 프로젝트 로컬
+`.agents/skills/verify-<app>/` 스킬을 쓰고 끝내기 전에 한 번 테스트합니다.
+플러그인으로 설치하거나
+`npx skills add e2e-inc/e2e --skill create-verification-skill`로 설치한 뒤
+에이전트에 `/create-verification-skill`을 요청하세요. 플러그인으로
+설치하면 Claude Code에서는 `/e2e:create-verification-skill`, Codex에서는
+`$e2e:create-verification-skill`입니다.
+
+생성된 스킬은 설정의 실행·doctor 명령, 앱을 다루는 두 가지 방법
+(라이브 `e2e mcp` 세션과 테스트), 증명이 남기는 증거, 기능마다 `e2e explore`
+차터 하나가 있는 기능 맵을 담아 [버그 배시](/explore#bug-bashes)가 맵에서
+펼쳐지게 합니다. poteto의 pstack
+[create-verification-skill](https://github.com/cursor/plugins/tree/main/pstack/skills/create-verification-skill)을
+바탕으로 하며, 직접 만든 하네스 대신 e2e를 씁니다.
+
+## 기존 스위트 마이그레이션
+
+`migrate-to-e2e` 스킬은 Playwright, Cypress, Selenium, Appium, Detox,
+Maestro, TesterArmy 스위트를 세션마다 한 조각씩 e2e로 옮기며 기존
+스위트는 계속 돌립니다.
+[에이전트가 스위트를 마이그레이션하게 하기](/migrate#let-an-agent-migrate-the-suite)를
+보세요.
+
+## 다음
+
+<CardGroup cols={2}>
+  <Card title="MCP 서버 레퍼런스" icon="book" href="/reference/mcp">
+    모든 도구, 플래그, 세션 규칙, 오류 코드.
+  </Card>
+  <Card title="실행 디버깅" icon="bug" href="/debugging">
+    리포트, 아티팩트, 에이전트 플래그.
+  </Card>
+</CardGroup>

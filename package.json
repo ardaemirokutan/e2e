@@ -9,7 +9,7 @@
   ],
   "type": "module",
   "scripts": {
-    "build": "pnpm --filter @e2e-dev/core run build && pnpm --filter e2e run build && pnpm --filter \"./packages/*\" --filter \"!@e2e-dev/core\" --filter \"!e2e\" run build",
+    "build": "turbo run build --filter=\"./packages/*\"",
     "check": "pnpm run lint && pnpm run check:dead-code && pnpm run typecheck && pnpm run docs:check-errors && pnpm run check:peer-ranges && pnpm run check:changeset-bumps && pnpm run check:examples && pnpm run check:benchmark-coverage && pnpm run check:install-scripts && pnpm run plugins:check && pnpm run mcp-server:check && pnpm run docs:check",
     "check:dead-code": "fallow dead-code",
     "check:peer-ranges": "node scripts/check-peer-ranges.ts",
@@ -27,11 +27,12 @@
     "lint:fix": "oxlint --fix",
     "changeset": "changeset",
     "version-packages": "changeset version && node scripts/restore-peer-ranges.ts && node scripts/sync-plugin.ts && node scripts/sync-mcp-server.ts && pnpm install --lockfile-only",
-    "release": "pnpm run build && changeset publish",
-    "canary": "node scripts/canary-changeset.ts && changeset version --snapshot canary && pnpm run build && pnpm run build:desktop-native",
+    "build:clean": "turbo run build --filter=\"./packages/*\" --force",
+    "release": "pnpm run build:clean && changeset publish",
+    "canary": "node scripts/canary-changeset.ts && changeset version --snapshot canary && pnpm run build:clean && pnpm run build:desktop-native",
     "build:desktop-native": "node scripts/native/build-native.ts desktop --target aarch64-apple-darwin --out packages/desktop/npm/darwin-arm64 && node scripts/native/build-native.ts desktop --target x86_64-apple-darwin --out packages/desktop/npm/darwin-x64",
     "canary:publish": "node scripts/native/check-native.ts desktop --all && changeset publish --tag canary --no-git-tag && node scripts/restore-peer-ranges.ts",
-    "typecheck": "pnpm run build && pnpm -r run typecheck && tsc -p scripts",
+    "typecheck": "turbo run typecheck && tsc -p scripts",
     "test": "pnpm run build && pnpm run test:runner && pnpm run test:web && pnpm run test:dom && pnpm run test:desktop && pnpm run test:mobile && pnpm run test:packages",
     "test:runner": "pnpm --filter e2e run test",
     "test:web": "pnpm --filter @e2e-dev/web run test",
@@ -67,6 +68,7 @@
     "fallow": "3.48.0",
     "oxlint": "1.96.0",
     "remark-gfm": "4.0.1",
+    "turbo": "2.11.14",
     "typescript": "7.0.2"
   },
   "packageManager": "pnpm@12.3.4"

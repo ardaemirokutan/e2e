@@ -1,0 +1,149 @@
+---
+title: Raport HTML
+description: "Dodaj reporter HTML e2e, żeby dla każdego przebiegu dostać jedną stronę z błędem, krokami, zrzutami ekranu i wideo każdego testu, i udostępnij ją z CI."
+keywords: [report, html, reporter, artifacts, video]
+---
+
+Raport HTML to jedna strona, która pokazuje cały przebieg: każdy test
+pogrupowany według pliku, z jego próbami, błędem, krokami, zrzutami ekranu
+i wideo. Otwiera się prosto z dysku, bez serwera, więc możesz go zachować
+jako artefakt CI i otworzyć później.
+
+![Strona przebiegu w raporcie HTML e2e: pięć testów pogrupowanych według pliku, trzy zaliczone, jeden niestabilny i jeden nieudany.](/images/html-report/run.png)
+
+## Dodaj reporter
+
+Zainstaluj `@e2e-dev/html-reporter`:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev @e2e-dev/html-reporter
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/html-reporter
+```
+
+```bash bun
+bun add -d @e2e-dev/html-reporter
+```
+</CodeGroup>
+
+Dodaj go do `reporters` obok `list` i nagrywaj wideo każdego nieudanego
+testu, żeby raport mógł je odtworzyć:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { htmlReporter } from '@e2e-dev/html-reporter';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  reporters: ['list', htmlReporter()],
+  video: 'retain-on-failure',
+} satisfies E2EConfig;
+```
+
+Bez `video` albo w silniku, który nie obsługuje nagrywania, raport nadal pokazuje
+błąd, kroki i zrzut ekranu z chwili błędu, jeśli silnik go robi. Pozostałe
+tryby nagrywania opisuje [`video`](/reference/config#video).
+
+## Otwórz raport
+
+Gdy przebieg zapisze swój raport, e2e zapisuje obok niego
+`.e2e/report.html` i wypisuje jego ścieżkę pod podsumowaniem:
+
+```text
+      Tests  1 failed | 3 passed | 1 flaky (5)
+HTML report  .e2e/report.html
+```
+
+Otwórz plik w przeglądarce albo uruchom `e2e report`, żeby otworzyć ostatni
+raport:
+
+<CodeGroup>
+```bash npm
+npx e2e report
+```
+
+```bash pnpm
+pnpm exec e2e report
+```
+
+```bash bun
+bunx e2e report
+```
+</CodeGroup>
+
+Strona przebiegu wymienia testy według pliku, od najgorszych. Listę
+zawęzisz zakładkami statusów i polem wyszukiwania. Wyszukiwanie dopasowuje
+tytuły testów, pliki i tagi. Przebieg na kilku targetach dostaje też
+osobną zakładkę dla każdego targetu.
+
+## Przeanalizuj nieudany test
+
+Wybierz test, żeby otworzyć jego stronę.
+
+![Nieudany test w raporcie HTML e2e: oczekiwany i otrzymany tekst oraz wideo zatrzymane na nieudanym kroku.](/images/html-report/failed-test.png)
+
+- **Próby (Attempts).** Test z ponownymi próbami ma zakładkę dla każdej
+  próby, więc niestabilny test zachowuje dowody z próby, która się nie
+  powiodła.
+- **Błąd (Error).** Opis błędu z tym, czego oczekiwano, i tym, co pokazała
+  aplikacja. **copy prompt** kopiuje go dla agenta kodującego razem
+  z krokami i ścieżkami do dostępnych plików: strony trace'a, zrzutu
+  ekranu i wideo.
+- **Wideo (Video).** Każdy krok linkuje do swojego momentu w nagraniu.
+- **Kroki (Steps).** Rozwiń krok, żeby zobaczyć otaczający go kod testu.
+- **W chwili błędu (At failure).** Zrzut ekranu i drzewo ekranu, które
+  widział nieudany krok.
+
+Domyślnie nieudany albo niestabilny test dostaje też w Markdownie
+[stronę trace'a](/debugging#open-the-trace-page) z tymi samymi dowodami,
+do przeczytania przez agenta.
+
+## Udostępnij raport z CI
+
+Domyślnie strona linkuje do zrzutów ekranu i nagrań wideo w
+`.e2e/results/`. Prześlij raport i ten katalog jako jeden artefakt, żeby
+linki dalej działały:
+
+```yaml title=".github/workflows/e2e.yml"
+- name: Upload HTML report
+  if: ${{ !cancelled() }}
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  with:
+    name: e2e-html-report
+    path: |
+      .e2e/report.html
+      .e2e/results
+    retention-days: 7
+```
+
+Pobierz artefakt, rozpakuj go i otwórz `report.html`.
+
+<Warning>
+Nagrania wideo niczego nie maskują, więc wpisane hasło widać na nich
+otwartym tekstem. Przejrzyj je, zanim udostępnisz artefakt albo stronę
+z osadzonymi plikami. Zobacz
+[Co nadal może wyciec](/security#what-can-still-leak).
+</Warning>
+
+Żeby zamiast tego udostępnić jeden plik, ustaw
+`htmlReporter({ media: 'embed' })`. Strona sama zawiera wtedy zrzuty ekranu
+i nagrania wideo, więc rośnie z każdym nagraniem. Wideo przechowywane przez
+usługę przeglądarek albo urządzeń w chmurze zostaje linkiem.
+`media: 'none'` pomija je, co daje małą stronę z samym tekstem.
+[`htmlReporter()`](/reference/reporters#htmlreporter) wymienia wszystkie
+opcje.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Debugowanie przebiegu" icon="bug" href="/debugging">
+    Strony trace'a, ponowne uruchomienia w trybie headed i wykonywanie testu krok po kroku.
+  </Card>
+  <Card title="GitHub Actions" icon="/images/integrations/github-actions.svg" href="/ci/github-actions">
+    Pełny workflow, który uruchamia testy i przesyła wyniki.
+  </Card>
+</CardGroup>

@@ -1,0 +1,445 @@
+---
+title: Cache'owanie
+description: "Odtwarzaj zweryfikowane akcje agenta z cache'u odtwarzania bez żadnych wywołań modelu, a gdy UI się zmieni, pozwól agentowi przejąć sterowanie."
+"og:image": "https://e2e.com/docs/images/og/cache.png?v=d035986b13"
+"twitter:image": "https://e2e.com/docs/images/og/cache.png?v=d035986b13"
+keywords: [replay cache, cost, speed]
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+Cache odtwarzania zapisuje akcje z udanego kroku `agent.act()`, gdy
+późniejsze sprawdzenie potwierdzi wynik. W kolejnych przebiegach e2e
+odtwarza te akcje bez żadnych wywołań modelu. Gdy UI się zmieni i element
+albo oczekiwany stan końcowy przestanie pasować, agent przejmuje sterowanie,
+zaczynając od bieżącego ekranu. Zobacz
+[Samonaprawiające się testy](/self-healing).
+
+<VideoCard
+  id="FHTMtH0v4SI"
+  title="Jak działa agentowy cache w e2e?"
+  subtitle="W tym filmie Kacper pokazuje, jak e2e odtwarza akcje agenta bez wywołania modelu i co się dzieje, gdy aplikacja się zmienia."
+/>
+
+`agent.assert`, `agent.waitFor` i `agent.extract` zawsze działają na żywo.
+Podsumowanie przebiegu pokazuje, co stało się z twoimi krokami
+`agent.act`:
+
+```text
+           AI  4.1k tokens · 2 model calls · openai/gpt-6-luna-fast
+        Cache  4 replayed · 1 handed off · 1 missed · 1 not saved
+```
+
+`not saved` liczy kroki, które przeszły bez zapisania nagrania, zwykle
+dlatego, że po kroku nie było asercji albo krok nie spowodował widocznej
+zmiany w UI.
+
+## Kiedy powstaje nagranie
+
+Zawsze kończ test asercją. W trybie `read-write` e2e zapisuje nagrania
+`agent.act` na końcu testu tylko wtedy, gdy przeszło późniejsze sprawdzenie
+weryfikujące. Jedno sprawdzenie na końcu potwierdza wszystkie wcześniejsze
+`agent.act`.
+
+```ts title="tests/cart.e2e.ts"
+import { expect, test } from 'e2e';
+
+test('adds an item', async ({ app, agent, screen }) => {
+  await app.open('/cart');
+
+  await agent.act('add one item to the cart');
+
+  await expect(screen.getByRole('status')).toHaveText('1 item');
+});
+```
+
+| Liczy się jako weryfikacja | Nie liczy się |
+| --- | --- |
+| `expect(locator).toHaveText(...)` i inne matchery locatorów | `expect(value).toBe(...)` na zwykłej wartości |
+| `expect(browser).toHaveURL(...)` i inne asercje silnika | `expect.poll(...)` |
+| `locator.waitFor()`, `browser.waitForURL()` | `locator.textContent()` i inne odczyty |
+| `agent.assert(...)`, `agent.waitFor(...)` | `agent.extract(...)`, kolejne `act` albo samo przejście testu |
+
+W raporcie JSON `step.cache.write` mówi, co stało się z wpisem:
+
+| `step.cache.write` | Znaczenie |
+| --- | --- |
+| `saved` | Zapisany na potrzeby kolejnych przebiegów. |
+| `kept` | Istniejący wpis pozostał bez zmian. |
+| `unconfirmed` | Niezapisany, bo po kroku nie przeszło żadne sprawdzenie weryfikujące. |
+| `evicted` | Usunięty, bo odtworzenie się nie powiodło, wymagało naprawy albo nie zostało potwierdzone przed błędem. |
+| `no-change` | Niezapisany, bo nie zmieniła się żadna widoczna kontrolka ani trasa (obejmuje to też kroki, które działają tylko na [iframie z innego originu](/reference/web#framelocator)). Taki krok działa na żywo w każdym przebiegu. |
+| `not-written` | Niezapisany, bo store cache'u go odrzucił (na przykład z powodu przekroczenia limitu rozmiaru). |
+
+Jeśli test zakończy się błędem w trakcie, e2e i tak zapisuje wcześniejsze
+kroki, które zostały już potwierdzone, a wpis, którego odtworzenie się nie
+powiodło, usuwa z cache'u. Aby zachować kroki przygotowujące podczas
+debugowania nieudanej asercji, dodaj po nich szybkie `locator.waitFor()`.
+Anulowanie przebiegu nie zmienia cache'u.
+
+<Accordion title="Błędy wynikające z braku odpowiedzi modelu">
+Jeśli test kończy się błędem tylko dlatego, że nie udało się połączyć z
+modelem (brak skonfigurowanego modelu, odrzucony klucz API, limit zapytań
+albo awaria dostawcy), e2e nie usuwa twoich nagrań. Takie błędy nic nie mówią
+o twojej aplikacji, więc przebieg w trybie `read-write` bez dostępu do
+modelu nie wyczyści działających wpisów w cache'u.
+
+Błędy w scenariuszu nadal usuwają wpisy jak zwykle: nieprawidłowa odpowiedź
+modelu (`MODEL_OUTPUT_INVALID`), przepełnienie kontekstu
+(`CONTEXT_OVERFLOW`), odmowa (`MODEL_REFUSED`), `STEP_TIMEOUT` albo
+dowolny inny błąd w tej samej próbie (na przykład asercja w `afterEach`).
+</Accordion>
+
+## Co musi się zgadzać
+
+Każdy wpis w cache'u należy do jednego testu, targetu, polecenia, zestawu
+parametrów i agenta. Cache miss wystąpi, jeśli:
+
+- zmienisz nazwę testu, jego bloku `describe` albo targetu lub przeniesiesz
+  plik testu,
+- zmienisz treść polecenia albo zwykły parametr,
+- przełączysz się na innego agenta albo zmienisz jego `context` /
+  `agentContext`,
+- zmienisz silnik albo `projectId` lub `app.identity`.
+
+Ani zmiana modelu, ani aktualizacja silnika **nie** unieważnia twojego cache'u.
+Użyj `--no-cache`, gdy chcesz sprawdzić, jak radzi sobie nowy model.
+
+Dynamiczne wartości, takie jak znaczniki czasu albo generowane adresy
+e-mail, dawałyby cache miss w każdym przebiegu. Opakuj je w
+`unique()`, żeby e2e podstawiło nową wartość podczas odtwarzania:
+
+```ts
+import { unique } from 'e2e';
+
+const name = `E2E ${Date.now()} Company`;
+await agent.act('create a company named {name}', { params: { name: unique(name) } });
+await expect(screen.getByRole('heading', { name })).toBeVisible();
+```
+
+Używaj `unique()` dla danych, które scenariusz wpisuje albo wyświetla, a
+zwykłych parametrów dla wartości, od których zależy, jaką ścieżką pójdzie
+scenariusz (na przykład nazwy planu). Nie używaj wartości `unique()` wewnątrz wartości
+innego parametru, bo wtedy e2e nie nagra tego kroku.
+
+Dla URL-i preview, które zmieniają się przy każdym deployu, ustaw
+[`app.identity`](/reference/config#the-app-under-test), żeby nagrania
+pozostały ważne we wszystkich preview. Na urządzeniach mobilnych odtwarzanie
+rozpoznaje ekrany po
+[tytule ekranu](/reference/mobile#replay-cache-on-a-device).
+
+## Uruchamiaj test ponownie w trakcie poprawek
+
+Podczas pracy nad nieudanym testem zostaw cache w trybie `read-write`
+(domyślnym lokalnie). Wcześniejsze cele przygotowujące, które zostały już
+potwierdzone, odtwarzają się bez wywołań modelu:
+
+1. Uruchom tylko poprawiany test, podając numer linii:
+   `npx e2e run tests/cart.e2e.ts:3`.
+2. Nie zmieniaj nazwy testu ani treści przechodzących celów, bo to
+   [powoduje cache miss](#what-must-match).
+3. Przekaż `--retries 0`, jeśli ponowne próby są włączone (ponowne próby
+   pomijają odtwarzanie i wykonują każdy cel na żywo).
+4. Gdy test przejdzie, uruchom go raz z `--no-cache`, żeby potwierdzić, że
+   agent na żywo nadal osiąga cel bez nagrania.
+
+## Jak działa odtwarzanie
+
+1. **Sprawdza ekran początkowy**, żeby upewnić się, że aplikacja jest na tej
+   samej trasie.
+2. **Odtwarza każdą nagraną akcję**, dopasowując kontrolki po roli, nazwie,
+   test ID i otaczającym kontekście. e2e czeka, aż kontrolki się pojawią, i
+   zatrzymuje się, jeśli dopasowanie jest niejednoznaczne. Tapnięcie,
+   najechanie kursorem albo przeciągnięcie w punkcie nagranym wewnątrz
+   kontrolki czeka, aż ten punkt znajdzie się na ekranie wewnątrz tej
+   kontrolki. Przeciągnięcie, które czeka na jeden koniec, zatrzymuje się,
+   jeśli w międzyczasie pojawi się kontrolka nazwana tak jak drugi koniec.
+   Zatrzymuje się też, jeśli taka kontrolka zniknie, gdy nagrany punkt musi
+   wybierać między nimi. Czekając na kontrolkę znalezioną po test ID, e2e
+   nigdy nie przechodzi na kontrolkę o tej samej nazwie bez tego ID.
+   Przeciągnięcie z niejednoznacznym punktem upuszczenia zatrzymuje się
+   nawet wtedy, gdy źródło, które jest już na ekranie, wciąż się ładuje (jest
+   ukryte, nie ma bounding boxa albo jest poza widocznym obszarem). Na
+   źródło, którego jeszcze nie ma na ekranie, nadal czeka.
+3. **Sprawdza stan końcowy** (końcową trasę oraz kontrolki, które się
+   pojawiły, zniknęły albo zmieniły stan).
+4. **Kończy się bez wywołań modelu** albo przekazuje sterowanie agentowi na
+   żywo, razem z podsumowaniem tego, co już zostało wykonane.
+
+Wpisany tekst odtwarza się dosłownie. Przy wypełnieniu pola sekretem e2e
+pobiera bieżący sekret po nazwie i ponownie przeprowadza autoryzację.
+
+Odtwarzanie kończy się, gdy tylko pojawią się nagrane zmiany w UI, a to może
+nastąpić, zanim treść niżej na stronie skończy się ładować. Jeśli następny
+krok sprawdza treść ładowaną asynchronicznie, użyj `agent.waitFor` zamiast
+`agent.assert`.
+
+<Accordion title="Co liczy się jako ta sama trasa">
+Trasa obejmuje origin, ścieżkę i parametry zapytania, z pominięciem
+dynamicznych ID, tokenów, znaczników czasu i fragmentów. Na przykład
+`/orders/42?t=1727780000` i `/orders/7?t=1727780999` są traktowane jako ta
+sama trasa, a `?tab=notes` i `?tab=billing` albo `/products/a` i
+`/products/b` jako różne trasy.
+
+Strony na własnym originie twojej aplikacji są porównywane tylko po
+ścieżce, więc nagrania działają na różnych URL-ach preview, które mają
+wspólne `app.identity`.
+</Accordion>
+
+<Accordion title="Jak sprawdzenie końcowe weryfikuje ekran">
+- Podczas odtwarzania musi nastąpić co najmniej jedna nagrana zmiana (albo
+  ostatnia akcja musi przejść na inną trasę). Stan, który był na ekranie już
+  przed krokiem, się nie liczy.
+- Nieoczekiwany alert, którego nie było podczas nagrywania, zatrzymuje
+  odtwarzanie.
+- Zmienne wartości, takie jak daty, czasy trwania czy wygenerowane UUID, są
+  tolerowane, o ile nastąpiła też stabilna zmiana w UI. Liczba z etykietą,
+  która pojawiła się na tym samym ekranie (np. `3 records imported`), nadal
+  musi się zgadzać przy odtwarzaniu.
+- Kontrolki bez nazwy są dopasowywane po pozycji w nazwanym wierszu,
+  elemencie listy albo grupie. Jeśli test ID się zmieni, e2e wraca do
+  dopasowania po roli i nazwie, o ile jest ono jednoznaczne.
+</Accordion>
+
+## Dlaczego krok nie został odtworzony
+
+Szczegóły cache'u każdego kroku `act` znajdziesz na
+[stronie trace'a](/debugging#traces) i w `result.cache`.
+
+| Podsumowanie przebiegu | `step.cache.mode` | Znaczenie |
+| --- | --- | --- |
+| `replayed` | `self-finalized` | Odtworzony w całości bez wywołania modelu. |
+| `handed off` | `agent-concluded` | Zaczął się odtwarzać, a potem przekazał sterowanie agentowi. |
+| `missed` | `missed` | Działał na żywo od początku albo zakończył się błędem przy [`--strict-cache`](#fail-on-a-stale-recording). |
+
+Gdy krok ma cache miss albo przekazuje sterowanie agentowi, trace pokazuje
+powód i akcję, na której odtwarzanie się zatrzymało. Nagranie `truncated`
+nigdy się nie odtwarza, więc domyślny reporter informuje o tym także w linii
+kroku, w każdym przebiegu, dopóki krok się nie zmieni:
+
+```text
+   ✓ adds a note > agent.act "Add a note to the first row" 9.41s · 3 model calls · not replayed: truncated
+```
+
+| Powód | Co się stało | Co zrobić |
+| --- | --- | --- |
+| `no-entry` | Żadne nagranie nie pasuje do tego kroku i parametrów. | Nagra je następny udany przebieg potwierdzony sprawdzeniem. |
+| `retry` | Ponowne próby działają na żywo (chyba że włączone jest `--strict-cache`). | Nic. |
+| `invalid-entry` | Nagranie jest nieczytelne, za duże albo ma niezgodny schemat. | Uruchom `npx e2e cache clear`. |
+| `truncated` | Nagranie przekroczyło limit rozmiaru albo liczby akcji ([zobacz niżej](#limits-and-gaps)). | Podziel krok na mniejsze cele albo przekazuj sekrety jako referencje `Secret`. |
+| `wrong-context` | Aplikacja wystartowała na innej trasie niż podczas nagrywania. | Przed krokiem otwórz ten sam ekran. |
+| `target-not-found` | Nagrana kontrolka nie pojawiła się w ciągu 15 sekund. Przy tapnięciu, najechaniu kursorem albo przeciągnięciu w nagranym punkcie dotyczy to także kontrolki, która pozostała ukryta albo poza viewportem. | Po zmianie UI następny udany przebieg zaktualizuje cache. Nadaj kontrolkom bez nazwy etykiety albo umieść je w nazwanych kontenerach. |
+| `target-ambiguous` | Pasowało kilka kontrolek tam, gdzie nagranie oczekiwało jednej (albo zmieniła się liczba pasujących kontrolek). | Nadaj powtarzającym się kontrolkom różne nazwy albo użyj unikalnych danych testowych. |
+| `gap` | Akcji nie da się bezpiecznie odtworzyć ([zobacz niżej](#limits-and-gaps)). | Pozwól agentowi obsłużyć ją na żywo albo przekaż stałe wartości przez `params`. |
+| `action-failed` | Aplikacja odrzuciła odtworzoną akcję. | Sprawdź aplikację. |
+| `action-uncertain` | Odtworzona akcja zakończyła się błędem, ale mogła zadziałać; agent sprawdza ekran, zanim zacznie działać. | Sprawdź aplikację. |
+| `viewport-changed` | Tapnięcie, najechanie albo przeciągnięcie we współrzędnych zostało nagrane przy innym rozmiarze viewportu. | Utrzymuj stały rozmiar viewportu. |
+| `end-mismatch` | Wszystkie akcje się wykonały, ale oczekiwane zmiany w UI się nie zgadzały. | Sprawdź, czy przyczyną nie są dane pozostałe z poprzednich przebiegów, niestabilne banery albo prawdziwa regresja. |
+
+Aby wykluczyć cache podczas debugowania błędu, uruchom test raz z
+`--no-cache`:
+
+<CodeGroup>
+```bash npm
+npx e2e run --no-cache
+```
+
+```bash pnpm
+pnpm exec e2e run --no-cache
+```
+
+```bash bun
+bunx e2e run --no-cache
+```
+</CodeGroup>
+
+### Limity i luki
+
+Nagranie jest oznaczane jako `truncated`, jeśli krok wykonał więcej niż 50
+akcji, wpisał ciąg dłuższy niż 4096 znaków (albo bezpośrednio zarejestrowany
+sekret) lub wszedł w interakcję z kontrolką, która nie miała użytecznego
+opisu.
+
+Niektórych akcji nie da się bezpiecznie odtworzyć. Są oznaczane jako `gap`,
+więc zamiast tego obsługuje je agent na żywo:
+
+- wywołanie modyfikującego [narzędzia projektu](/tools) albo narzędzia,
+  które odczytuje [`services`](/tools#use-a-service-from-a-tool),
+- wpisanie wartości, którą agent odczytał z ekranu (np. świeżo
+  wygenerowanego kodu jednorazowego albo tokenu), wyliczył z bieżącej daty
+  albo odczytał ze zrzutu ekranu,
+- wpisanie wartości, którą [narzędzie](/tools) zwróciło w tym kroku albo
+  podało w komunikacie błędu (od `e2e` 0.27.0).
+  Gdy narzędzia kroku zwrócą więcej niż 1024 różne wartości, pojedynczy ciąg
+  dłuższy niż 16 384 znaki albo wynik, którego nie da się zserializować do
+  JSON-a, każda wpisana wartość, której nie podają wprost polecenie ani
+  `params`, jest luką.
+
+Wartości przekazane w poleceniu albo w `params` odtwarzają się normalnie.
+Podobnie wartości złożone przez agenta, chyba że wyniki narzędzi w tym
+kroku były za duże, żeby zachować je w całości. W polu kodu jednorazowego,
+a także w aktywnym polu w kroku, w którym takie pole się pojawiło, odtwarza
+się tylko cała wartość, która ma co najmniej dwa znaki i jest podana wprost
+w poleceniu albo w `params`. Kody wpisywane w osobne pola na cyfry są luką
+od pierwszego znaku.
+
+## Co zawiera nagranie
+
+Każdy wpis to plik JSON w `.e2e/cache/`, który zawiera nagrane akcje, opisy
+elementów docelowych, wpisany tekst, krótkie podsumowanie i oczekiwane
+sprawdzenia stanu końcowego. Nagrania nigdy nie przechowują promptów,
+transkryptów, zrzutów ekranu, drzew DOM ani wartości sekretów (przy
+wypełnieniu pola sekretem zapisywana jest tylko nazwa sekretu).
+
+<Warning>
+Wpisane wartości, które nie są sekretami, są przechowywane dosłownie.
+Przejrzyj diffy cache'u, zanim je zacommitujesz albo udostępnisz. Zobacz
+[zaufanie do cache'u](/reference/security#cache-trust).
+</Warning>
+
+## Tryby
+
+| Tryb | Odtwarza | Nagrywa | Domyślnie |
+| --- | --- | --- | --- |
+| `'read-write'` | tak | tak | lokalnie |
+| `'read-only'` | tak | nie | w CI, gdy `cache` nie jest ustawione |
+| `'off'` | nie | nie | `--no-cache` dla jednego przebiegu |
+
+```ts title="e2e.config.ts fragment"
+cache: 'off',
+// or
+cache: { mode: 'read-write', dir: '.e2e/cache' },
+```
+
+`--no-cache` nadpisuje konfigurację na jeden przebieg. W trybie
+`read-only` nieaktualne wpisy pozostają nietknięte, dopóki nie zastąpi ich
+przebieg w trybie `read-write`. Własny `cache.store` zastępuje plikowy
+store i w CI nie przełącza się domyślnie na `read-only`. Interaktywne
+sesje `e2e explore` i `e2e mcp` nie używają cache'u (chyba że MCP uruchamia
+test przez [`open_session {test}`](/reference/mcp#running-a-test)).
+
+## Współdziel cache między kopiami repozytorium
+
+Skieruj kilka kopii repozytorium albo worktree na jeden wspólny katalog za
+pomocą `E2E_CACHE_DIR` albo `--cache-dir`. Nadaj każdej kopii ten sam
+`projectId` (albo `name` w `package.json`), żeby wpisy pasowały niezależnie
+od ścieżek.
+
+- Zapisy są atomowe, więc równoległe przebiegi mogą współdzielić katalog.
+  Kopie repozytorium współdzielą wpisy, więc nieudany przebieg w dowolnej
+  kopii usuwa wspólny wpis, a różne branche z tą samą tożsamością aplikacji
+  nadpisują się nawzajem.
+- Gdy wspólny katalog jest ustawiony, cache zacommitowany w `cache.dir` nie
+  jest odczytywany.
+- Trzymaj osobny katalog dla każdego projektu, żeby `--strict-cache` nie
+  pomylił wpisów z innego repozytorium.
+
+```bash
+E2E_CACHE_DIR=~/.cache/my-app/e2e npx e2e run
+```
+
+## Zacommituj cache odtwarzania
+
+<span id="commit-your-traces" />
+
+`e2e init` dodaje `.e2e/cache/` do `.gitignore`. Aby udostępnić nagrania
+zespołowi i CI, usuń tę linię i zacommituj `.e2e/cache/`. CI domyślnie
+używa `read-only`, więc odtwarza zacommitowane wpisy bez ich modyfikowania.
+
+Lokalne przebiegi nie zaśmiecają twojego diffa w Gicie: e2e przepisuje
+plik cache'u tylko wtedy, gdy krok zostaje nagrany po raz pierwszy, naprawia
+się po zmianie UI, zostaje usunięty z cache'u albo aktualizacja `e2e`
+zmienia format klucza cache'u.
+
+## Kończ test błędem przy nieaktualnym nagraniu
+
+Domyślnie, jeśli zacommitowane nagranie przestanie pasować do aplikacji
+albo krok nie ma nagrania, sterowanie przejmuje agent na żywo, a CI płaci za
+wywołania modelu w każdym przebiegu, dopóki ktoś nie zaktualizuje
+cache'u. Dodaj flagę `--strict-cache` (albo ustaw `cache: { strict: true }`), a
+`agent.act` nigdy nie wywoła modelu. Odtworzy nagranie albo zakończy się
+błędem:
+
+<CodeGroup>
+```bash npm
+CI=1 npx e2e run --strict-cache
+```
+
+```bash pnpm
+CI=1 pnpm exec e2e run --strict-cache
+```
+
+```bash bun
+CI=1 bunx e2e run --strict-cache
+```
+</CodeGroup>
+
+| Nagranie kroku | Wynik |
+| --- | --- |
+| Odtwarza się w całości | Przechodzi, bez wywołania modelu. |
+| Przestało pasować do aplikacji albo zmienił się jego klucz cache'u | Kończy się błędem `REPLAY_STALE`. |
+| Nie istnieje albo nie da się odczytać store'u | Kończy się błędem `REPLAY_MISSING`. |
+| Ma `gap` albo jest `truncated` ([Limity i luki](#limits-and-gaps)) | Kończy się błędem `REPLAY_MISSING`. |
+
+Oba błędy kończą się kodem wyjścia 2 bez ponownej próby, a tryb strict
+nigdy nie zapisuje ani nie usuwa plików cache'u. Tylko wbudowany plikowy
+store może rozpoznać zmieniony klucz cache'u: przy własnym
+`cache.store` taki krok kończy się błędem jako brakujący. `--strict-cache` z
+wyłączonym cache'em to błąd konfiguracji. `REPLAY_MISSING` jest dostępne od
+`e2e` 0.27.0: wcześniejsze wersje wykonują na żywo krok, który nie ma
+nagrania nadającego się do odtworzenia.
+
+Aby nagrać brakujący krok albo odświeżyć nieaktualny:
+
+1. Uruchom test lokalnie w trybie `read-write` bez `--strict-cache`
+   (wyłącz `cache.strict`, jeśli twoja konfiguracja go ustawia).
+2. Zacommituj nowy albo zaktualizowany plik cache'u.
+
+Krok z nagraniem `gap` albo `truncated` nie zadziała w trybie strict,
+niezależnie od tego, ile razy go nagrasz. Przekaż wpisywaną w nim wartość
+przez `params`, podziel go na mniejsze cele albo wykonaj tę część
+wywołaniami `screen`.
+
+<Note>
+`agent.assert`, `agent.waitFor` i `agent.extract` nigdy nie są nagrywane,
+więc w trybie strict też wywołują swój model. Przebieg, który używa tylko
+`agent.act` i `expect`, nie potrzebuje w CI klucza do modelu.
+</Note>
+
+## Przeglądaj cache
+
+<CodeGroup>
+```bash npm
+npx e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+npx e2e cache stats   # entry count and size
+npx e2e cache clear   # delete every entry
+```
+
+```bash pnpm
+pnpm exec e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+pnpm exec e2e cache stats   # entry count and size
+pnpm exec e2e cache clear   # delete every entry
+```
+
+```bash bun
+bunx e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+bunx e2e cache stats   # entry count and size
+bunx e2e cache clear   # delete every entry
+```
+</CodeGroup>
+
+<Note>
+Procent `cached` w zużyciu AI to cache promptów po stronie dostawcy. Obniża
+koszt wywołania modelu. Cache odtwarzania pomija to wywołanie.
+</Note>
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Referencja konfiguracji" icon="sliders" href="/reference/config#cache">
+    `mode`, `store`, `dir`.
+  </Card>
+  <Card title="Referencja CLI" icon="terminal" href="/reference/cli#e2e-cache">
+    `e2e cache ls`, `stats`, `clear`.
+  </Card>
+</CardGroup>

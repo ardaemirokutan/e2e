@@ -167,6 +167,7 @@ launching a fresh one.
   to quit it, and no later run's cleanup ends it.
 - When no copy runs, `app.open()` launches one as without `attach`, and the
   session quits that copy when it closes.
+- A copy with no window open opens on an empty screen.
 - When several copies run, it attaches to the one in front, and fails with
   `INVALID_STATE` when none is.
 - For an `appPath` target, only a copy started from that bundle counts. For a
@@ -180,6 +181,7 @@ launching a fresh one.
 | Throws | When |
 | --- | --- |
 | `INVALID_STATE` | `app.open()`: several copies run and none is in front, or a copy runs and the target declares `launchArguments`, which a running copy cannot be given. |
+| `ENGINE_FAILURE` | `app.open()`: the screen is locked, the copy quit while the session waited for its window, or the copy had 10 s to show a window accessibility can read and did not. |
 | `UNSUPPORTED_CAPABILITY` | `desktop.closeApp()` on a copy the session attached to. |
 
 The model reads what the attached copy shows, such as your messages and
@@ -434,7 +436,7 @@ await desktop.keyboard.type('hello');
 | --- | --- |
 | `UNSUPPORTED_CAPABILITY` | `press`: the key is not in the press grammar, has no key on this OS (`Insert` on macOS, `+`, or a character such as `!` or `é`), needs the real keyboard on Windows while the app is in the background, or is a shortcut the engine refuses. |
 | `APP_NOT_OPEN` | `press` or `type`: the app is not running. Open it with `app.open()`. |
-| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window. Nothing was sent. |
+| `ACTION_FAILED` | `press`: the app runs but has no window, or, without `physicalInput`, the active window is not the app's key window or (on macOS, from `@e2e-dev/desktop` 0.2.0) the shortcut's menu item is disabled while the app is in the background. Nothing was sent. |
 | `INVALID_ARGUMENT` | `type`: `text` is not a string. |
 | `ACTION_FAILED` | `type`: no field has keyboard focus, the focused control takes no text, or the text holds a NUL character. Nothing was sent. |
 
@@ -590,9 +592,19 @@ is not the key window gets none.
   punctuation needs a layout that types it without Shift: on AZERTY,
   `ControlOrMeta+2` fails as unsupported.
 - On macOS without `physicalInput`, a `ControlOrMeta` shortcut reaches only
-  the app's menu bar. A menu item's shortcut works, but one that the focused
-  control or the key window handles (Copy, Paste, Select All, a SwiftUI
-  button's `.keyboardShortcut`) does nothing, and `press` still succeeds. Use
+  the app's menu bar. A menu item's shortcut works while the item is enabled.
+  An app in the background disables the items that act on its window's
+  content, such as Bold, Close, and Save, so `press` fails with
+  `ACTION_FAILED`, names the item, and sends nothing. It reads the menu bar
+  for at most 1 second first, and sends the key when it cannot read it whole
+  in that time, or when it has more menus or items than the check reads. This
+  is available from
+  `@e2e-dev/desktop` 0.2.0: earlier releases send the key, and `press`
+  succeeds with no effect. Run `--headed`, which
+  brings the app to the front and leaves your pointer free, or use
+  `physicalInput: true`. A shortcut that the focused control or the key
+  window handles (Copy, Paste, Select All, a SwiftUI button's
+  `.keyboardShortcut`) does nothing, and `press` still succeeds. Use
   `physicalInput: true` for those.
 - On Windows without `physicalInput`, keys and text go into the focused
   control's message queue, so the app stays in the background. A shortcut
@@ -635,10 +647,11 @@ items. Window chrome (Close, Minimize, Zoom) is left out.
   app that is not running.
 - A read goes down [`maxDepth`](#maxdepth) levels and takes at most 8,000
   elements.
-- If the screen is locked, the window tree is deeper than `maxDepth`, or the
-  window holds more than 8,000 elements, locators keep retrying until their
-  timeout instead of returning false negatives, and screenshots of that
-  window are refused.
+- A read that finds the screen locked fails at once with `ENGINE_FAILURE`,
+  never an empty screen. Unlock it and run again.
+- If the window tree is deeper than `maxDepth`, or the window holds more than
+  8,000 elements, locators keep retrying until their timeout instead of
+  returning false negatives, and screenshots of that window are refused.
 - The app's menu bar isn't readable yet. Trigger a menu item with a key
   shortcut (`press`).
 - Browser windows, Electron apps, and web views aren't supported. Use

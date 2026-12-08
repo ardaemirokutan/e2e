@@ -1,0 +1,198 @@
+---
+title: Agenci i persony
+description: "Skonfiguruj w jednym zestawie testów kilku nazwanych agentów AI, każdego z własnym modelem, instrukcjami i narzędziami, przypisz do nich testy i uruchom jeden scenariusz jako różne persony."
+"og:image": "https://e2e.com/docs/images/og/agents.png?v=94dc88725f"
+"twitter:image": "https://e2e.com/docs/images/og/agents.png?v=94dc88725f"
+---
+
+import { Video } from '../snippets/video.jsx';
+
+Agent to nazwany wpis w `agents` z własnym modelem, instrukcjami
+i narzędziami. Testy używają agenta `default`, chyba że wybierzesz innego.
+Dodaj kolejnych agentów, żeby porównać modele albo uruchomić jeden scenariusz
+jako kilka person.
+
+## Zdefiniuj nazwanych agentów
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'Plans are called tiers. Billing lives under Settings. "Approve" on an order refunds it.';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    thorough: {
+      model: gateway('anthropic/claude-opus-5'),
+      system: 'Verify every claim on screen before concluding a step.',
+      context: vocabulary,
+    },
+    buyer: { model: gateway('openai/gpt-6-luna-fast'), system: 'You are a first-time buyer.', context: vocabulary },
+    admin: { model: gateway('openai/gpt-6-luna-fast'), system: 'You manage orders and approve refunds.', context: vocabulary },
+  },
+} satisfies E2EConfig;
+```
+
+Wpis zawiera `model`, opcjonalny [`judge`](/models#a-judge-of-its-own),
+`system`, `context`, [narzędzia](/tools), budżety i `providerOptions`.
+`maxSteps` ogranicza liczbę akcji w jednym kroku, a `maxModelCalls` liczbę
+jego wywołań modelu: domyślnie 25, najwyżej 100. Zobacz
+[dokumentację konfiguracji](/reference/config#agents).
+
+Wpisy nie dziedziczą ustawień po `default`. Każdemu wpisowi ustaw model i
+kontekst, których potrzebuje, na przykład ze wspólnej stałej, jak wyżej.
+
+[Własny executor](/executors) ustawiasz w `executor`. Model, model
+oceniający, kontekst i budżety nadal obowiązują. `system` i `tools` są
+odrzucane, bo executor ma własny prompt i własne narzędzia.
+
+## Instrukcje i słownictwo
+
+| | `system` | `context` |
+|---|---|---|
+| Odpowiada na pytanie | Jak ma działać agent, który wykonuje akcje? | Jak ta aplikacja nazywa poszczególne rzeczy? |
+| Kto to czyta | Tylko pętla wykonywania akcji | Każde wywołanie modelu: tury wykonywania akcji i modele oceniające stojące za `assert`, `waitFor` i `extract` |
+| Co tu umieścić | Personę, poziom ostrożności, co sprawdzić przed zakończeniem, jak traktować nieoczekiwane okna dialogowe | Nazwy ekranów i menu, gdzie znajduje się dana funkcja, który przycisk wysyła formularz, terminy z domeny |
+| Gdzie to ustawić | `agents.<name>.system` | `agents.<name>.context`, najwyżej 16 KiB, chyba że `maxContextBytes` podniesie ten limit |
+
+Model oceniający nigdy nie widzi `system`, więc zdanie „krok jest skończony,
+gdy formularz się zamknie” nie obniży poprzeczki dla werdyktu. Prosta
+zasada: to, co jest prawdą dla każdego testera tej aplikacji, trafia do
+`context`, a to, co jest prawdą dla tego testera w każdej aplikacji, do
+`system`.
+
+Test albo grupa dopisuje własne słownictwo do `context` przez
+`agentContext`. Używaj go do faktów, które zna tylko ten test, na przykład
+danych testowych (seed) albo feature flagi, która zmienia etykietę:
+
+```ts title="tests/billing.e2e.ts"
+import { describe, test } from 'e2e';
+
+describe('billing', { agentContext: 'The seeded workspace is called "Acme Trial".' }, () => {
+  test('upgrades the tier', async ({ agent }) => { /* ... */ });
+});
+```
+
+Nie wpisuj instrukcji do `agentContext`: trafia on także do modeli
+oceniających.
+
+Przy uruchomieniu przez `e2e run` każdy prompt zawiera też ścieżkę tytułów
+testu, na przykład `Test: billing > upgrades the tier`. Modele oceniające
+też ją czytają, więc nazwij test od tego, co sprawdza, a nie od werdyktu,
+którego się spodziewasz.
+
+## Wybierz agenta dla przebiegu
+
+`--agent` wybiera agenta dla testów, które nie mają przypisanego własnego.
+Podaj listę nazw rozdzielonych przecinkami, żeby uruchomić każdy test raz
+dla każdego agenta:
+
+<CodeGroup>
+```bash npm
+npx e2e run --agent thorough tests/checkout.e2e.ts
+npx e2e run --agent buyer,admin
+```
+
+```bash pnpm
+pnpm exec e2e run --agent thorough tests/checkout.e2e.ts
+pnpm exec e2e run --agent buyer,admin
+```
+
+```bash bun
+bunx e2e run --agent thorough tests/checkout.e2e.ts
+bunx e2e run --agent buyer,admin
+```
+</CodeGroup>
+
+## Przypisz agenta w zestawie testów
+
+Agenta może wybrać test, blok describe albo pojedyncze wywołanie. Wygrywa
+najbliższe ustawienie: wywołanie, potem test, potem grupy nadrzędne,
+a na końcu przebieg.
+
+```ts title="tests/checkout.e2e.ts"
+import { describe, test } from 'e2e';
+
+describe('checkout as a first-time buyer', { agent: 'buyer' }, () => {
+  test('pays for one item', async ({ app, agent }) => { /* ... */ });
+
+  describe('refunds', { agent: 'admin' }, () => {
+    test('refunds the order', async ({ agent }) => { /* ... */ });
+  });
+
+  test('reorders, and the admin approves', async ({ app, agent }) => {
+    await app.open('/orders');
+    await agent.act('reorder the most recent order');
+    // The admin's act call sees what the earlier steps of this test did.
+    await agent.act('approve the pending reorder', { agent: 'admin' });
+    await agent.assert('the reorder shows as approved');
+  });
+});
+```
+
+`--agent` nie nadpisuje agenta przypisanego w teście. Nieznana nazwa
+agenta w teście albo grupie kończy błędem zbieranie testów, a nieznana
+nazwa podana w wywołaniu kończy błędem ten krok. Raporty zapisują, który agent wykonał
+każdy krok.
+
+## Jeden scenariusz, kilka person
+
+<Video>
+  <video src="/images/personas.mp4" aria-label="Czterech agentów, z których każdy jest personą czytającą w jednym języku, uruchamia te same testy lokalizacji. Przebieg po arabsku kończy się błędem na przycisku, który został po angielsku." muted loop playsInline controls />
+
+  Cztery persony, po jednej na język, uruchamiają ten sam zestaw testów lokalizacji.
+</Video>
+
+Przekaż tablicę agentów, żeby uruchomić ten sam test raz z każdą personą:
+
+```ts title="tests/checkout.e2e.ts"
+import { describe, test } from 'e2e';
+
+describe('checkout', { agent: ['buyer', 'admin'] }, () => {
+  test('pays for one item', async ({ app, agent }) => { /* runs once per persona */ });
+  test('applies a promo code', async ({ app, agent }) => { /* ... */ });
+});
+```
+
+Każdy agent dostaje własny wynik i własny katalog artefaktów. Nazwy testów
+w terminalu i w JUnit zawierają agenta, na przykład `[admin]`.
+
+`--agent` wybiera spośród przypisanych agentów i nigdy nie dodaje nowego.
+Tutaj `--agent admin` uruchamia tylko `admin`. `--agent thorough` nie pasuje
+do żadnego z nich, więc nadal uruchamiają się oba.
+
+Grupa sekwencyjna (serial) uruchamia się jako jedna całość dla każdego
+agenta, a jej testy używają agenta przypisanego do grupy. Do testu
+przygotowującego możesz przypisać najwyżej jednego agenta.
+
+Każdy agent nagrywa własne wpisy w [cache'u odtwarzania](/cache), z kluczem
+opartym na jego nazwie i kontekście. `buyer` nigdy nie odtwarza kroków
+agenta `admin`, a zmieniony `agentContext` powoduje ponowne nagranie.
+
+Agent to nie zalogowany użytkownik. Dla zalogowanych person połącz każdego
+agenta z `session` w osobnym bloku describe. Zobacz
+[Uwierzytelnianie](/authentication#several-signed-in-users).
+
+## Dostosuj agenta do swoich potrzeb
+
+Gdy krok kończy się błędem albo zużywa za dużo wywołań, otwórz jego raport
+albo uruchom testy z `--debug`, żeby zobaczyć transkrypt. Najpierw popraw
+polecenie, używając etykiet widocznych na ekranie. Gdy problem dotyczy
+kilku testów, popraw agenta: słownictwo w `context`, instrukcje w `system`
+albo [narzędzie](/tools) do operacji takiej jak wypełnienie koszyka przez
+testowe API. Żeby porównać modele albo `providerOptions`, uruchom te same
+testy z `--agent <name>`.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Narzędzia projektu" icon="wrench" href="/tools">
+    Przekaż agentowi testowe API albo zestaw narzędzi do obsługi urządzenia.
+  </Card>
+  <Card title="Własne executory" icon="gears" href="/executors">
+    Zmień sposób, w jaki agent wybiera i wykonuje akcje.
+  </Card>
+</CardGroup>

@@ -64,6 +64,8 @@ translation moves or goes with it in the same change.
 - Keep product, package, and API names in English: e2e, Playwright,
   `@e2e-dev/web`, MCP, CI, GitHub Actions. Keep literal CLI option labels
   such as **None** unchanged so readers can find them in the terminal.
+- Product names inflect like other English terms: „Cursora”, „Codexa”, „w Codexie”. *Claude Code* stays uninflected.
+- Address the reader without gendered past-tense forms: „to, co jest w teście”, not „to, co napisałeś”.
 - Inflect English terms that stay in English by Polish rules. No apostrophe
   when the last letter is pronounced (`workera`, `runnera`, `targetu`,
   `commita`); an apostrophe when it is silent (`cache'u`, `trace'a`,
@@ -110,7 +112,7 @@ translation moves or goes with it in the same change.
 | device | urządzenie |
 | simulator, emulator | symulator, emulator |
 | real device | fizyczne urządzenie |
-| lease (a device) | wypożyczenie, wypożyczać |
+| lease (a device, a browser) | rezerwacja, rezerwować |
 | launch arguments | argumenty uruchomieniowe |
 | warm-up | wstępne uruchomienie (warm-up) |
 | daemon | daemon („daemona”) |
@@ -121,9 +123,10 @@ translation moves or goes with it in the same change.
 | deep link | deep link |
 | worker | worker |
 | retry | ponowna próba |
+| rerun | ponowne uruchomienie |
 | flaky test | niestabilny test (flaky); *flaky* as a report status |
 | attempt | próba |
-| run (noun) | uruchomienie |
+| run (noun, a test run) | przebieg („przebieg testów”); „uruchomienie” only for launching an app, device, server, or command |
 | trace | trace („trace'a”, „trace'y”) |
 | report, reporter | raport, reporter |
 | secret | sekret |
@@ -141,7 +144,7 @@ translation moves or goes with it in the same change.
 | visual testing | testy wizualne |
 | self-healing | samonaprawiające się testy (self-healing) |
 | user flow | ścieżka użytkownika |
-| flow | przepływ |
+| flow | scenariusz |
 | pull request | pull request |
 | commit (verb) | commitować, zacommitować |
 | mock | mock, mockować |
@@ -163,6 +166,24 @@ translation moves or goes with it in the same change.
 | exit code | kod wyjścia |
 | subscription | subskrypcja |
 | sign in | zalogować się |
+| setup test | test przygotowujący |
+| handle (opaque value) | referencja |
+| persona | persona („persony”) |
+| findings (exploration) | wykryte problemy |
+| route (URL path in the app) | trasa |
+| merge base | merge base („merge base'u”) |
+| branch (git) | branch („brancha”, „na branchu”) |
+| checkout (a copy of the repo) | kopia repozytorium |
+| cache store | store („store'u”) |
+| baseline (screenshot) | zrzut referencyjny |
+| strict mode | tryb strict |
+| release gate | testy blokujące wydanie |
+| serial group | grupa sekwencyjna (serial) |
+| credentials | dane logowania (user sign-in); dane uwierzytelniające (API keys, tokens, headers) |
+| secret fill | wypełnienie pola sekretem |
+| seed data | dane testowe (seed), seedować |
+| test collection | zbieranie testów |
+| checkbox, radio button | checkbox („checkboxy”), radio button („radio buttony”) |
 | dev server | serwer deweloperski |
 | reference (docs) | Referencja (tab, cards); dokumentacja / opis API (prose) |
 | Next (closing heading) | Co dalej |

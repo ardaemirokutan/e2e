@@ -12,6 +12,7 @@ use crate::windows;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
+mod menus;
 mod pointer;
 mod scroll;
 mod select;
@@ -562,6 +563,8 @@ pub fn press(pid: i32, window: u32, combo: &str, physical: bool, focused: Option
             raise(pid, &element)?;
             Route::Physical
         } else {
+            // Before the focus checks: the menu scan takes time, in which a sheet can open and take the key.
+            background_shortcut(pid, &combo, deadline)?;
             key_window(pid, &element)?;
             Route::Process(pid)
         };
@@ -590,6 +593,59 @@ pub fn press(pid: i32, window: u32, combo: &str, physical: bool, focused: Option
         go("press")?;
         input::press(&combo, route).map_err(Failure::delivered)
     })
+}
+
+/// The longest a press reads the app's menu bar for its shortcut's item. TextEdit's takes about 150 ms.
+const MENU_SCAN: Duration = Duration::from_millis(1000);
+/// What the scan leaves of a press's budget for the window and focus checks and the key itself.
+const SEND_RESERVE: Duration = Duration::from_millis(500);
+
+/// How long each read that confirms a refusal may take: a few, after the scan, within `SEND_RESERVE`.
+const RECHECK_SECONDS: f32 = 0.1;
+
+/// Whether a shortcut whose menu `item` the scan read as disabled is still refused, read again just before the refusal:
+/// the app may have come to the front, or enabled the item, while the scan read the rest of the menu bar. Only an app
+/// that reads as in the background, with the item read as disabled, is refused; a read that fails sends the key.
+fn still_refused(pid: i32, item: &Element) -> bool {
+    let read = |element: &Element, name: &str| {
+        element.set_timeout(RECHECK_SECONDS);
+        let value = element.attribute(name).ok().and_then(|value| value.boolean());
+        element.set_timeout(0.0);
+        value
+    };
+    read(&Element::application(pid), "AXFrontmost") == Some(false) && read(item, "AXEnabled") == Some(false)
+}
+
+/// When the menu scan of a press that started at `now` ends: after `MENU_SCAN`, and `SEND_RESERVE` before the press's
+/// `deadline`, so a scan that uses all its time still leaves the key time to go out. With less than that left, the scan
+/// reads nothing and the key is sent.
+fn menu_scan_end(now: Instant, deadline: Instant) -> Instant {
+    (now + MENU_SCAN).min(deadline.checked_sub(SEND_RESERVE).unwrap_or(now))
+}
+
+/// Refuses a shortcut the app would ignore: one whose menu item is disabled while the app is in the background, as
+/// AppKit disables the items that act on a window's content (Bold, Close, Save) in an app with no key window. The key
+/// would still arrive, and the press would succeed with no effect.
+fn background_shortcut(pid: i32, combo: &input::Combo, deadline: Instant) -> Outcome<()> {
+    let Some((character, modifiers)) = combo.menu_equivalent() else { return Ok(()) };
+    if frontmost(pid)? {
+        return Ok(());
+    }
+    // The scan only explains a key: it gets a bounded share of the budget, and the key goes out unexplained after it.
+    let Some(item) = menus::find(pid, character, modifiers, menu_scan_end(Instant::now(), deadline)).filter(|item| !item.enabled) else {
+        return Ok(());
+    };
+    if !still_refused(pid, &item.element) {
+        return Ok(());
+    }
+    Err(Failure::refused(
+        codes::ACTION_FAILED,
+        format!(
+            "the shortcut's menu item \"{}\" is disabled while the app is in the background, so the key would do nothing; nothing was sent. Bring the app to the front (open it headed, or with physicalInput) and press again",
+            item.path.join(" › ")
+        ),
+    )
+    .with_details(serde_json::json!({ "cause": "menu_item_disabled_in_background", "menuItem": item.path })))
 }
 
 /// Whether the app is the frontmost one. A read the app did not answer in time is a stall.
@@ -1169,6 +1225,19 @@ mod tests {
         assert_eq!((failed.code, failed.delivery), (codes::ACTION_FAILED, Delivery::Unknown));
         let gone = answer(AX_INVALID_ELEMENT, None).expect_err("went away as it was sent");
         assert_eq!(gone.delivery, Delivery::Unknown);
+    }
+
+    #[test]
+    fn ends_the_menu_scan_in_time_to_send_the_key() {
+        use super::{MENU_SCAN, SEND_RESERVE, menu_scan_end};
+        let now = Instant::now();
+        // A press with time to spare scans for MENU_SCAN.
+        assert_eq!(menu_scan_end(now, now + Duration::from_secs(5)), now + MENU_SCAN);
+        // A press with less than MENU_SCAN left keeps SEND_RESERVE for the key.
+        let soon = now + SEND_RESERVE + Duration::from_millis(300);
+        assert_eq!(menu_scan_end(now, soon), now + Duration::from_millis(300));
+        // A press with less than SEND_RESERVE left scans nothing.
+        assert!(menu_scan_end(now, now + Duration::from_millis(100)) <= now);
     }
 
     #[test]

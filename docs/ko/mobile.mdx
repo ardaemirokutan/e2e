@@ -1,0 +1,945 @@
+---
+title: 모바일
+description: "시뮬레이터, 에뮬레이터, 연결된 폰에서 @e2e-dev/mobile로 iOS·Android 앱을 테스트합니다. 웹 테스트와 같은 agent, screen, expect API를 씁니다."
+"og:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
+"twitter:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
+keywords: [iOS, Android, iPhone, iPad, simulator, emulator]
+---
+
+import { Video } from '../snippets/video.jsx';
+
+`@e2e-dev/mobile`은 iOS 시뮬레이터, Android 에뮬레이터, 머신에 연결된
+폰에서 테스트를 실행합니다.
+[agent-device](https://github.com/callstack/agent-device) 위에 만들어졌습니다.
+테스트는 브라우저 테스트와 같은 `agent`, `screen`, `expect` API를
+사용합니다.
+
+## 설정하기
+
+Xcode와 iOS 시뮬레이터 런타임을 설치하거나, Android SDK와 에뮬레이터를
+준비하세요. 그런 다음 [퀵스타트](/quickstart)를 따라 **Mobile**을
+고르세요. 마법사는 macOS에서는 iOS, 그 외에서는 Android를 선택하고,
+Settings 앱을 타깃으로 워커 하나에서 돌리므로 앱을 가리키기 전에 테스트가
+한 번 실행됩니다. 디바이스 부팅은 테스트 타이밍이
+시작되기 전에 일어나며 `launchTimeout`에 포함되지 않습니다. 완성된 설정은
+[예제 프로젝트](/example-projects)를 보세요.
+
+설정을 확인하세요:
+
+<CodeGroup>
+```bash npm
+npx e2e doctor
+```
+
+```bash pnpm
+pnpm exec e2e doctor
+```
+
+```bash bun
+bunx e2e doctor
+```
+</CodeGroup>
+
+agent-device, Xcode 또는 Android SDK, 타깃이 이름 붙인 각 디바이스,
+`appPath` 빌드를 검사합니다. `appPath`가 없으면 디바이스가 하나 부팅된
+상태에서 `bundleId`가 설치돼 있는지 확인합니다.
+[`e2e doctor`](/reference/cli#e2e-doctor)를 보세요.
+
+## 앱을 가리키기
+
+타깃의 `app.bundleId`를 앱의 번들 ID 또는 패키지 이름으로 설정하세요.
+`app.open()`, `app.restart()`, `app.clearState()`가 그 앱을 실행합니다.
+빌드를 지정하려면 `appPath`를 추가하세요. iOS는 `.app` 번들, Android는
+`.apk`입니다:
+
+```ts
+{
+  name: 'ios',
+  engine: mobile({ platform: 'ios' }),
+  app: {
+    bundleId: 'com.example.app',
+    appPath: './build/MyApp.app', // the iOS .app bundle
+  },
+}
+```
+
+디바이스 타깃에는 `bundleId`, `appPath`, 또는 둘 다 필요합니다. 엔진은
+스스로 아무것도 설치하지 않습니다. 디바이스마다 한 번
+`device.installApp()`을 호출하세요.
+[워커 픽스처](/fixtures#share-a-fixture-across-a-worker) 안에서
+[`auto: true`](/fixtures#run-a-fixture-for-every-test)와 함께요.
+경로가 없으면 `app.appPath`를 설치합니다.
+`bundleId`가 없으면 `app.open()`은 빌드가 설치한 앱을 실행합니다.
+
+CI에서 스위트를 돌리려면 [모바일 잡](/ci#mobile-jobs)을 보세요.
+
+### 실행 인자와 권한
+
+`app.launchArguments`와 `app.permissions`는 새로 실행할 때마다
+적용됩니다.
+
+```ts
+app: {
+  bundleId: 'com.example.app',
+  launchArguments: ['-e2e', 'YES'],
+  permissions: { camera: 'grant', notifications: 'deny', location: 'reset' },
+},
+```
+
+- 실행 인자는 iOS에서는 프로세스 인자이고, Android에서는 `am start`
+  인자입니다. 객체로 각 인자를 이름 붙이면 `{ e2e: true }`는 iOS에서
+  `-e2e YES`, Android에서 `--ez e2e true`가 됩니다.
+  [레퍼런스](/reference/mobile#launch-arguments-and-permissions)를
+  보세요.
+- 권한은 실행 전에 설정되므로 시스템 프롬프트가 뜨지 않습니다.
+  `app.clearState()`는 데이터와 함께 권한을 리셋한 뒤 다시 설정합니다.
+- iOS에서 `deny`는 프롬프트 없이 앱에 거부를 알립니다. Android에서는
+  권한을 철회하므로 OS가 다시 묻습니다.
+- `permissions: 'all'`은 플랫폼이 설정할 수 있는 모든 권한을 허용합니다.
+  Android에서는 앱이 선언한 각 런타임 권한, iOS 시뮬레이터에서는 런타임이
+  설정할 수 있는 각 개인정보 서비스이며 location은 `always`입니다.
+  Android는 `INTERNET`처럼 설치 시 허용하는 권한은 건너뜁니다.
+  시뮬레이터는 notifications 설정을 거부하므로
+  `device.alert('accept')`로 그 프롬프트를 수락하세요.
+- 실행 전 워밍업은 둘 다 넘기지 않으므로, 각 테스트는 `app.open()`으로
+  시작하세요.
+- 빌드 모드를 고르는 인자는 앱 자체를 바꿉니다. 모드마다
+  `app.identity`를 따로 두어 기록이 섞이지 않게 하세요.
+
+한 테스트만 자체 값으로 실행하려면 `device.openApp`을 쓰세요. 넘긴 각
+옵션은 타깃의 해당 값 전체를 바꿉니다. `permissions: { camera: 'deny' }`는
+타깃의 다른 권한을 버립니다. 타깃 앱을 다시 실행할 때 넘기지 않은
+옵션은 타깃 값을 유지합니다:
+
+```ts
+await device.openApp('com.example.app', { relaunch: true, permissions: { camera: 'deny' } });
+```
+
+### 다른 언어로 앱 실행하기
+
+iOS에서는 실행 인자로 그 실행의 앱 언어와 지역을 설정합니다. 디바이스
+자체 언어는 그대로입니다. 언어마다 타깃을 하나 추가하세요:
+
+```ts
+{
+  name: 'ios-fr',
+  engine: mobile({ platform: 'ios' }),
+  app: {
+    bundleId: 'com.example.app',
+    launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' },
+  },
+}
+```
+
+- 리스트로는 같은 실행이
+  `['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR']`입니다.
+- 앱이 해당 언어를 포함해야 합니다. 없으면 iOS는 개발 언어를 보여 줍니다.
+- Android에는 언어용 실행 인자가 없습니다. Android 타깃의 객체에
+  `AppleLanguages` 또는 `AppleLocale`이 있으면 설정 로드에서 실패합니다.
+  호스팅 디바이스에서는 `browserstack()` 또는 `testmu()`에 `language`와
+  `locale`을 설정하세요. 로컬 디바이스에서는 실행 전에 디바이스 언어를
+  바꾸세요.
+
+### Expo 개발 빌드
+
+개발 빌드(`expo-dev-client`)는 개발 런처에서 열리고 개발 서버에서
+JavaScript를 불러옵니다. iOS 시뮬레이터에서는 아래 실행 인자가 서버를
+바로 열고 개발 메뉴, 온보딩 시트, 플로팅 버튼을 끕니다. `app.command`가
+서버를 시작합니다:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+export default {
+  targets: [
+    {
+      engine: mobile({ platform: 'ios' }),
+      app: {
+        bundleId: 'com.example.app',
+        launchArguments: [
+          '--initialUrl', 'http://localhost:8081',
+          '-EXDevMenuShowsAtLaunch', 'NO',
+          '-EXDevMenuIsOnboardingFinished', 'YES',
+          '-EXDevMenuShowFloatingActionButton', 'NO',
+        ],
+        command: { executable: 'npx', args: ['expo', 'start', '--port', '8081'] },
+        readyUrl: 'http://localhost:8081/status',
+      },
+    },
+  ],
+} satisfies E2EConfig;
+```
+
+- 워밍업은 앱을 개발 런처에 남겨 둡니다. 각 테스트는 `app.open()`으로
+  시작하세요.
+- 첫 실행은 개발 서버가 앱을 번들할 때까지 기다립니다. 테스트의 첫
+  확인에 더 긴 타임아웃을 주세요.
+- Android에서 expo-dev-launcher는 `--initialUrl`을 읽지 않습니다.
+  `device.openLink`와 빌드의
+  `exp+<slug>://expo-development-client/?url=<encoded server URL>` 링크로
+  서버를 여세요.
+
+## 디바이스 테스트 작성하기
+
+`screen`은 네이티브 컨트롤을 `button`, `textbox`, `listitem`, `switch`
+같은 공통 역할로 매핑합니다. 네이티브 요소 식별자에는 `getByTestId`를
+쓰세요.
+
+```ts
+import { test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+test('shows the version in dark mode', async ({ agent, app, device, screen }) => {
+  await device.setAppearance('dark');
+  await app.open();
+  await agent.act('go to General, then About');
+  await expect(screen.getByRole('button', /^iOS Version/)).toBeVisible();
+  await expect(device.locator('role=navigation-bar id=About')).toBeVisible();
+});
+```
+
+테스트 사이에 앱은 이전 테스트가 남긴 자리에 그대로 있습니다. 디바이스는
+`selectOption`, `setInputFiles`, `scrollIntoView`, `secondaryTap`, 또는
+`tap`·`doubleTap`의 `modifiers`를 지원하지 않습니다. 네이티브 컨트롤에는
+탭과 스와이프를 쓰세요.
+
+### 프레임워크별 테스트 ID
+
+`getByTestId`는 iOS에서는 accessibility identifier를, Android에서는
+resource id를 읽습니다. UI 프레임워크마다 설정 방식이 다릅니다:
+
+| 프레임워크 | 설정 방법 | 예제 |
+| --- | --- | --- |
+| React Native | `testID` | [with-expo](https://github.com/e2e-inc/e2e/tree/main/examples/with-expo) |
+| SwiftUI | `.accessibilityIdentifier()` | [with-swiftui](https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui) |
+| UIKit | `view.accessibilityIdentifier`, 또는 Interface Builder Identity inspector의 Identifier | - |
+| Jetpack Compose | `Modifier.testTag()` | [with-compose](https://github.com/e2e-inc/e2e/tree/main/examples/with-compose) |
+| Compose Multiplatform | `Modifier.testTag()` | [with-kotlin-multiplatform](https://github.com/e2e-inc/e2e/tree/main/examples/with-kotlin-multiplatform) |
+| Flutter | `Semantics(identifier:)` | [with-flutter](https://github.com/e2e-inc/e2e/tree/main/examples/with-flutter) |
+| .NET MAUI | `AutomationId` | [with-maui](https://github.com/e2e-inc/e2e/tree/main/examples/with-maui) |
+| NativeScript | `testID` | [Norrix 가이드](https://docs.norrix.net/guides/e2e-testing/#3-write-a-first-test) |
+
+- Android에서 네이티브 `android:id`와 .NET MAUI `AutomationId`는
+  `<package>:id/<id>`로 읽힙니다. `getByTestId('greet')`는 iOS와
+  마찬가지로 앱 패키지 없이 찾습니다. `android:id/content` 같은
+  프레임워크 id는 전체 문자열로만 맞습니다.
+- Android에서 Compose는 루트 composable이
+  `Modifier.semantics { testTagsAsResourceId = true }`를 설정하기 전까지
+  테스트 태그를 숨깁니다. 없으면 `getByTestId`가 찾지 못합니다.
+  (iOS는 Compose Multiplatform 태그를 그대로 읽으므로, 이 플래그는
+  Android 액티비티에만 필요합니다.)
+- SwiftUI에서 `VStack` 같은 컨테이너에 `.accessibilityIdentifier()`를
+  두면 자식의 identifier를 덮어써서 모호한 매칭이 납니다. identifier
+  앞에 `.accessibilityElement(children: .contain)`을 넣어 둘 다
+  보존하세요.
+- Flutter에서는 버튼의 `Semantics`를 `MergeSemantics`로 감싸 id와
+  버튼 역할이 한 노드에 모이게 하세요.
+- NativeScript에서 `testID`와 `accessibilityIdentifier`는 같은 id를
+  설정합니다. `getByTestId('login-button')`는 두 플랫폼에서
+  `<Button text="Login" testID="login-button" />`를 찾습니다.
+  `accessibilityLabel`은 이름이 되고 id는 아닙니다. Android에서
+  NativeScript는 텍스트 앞에 두므로
+  `<Button text="Help" accessibilityLabel="Open help" />`의 이름은
+  `Open help. Help`입니다.
+  `getByRole('button', /^Open help/)`로 매칭하세요.
+
+## device 픽스처
+
+`device`는 모델 호출 없이 네트워크, 권한, 외관, 앱 설치 등 디바이스
+설정을 바꿉니다. 각 호출은 리포트에 `device.<method>` 스텝으로
+기록됩니다. [모바일 엔진 레퍼런스](/reference/mobile#device)에 모든
+메서드가 있습니다.
+
+`device.locator`는 위 테스트처럼 agent-device 셀렉터를 받아, `screen`
+쿼리로 이름 지을 수 없는 컨트롤에 씁니다.
+
+`device.installApp`은 업그레이드와 새로 설치도 테스트합니다:
+
+```ts
+const { app } = await device.installApp('./build/MyApp.app', { reinstall: true });
+await device.openApp(app);
+```
+
+`device.uninstallApp(id)`는 앱을 제거하고
+`device.isAppInstalled(id)`는 설치 여부를 확인합니다. id가 없으면 둘 다
+고정된 앱을 씁니다.
+
+`device.openApp`은 번들 ID, 패키지, 또는 표시 이름을 받으며 링크는
+받지 않습니다. `device.openLink`는 고정된 앱(또는 옵션의 `app`)으로
+딥 링크나 웹 링크를 열어, 매직 링크 로그인과 딥 링크 라우트에
+씁니다:
+
+```ts
+await device.openLink('myapp://orders/42');
+await expect(screen.getByText('Order #42')).toBeVisible();
+```
+
+`device.setNetwork('offline')`와 `device.setAirplaneMode(true)`는
+Android에서만 동작합니다. iOS 시뮬레이터는 호스트 Mac의 네트워크를
+공유하므로 iOS에서 호출하면 unsupported capability 오류가 납니다.
+`setNetwork('online')` 또는 `setAirplaneMode(false)` 호출은 iOS에서
+아무 일도 하지 않아 공유 정리 훅이 계속 통과합니다.
+
+Android에서 `setNetwork('offline')`는 Wi-Fi만 끄므로 앱이 셀룰러로
+온라인일 수 있습니다. 앱을 오프라인으로 만들려면
+`setAirplaneMode(true)`를 쓰세요. Android 11 이상이 필요합니다. 엔진은
+테스트 후 네트워크를 복구하지 않으므로 `afterEach`에서 다시 켜세요.
+테스트가 실패해도 `afterEach`는 실행됩니다:
+
+```ts
+import { afterEach, test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+afterEach(async ({ device }) => {
+  await device.setAirplaneMode(false);
+});
+
+test('shows the offline banner', { platforms: ['android'] }, async ({ app, device, screen }) => {
+  await app.open();
+  await device.setAirplaneMode(true);
+  await expect(screen.getByText('You are offline')).toBeVisible();
+});
+```
+
+`device.clearKeychain()`은 `app.clearState()`가 그대로 두는 시뮬레이터
+키체인을 리셋하므로, 저장된 세션 토큰은 다음 실행에서 사라집니다.
+iOS 전용입니다.
+
+`device`가 다루지 않는 일은 `device.unstable_raw`에 테스트 세션에
+바인딩된 [agent-device](https://github.com/callstack/agent-device)
+클라이언트와 세션 이름, 디바이스 id·이름, 클라이언트 호출에 펼칠
+`selection`이 있습니다. 불안정하며 어떤 릴리스에서든 바뀌거나 없어질 수
+있습니다:
+
+```ts
+const { client, deviceId } = device.unstable_raw;
+const { nodes } = await client.capture.snapshot({});
+```
+
+클라이언트 호출은 스텝이 아닙니다. 리포트와 트레이스에서 빠지고, 에이전트
+캐시는 리플레이하지 않으며, 넘긴 시크릿은 가려지지 않고, 호출 후
+화면이 안정될 때까지 기다리지 않습니다.
+
+<Accordion title="글자 크기와 애니메이션">
+`device`에는 시스템 글자 크기나 애니메이션용 메서드가 없으므로
+`unstable_raw`로 설정하세요. 글자 크기는 `app.open()` 전에 바꾸세요.
+실행 중인 앱은 다시 실행할 때까지 이전 크기를 유지할 수 있으므로,
+테스트 중간에 바꿨다면 `app.restart()`를 호출하세요:
+
+```ts
+import { afterEach, test } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+afterEach(async ({ app, device }) => {
+  const { client, selection } = device.unstable_raw;
+  await client.settings.update({ ...selection, setting: 'text-size', state: 'large' });
+});
+
+test('the checkout button shows at the largest text size', async ({ app, device, screen }) => {
+  const { client, selection } = device.unstable_raw;
+  await client.settings.update({ ...selection, setting: 'text-size', state: 'accessibility-extra-extra-extra-large' });
+  await app.open();
+  await expect(screen.getByRole('button', 'Checkout')).toBeVisible();
+});
+```
+
+`text-size`는 iOS 시뮬레이터와 Android에서 동작하며, 둘 다 기본값은
+`large`입니다. `setting: 'animations'`에 `state: 'off'` 또는 `'on'`은
+Android 전용이며 iOS에서는 실패합니다. Android에서는 window, transition,
+animator 스케일을 0 또는 1로 설정합니다. 두 설정 모두 테스트 후에도
+남으므로 `afterEach`에서 되돌리세요. 다음 테스트의 `app.open()`이
+앱을 다시 실행하므로 설정만 복구하면 됩니다.
+</Accordion>
+
+<Accordion title="피커 테스트용 사진">
+`device`는 라이브러리에 사진을 넣을 수 없으므로 `app.open()` 전에
+호스트에서 추가하세요. iOS 시뮬레이터에서는 `xcrun simctl addmedia`가
+하며, `deviceId`는 시뮬레이터 UDID입니다. `addmedia`는 호출마다 복사본을
+추가하고 에이전트 스텝은 동일한 사진을 구분하지 못하므로, 샘플은
+시뮬레이터 자체 데이터 디렉터리에 마커 파일을 두고 사진을 한 번만
+추가합니다. 마커는 시뮬레이터를 지우면 라이브러리와 함께 사라집니다:
+
+```ts
+import { execFileSync } from 'node:child_process';
+import { existsSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { test, type Device } from '@e2e-dev/mobile';
+import { expect } from 'e2e';
+
+// Put a JPEG named receipt.jpg beside this test.
+const receipt = resolve(import.meta.dirname, 'receipt.jpg');
+
+function addPhotoOnce(device: Device, file: string): void {
+  const { deviceId } = device.unstable_raw;
+  const listing = execFileSync('xcrun', ['simctl', 'list', 'devices', '-j'], { encoding: 'utf8' });
+  const { devices } = JSON.parse(listing) as {
+    devices: Record<string, { udid: string; dataPath: string }[]>;
+  };
+  const simulator = Object.values(devices).flat().find((d) => d.udid === deviceId);
+  if (!simulator) throw new Error(`No simulator ${deviceId}`);
+  const marker = resolve(simulator.dataPath, 'tmp', 'receipt-photo-added');
+  if (existsSync(marker)) return;
+  execFileSync('xcrun', ['simctl', 'addmedia', deviceId, file]);
+  writeFileSync(marker, file);
+}
+
+test('attaches the receipt from the photo library', { platforms: ['ios'] }, async ({ app, device, screen }) => {
+  addPhotoOnce(device, receipt);
+  await app.open();
+  await screen.getByLabel('Choose photo').tap();
+  await screen.getByRole('image', /^Photo, /).first().tap();
+  await expect(screen.getByText(/^Receipt attached/)).toBeVisible();
+});
+```
+
+시스템 피커는 앱 밖에서 돌아가지만 사진은 화면 트리에 있으며, 각각
+촬영일 날짜와 함께 `Photo, `로 이름 붙은 `image`입니다. 피커는 그
+날짜(사진 EXIF의 날짜이며 추가한 날이 아님)로 정렬하고 최신이 먼저
+옵니다.
+
+Android 에뮬레이터는 `adb`로 파일을 푸시하고 미디어 스캔이 필요하며,
+피커는 자체 이름을 쓰는 다른 앱입니다. 이 페이지는 Android에서 확인하지
+않았으므로, 그 로케이터를 쓰기 전에 트레이스에서 피커 트리를 읽으세요.
+</Accordion>
+
+<Accordion title="폴더블 시뮬레이터와 에뮬레이터">
+`device.fold(pose)`는 iPhone Duo 시뮬레이터 또는 폴더블 Android
+에뮬레이터(Pixel Fold 프로파일, 또는 일반 "7.6in Foldable")를 힌지
+자세로 둡니다. `closed`는 바깥 디스플레이를 켭니다. `half-open`과
+`open`은 안쪽을 켭니다. Duo에서는 힌지가 자세에 도달할 때(보통
+10초에서 16초) 호출이 반환되므로 `actionTimeout`을 20초 이상으로
+두세요. 거기서 `half-open`은 130° 책 형태입니다. Android 에뮬레이터에서는
+Android가 맞는 디바이스 상태를 커밋하면 수 초 안에 반환합니다.
+`half-open`은 프로파일 자체 각도(Pixel Fold에서는 90°)이고, 커버
+디스플레이로 접으면 에뮬레이터가 띄우는 «Swipe up to continue» 잠금
+화면이 닫힙니다. 다음 관찰은 다른 디스플레이의 앱을 읽습니다.
+
+엔진은 자세를 절대 리셋하지 않으므로 재시도와 다음 테스트는 이전
+테스트가 남긴 자세에서 시작합니다. `afterEach`에서 다시 접으세요.
+테스트가 실패해도 실행됩니다:
+
+```ts
+import { afterEach, test } from '@e2e-dev/mobile';
+
+afterEach(async ({ device }) => {
+  await device.fold('closed');
+});
+
+test('the list and the detail split across the fold', async ({ agent, app, device }) => {
+  await app.open();
+  await device.fold('half-open');
+  await agent.assert('the list and the detail sit on either side of the fold', { vision: true });
+});
+```
+
+에이전트는 `foldTools`의 `fold` 툴로 디바이스를 접습니다. 에이전트
+툴에 넣어 `agent.act`, `e2e explore`, MCP 서버가 디바이스를 접고 펼 수
+있게 하세요. 에이전트가 남긴 자세도 이어지므로 `afterEach` 접기를
+유지하세요:
+
+```ts
+import { foldTools, mobileTools } from '@e2e-dev/mobile/tools';
+
+tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
+```
+</Accordion>
+
+### 전환 녹화하기
+
+[`app.startRecording()`과 `app.stopRecording()`](/reference/app#startrecording)은
+화면의 한 구간을 `.mp4`로 녹화합니다. 로케이터의 `boundingBox()`는
+요소의 프레임을 포인트(Android에서는 물리 픽셀)로 줍니다.
+
+```ts
+test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
+  await app.open();
+  await app.startRecording({ name: 'sheet' });
+  await screen.getByRole('button', 'Open sheet').tap();
+  await expect(screen.getByText('Sheet title')).toBeVisible();
+  const [video] = await app.stopRecording();
+});
+```
+
+`app.open()` 후에 시작하세요. `device.closeApp()` 뒤에 시작한 녹화는
+중지 시 디바이스 세션을 끝내므로, 그 뒤에 앱을 다시 여세요.
+[`videoTouches`](/reference/mobile#videotouches)가 `true`면 탭도
+보입니다(디바이스 프로바이더 자체 녹화는 제외).
+
+## 여러 디바이스
+
+<Video>
+  <video src="/images/cross-platform.mp4" aria-label="테스트 스위트 하나를 Web, iOS, Android에서 동시에 실행합니다." muted loop playsInline controls />
+
+  한 테스트 스위트가 웹, iOS, Android에서 실행됩니다.
+</Video>
+
+플랫폼마다 타깃을 추가하세요:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+
+const app = { bundleId: 'com.example.app' };
+
+export default {
+  targets: [
+    { name: 'iphone', engine: mobile({ platform: 'ios' }), app },
+    { name: 'pixel', engine: mobile({ platform: 'android' }), app },
+  ],
+  workers: 1,
+} satisfies E2EConfig;
+```
+
+테스트는 두 타깃에서 모두 실행됩니다. 플랫폼별 라벨이나 동작이 있으면
+테스트에 `platforms: ['ios']` 또는 `platforms: ['android']`를
+설정하세요.
+
+파일을 병렬로 돌리려면 디바이스 풀을 주고 `workers`를 그 크기 이상으로
+설정하세요. 디바이스마다 워커가 하나입니다:
+
+```ts
+mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] })
+```
+
+`device`가 없으면 엔진은 부팅된 디바이스를 워커 한도까지 씁니다.
+USB나 네트워크로 도달 가능한 페어링된 iPhone 또는 iPad도 부팅된 것으로
+칩니다. 부팅된 것이 없으면 꺼진 것을 부팅합니다. iOS에서는 iPhone, 그다음
+iPad, 그다음 Apple TV, Android에서는 폰 또는 태블릿, 그다음 TV, 그다음
+최신 OS, 그다음 이름 순입니다. 두 워커가 같은 디바이스를 절대 쓰지
+않습니다.
+
+한 실행만 다른 디바이스에서 타깃을 돌리려면 `--device`에 디바이스 이름,
+시뮬레이터 UDID, 또는 에뮬레이터 시리얼을 넘기고, 선택된 타깃 여러 개가
+디바이스를 받을 수 있으면 `--target`으로 타깃을 지정하세요:
+`e2e run --target iphone --device 'iPad Pro 13-inch (M5)'`.
+실행은 타깃의 `device` 대신 그 한 디바이스를 구동합니다.
+
+## 에이전트 툴
+
+에이전트에는 이미 `tap`, `type`, `scroll` 같은 기본 액션이 있습니다.
+앱 전환과 시스템 알림에는 `mobileTools`를 추가하세요. 설정의 모든
+디바이스 엔진을 한 호출에 넘기세요:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { mobileTools } from '@e2e-dev/mobile/tools';
+import { gateway } from 'ai';
+
+const app = { bundleId: 'com.example.app' };
+const iphone = mobile({ platform: 'ios' });
+const pixel = mobile({ platform: 'android' });
+
+export default {
+  targets: [
+    { name: 'iphone', engine: iphone, app },
+    { name: 'pixel', engine: pixel, app },
+  ],
+  agents: { default: { model: gateway('openai/gpt-6-luna-fast'), tools: mobileTools(iphone, pixel) } },
+} satisfies E2EConfig;
+```
+
+호출은 현재 시도를 실행하는 엔진으로 갑니다. `open_app`과 `alert`는
+디바이스 상태를 바꾸므로, 캐시 리플레이 중에도 에이전트가 라이브로
+실행합니다. [모바일 엔진 레퍼런스](/reference/mobile#agent-tools)에 각
+툴이 설명돼 있습니다. 옆에 자체 툴을 추가하려면
+[프로젝트 툴](/tools)을 보세요.
+
+## 실기기
+
+agent-device는 머신에 꽂힌 폰을 시뮬레이터와 같이 구동하며, 다른 엔진이나
+옵션은 필요 없습니다. 보이는 디바이스를 나열하세요:
+
+<CodeGroup>
+```bash npm
+npx agent-device devices --platform ios
+```
+
+```bash pnpm
+pnpm exec agent-device devices --platform ios
+```
+
+```bash bun
+bunx agent-device devices --platform ios
+```
+</CodeGroup>
+
+그런 다음 목록에 나온 대로 `device`에 폰을 이름 붙이세요:
+
+```ts
+mobile({ platform: 'ios', device: 'QA iPhone' })
+```
+
+이름을 쓰고 id는 쓰지 마세요. 엔진은 `device` 문자열을 시뮬레이터 UDID
+또는 `emulator-<port>` 시리얼일 때만 id로 읽습니다. 이름이 맞는 첫
+디바이스가 이기므로 폰마다 고유한 이름을 주세요. `device`가 없으면
+USB나 네트워크로 도달 가능한 페어링된 iPhone·iPad, 또는 연결된 Android
+폰이 부팅된 것으로 치며 부팅된 시뮬레이터 옆 풀에 들어갑니다.
+
+일회성 폰 설정:
+
+<Tabs>
+  <Tab title="iOS">
+  - 폰을 페어링하고 신뢰한 뒤 잠금을 풀고 Developer Mode를 켜세요.
+  - agent-device는 XCTest 러너를 빌드·서명해 폰에 올립니다.
+    `AGENT_DEVICE_IOS_TEAM_ID`를 팀 id로,
+    `AGENT_DEVICE_IOS_BUNDLE_ID`를 `com.example.agentdevice.runner` 같은
+    고유 reverse-DNS id로 설정하세요. 서명 프로파일은 그 id와
+    `<id>.uitests`를 허용해야 합니다. 첫 실행은 러너를 빌드하므로 더
+    오래 걸립니다.
+  - 이 변수를 바꾼 뒤에는 `npx agent-device daemon stop`을 실행하세요.
+    실행 중인 데몬은 시작 당시 환경을 유지합니다.
+  - `app.appPath`는 시뮬레이터 `.app`이 아닌 서명된 디바이스 빌드여야
+    합니다.
+
+  `npx agent-device help physical-device`에 iOS 서명 세부 사항이 있습니다.
+  </Tab>
+  <Tab title="Android">
+  - USB 디버깅을 켜고 폰을 승인하세요. `adb devices`에 `device`로
+    나열됩니다.
+  - `app.appPath`는 에뮬레이터와 같은 `.apk`입니다.
+  </Tab>
+</Tabs>
+
+폰에서 앱의 `localhost`는 폰 자신입니다. 앱을 머신의 네트워크 주소로
+가리키거나, Android에서는 `adb reverse tcp:<port> tcp:<port>`로
+포트를 포워드하세요.
+
+<Accordion title="폰에서 동작하지 않는 것">
+일부 디바이스 제어는 시뮬레이터나 에뮬레이터가 필요합니다. 폰에서는
+agent-device 메시지로 실패합니다.
+
+- iPhone에서는 모든 디바이스 설정이 시뮬레이터 전용입니다.
+  `app.permissions`, `device.setPermission`, `app.clearState()`,
+  `device.setLocation`, `device.clearLocation`, `device.setAppearance`,
+  생체 메서드, `device.clearKeychain`입니다. `device.clipboard`,
+  `device.setClipboard`, `device.fold`, `device.lock`, `device.unlock`도
+  마찬가지입니다.
+- iPhone에서 새로 시작하려면
+  `device.installApp(path, { reinstall: true })`로 다시 설치하세요.
+  agent-device가 어떤 앱을 지울지 알도록 `app.bundleId` 또는 `app`
+  옵션을 설정하세요.
+- `xcrun devicectl list devices`에 없는 구형 iPhone은 agent-device가
+  CoreDevice 없이 구동합니다. 탭, 타이핑, 화면은 동작합니다. 설치,
+  `--video`, `device.openLink`, `app.launchArguments`는 실패합니다.
+  Xcode에서 빌드를 설치하고 `app.bundleId`를 고정하세요.
+- Android 폰에서 `device.setLocation`은 에뮬레이터 전용입니다.
+  `device.setBiometrics('fingerprint', ...)`는 폰이
+  `cmd fingerprint`를 노출하는 곳에서만 동작합니다.
+- iPhone의 `--video`는 초당 약 15프레임의 스크린샷으로 만들어지며
+  프레임이 떨어질 수 있습니다.
+</Accordion>
+
+## 호스팅 디바이스
+
+자동 앱 설치와 디바이스 정리가 있는 호스팅 iOS 시뮬레이터·Android
+에뮬레이터에는 [Limrun](/integrations/limrun)을 쓰세요.
+
+`device`를 `DeviceProvider`로 두면 서비스가 호스팅하는 디바이스에서
+실행합니다. 시뮬레이터, 에뮬레이터, 또는 폰 옆에서 agent-device 데몬을
+돌리는 서비스면 됩니다. 프로바이더는 실행이 시작될 때 워커 슬롯마다
+디바이스 하나를 임대하고, 실행이 끝나면 해제합니다.
+
+[Expo Simulators](/integrations/eas)에는 `@e2e-dev/eas`의
+`expoSimulators()`를 쓰세요. [TestMu AI](/integrations/testmu)에는
+`@e2e-dev/testmu`의 `testmu()`를 쓰세요.
+[BrowserStack](/integrations/browserstack)에는
+`@e2e-dev/browserstack`의 `browserstack()`를 쓰세요.
+[E2B](/integrations/e2b)의 Android에는 `@e2e-dev/e2b`의 `e2b()`를
+쓰세요. [Revyl](/integrations/revyl)에는 `@e2e-dev/revyl`의 `revyl()`을
+쓰세요. 다른 서비스는 아래 예의 `hostedDevices`처럼 수십 줄짜리
+프로바이더를 작성하세요:
+
+```ts
+mobile({
+  platform: 'ios',
+  device: hostedDevices({ serviceUrl: 'https://devices.example.com', image: 'ios-18-iphone-17' }),
+})
+```
+
+- 각 워커는 자체 세션을 임대하고, 서비스는 세션이 돌아가는 동안
+  과금합니다. `workers`는 스위트가 채울 수 있는 만큼만 두세요.
+- 리플레이 캐시는 `app.bundleId`로 키를 잡으므로, 로컬에서 만든 기록이
+  호스팅 디바이스에서도 리플레이됩니다.
+- 임대한 디바이스는 로컬과 같이 테스트 타이밍이 시작되기 전에
+  워밍업됩니다.
+
+<Accordion title="DeviceProvider 계약">
+```ts
+export interface DeviceProvider {
+  /** Label in progress lines and error messages. */
+  readonly name: string;
+  acquire(request: DeviceRequest): Promise<DeviceLease>;
+  release(lease: DeviceLease, context: DeviceReleaseContext): Promise<void>;
+  record?(lease: DeviceLease, context: ProviderRecordContext): Promise<ProviderRecording>;
+}
+
+export interface DeviceLease {
+  /** The provider's handle (a session id), handed back to `release`. */
+  readonly id: string;
+  /** The agent-device daemon the worker connects to; a lease names this, `client`, or both. */
+  readonly daemon?: { readonly baseUrl: string; readonly authToken?: string };
+  /** agent-device client configuration the worker's client is created with: a lease scope, a `stateDir`. */
+  readonly client?: DeviceClientConfig;
+  /** Device to select inside that daemon, when it hosts more than one. */
+  readonly device?: string;
+  /** Device to select inside that daemon by the id agent-device lists it under: a simulator UDID or an Android serial. */
+  readonly deviceId?: string;
+  /** Bundle id or package the provider installed itself; skips the target's `app.appPath`. */
+  readonly installedApp?: string;
+}
+```
+
+**`acquire`** 는 러너 프로세스에서 모든 워커 슬롯에 대해 한꺼번에
+실행됩니다. 요청에는 `platform`, `runId`, `targetName`, `slot`, `slots`,
+`app`(타깃의 `app.bundleId`), 해석된 `appPath`, `agentDeviceVersion`(선택한
+버전의 데몬을 띄우는 서비스용), `projectRoot`, `env`, 인터럽트 `signal`,
+리포터에 도달하는 `log`가 있습니다.
+
+- 토큰은 `process.env`가 아니라 `request.env`에서 읽으세요. 프로젝트
+  파일은 `process.cwd()`가 아니라 `request.projectRoot` 아래에서
+  읽으세요.
+- 실행할 것이 없는 타깃은 아무것도 임대하지 않습니다.
+- `installedApp`은 요청에 `appPath`가 있을 때만 설정하세요. 그렇지
+  않으면 실행이 실패합니다.
+- 요청의 `appPath`를 임대의 데몬으로 설치하려면 `@e2e-dev/mobile/lease`의
+  `installLeasedApp(request, lease)`를 반환하세요.
+
+**`release`** 는 마지막 워커가 나간 뒤 `cleanupTimeout` 안에서, 실패·
+인터럽트·`prepare` 예외를 포함한 모든 종료 경로에서 실행됩니다.
+`acquire`가 반환한 객체를 받으므로 프로바이더는 자체 필드를 남길 수
+있고, `context`에는 `release` 시작 시 남은 정리 예산인 `timeoutMs`(밀리초)가
+있습니다. 워커에 도달하는 것은 `DeviceLease` 필드뿐입니다. 한 슬롯
+임대가 실패하면 테스트 전에 실행이 끝나고, 엔진은 이미 받은 임대를 모두
+해제합니다. `acquire` 또는 `release`가 던진 `e2e/engine`의
+`ConfigurationError`(API 키 누락 등)는 프로바이더 코드(예:
+`INVALID_CONFIG`, 종료 코드 2)로 설정 오류가 됩니다. 그 외 오류는
+`ENGINE_FAILURE`(종료 코드 3)입니다.
+
+**`client`** 는 agent-device 클라이언트 설정이며 JSON 데이터로, 세션 이름과
+`daemon` 주소 위에 적용됩니다. `session`, `daemonBaseUrl`,
+`daemonAuthToken`, `daemonTransport`를 설정한 임대는 거부됩니다.
+agent-device 자체 디바이스 클라우드 런타임에서는 `client`가
+`leases.allocate`가 반환한 임대 스코프를 담습니다. `tenant`, `runId`,
+`leaseId`, `leaseBackend`, `leaseProvider`입니다. 스코프가 없는 명령은
+로컬 디바이스로 폴백합니다. `client`의 `stateDir`은 프로바이더가 띄운
+데몬을 가리키므로 `daemon` 주소가 필요 없습니다.
+
+**`record`** 는 선택 사항입니다. 시도가 비디오를 녹화하면 워커는
+agent-device 화면 녹화 대신 이를 호출합니다. 워커는 다른 프로세스일 수
+있으므로 `record`는 `acquire`가 보관한 상태가 아니라 임대 필드만
+받습니다. `e2e/engine`의 `ProviderRecording`을 반환하며, 그 `stop`은
+받은 디렉터리에 파일을 쓰고 `{ file }`을 반환해 `video/<file>`로
+보관하거나, 서비스가 보관하는 녹화에 대해 `{ url, mediaType }`을 반환해
+리포트가 링크합니다. `record` 실패는 시도의 실행을 실패시킵니다. `stop`
+실패는 시도가 끝날 때 한 번 더 시도합니다.
+</Accordion>
+
+<Accordion title="예: 세션 API용 프로바이더">
+전형적인 세션 API는 요청 세 개가 필요합니다. 세션 생성, 데몬이 도달할
+때까지 폴링, 세션 중지입니다.
+
+```ts title="device-provider.ts" expandable
+import type { DeviceProvider } from '@e2e-dev/mobile';
+
+/**
+ * Leases devices from a service that starts an agent-device daemon per
+ * session. Replace the three requests with your service's API.
+ */
+export function hostedDevices(options: { serviceUrl: string; image: string }): DeviceProvider {
+  return {
+    name: 'hosted-devices',
+    async acquire(request) {
+      const token = request.env['DEVICE_SERVICE_TOKEN'];
+      if (token === undefined || token === '') throw new Error('DEVICE_SERVICE_TOKEN is not set');
+      const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+      // 1. Ask for a device; name the session after the run so it can be found later.
+      const created = await fetch(`${options.serviceUrl}/sessions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          platform: request.platform,
+          image: options.image,
+          name: `e2e ${request.runId} ${request.targetName} ${request.slot + 1}/${request.slots}`,
+        }),
+        signal: request.signal,
+      });
+      if (!created.ok) throw new Error(`device service: HTTP ${created.status}`);
+      const { id } = (await created.json()) as { id: string };
+      // 2. Wait until the session exposes its agent-device daemon.
+      for (;;) {
+        const response = await fetch(`${options.serviceUrl}/sessions/${id}`, { headers, signal: request.signal });
+        const session = (await response.json()) as { status: string; daemonUrl?: string; daemonToken?: string; viewerUrl?: string };
+        if (session.status === 'ready' && session.daemonUrl !== undefined) {
+          if (session.viewerUrl !== undefined) request.log(`watch at ${session.viewerUrl}`);
+          return { id, daemon: { baseUrl: session.daemonUrl, authToken: session.daemonToken } };
+        }
+        if (session.status !== 'starting') throw new Error(`device service: session ${id} is ${session.status}`);
+        await new Promise((resolve) => setTimeout(resolve, 5_000));
+      }
+    },
+    async release(lease, context) {
+      // 3. Stop the session; the run waits for this within cleanupTimeout.
+      const token = context.env['DEVICE_SERVICE_TOKEN'] ?? '';
+      await fetch(`${options.serviceUrl}/sessions/${lease.id}/stop`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        signal: context.signal,
+      });
+    },
+  };
+}
+```
+</Accordion>
+
+<Accordion title="예: agent-device가 지원하는 디바이스 클라우드">
+agent-device 자체가 말하는 디바이스 클라우드는 자체 세션 API가 필요
+없습니다. `@e2e-dev/mobile/lease`의 `agentDeviceLeases()`는 `env`의
+자격 증명으로 워커 슬롯마다 agent-device 데몬을 시작하고, `selectors`로
+임대를 할당하며, 실행이 들고 있는 동안 유지하고, 해제할 때
+agent-device가 세션 종료를 확인하지 않으면 실패합니다. `@e2e-dev/testmu`의 `testmu()`는
+[TestMu AI](/integrations/testmu)에, `@e2e-dev/browserstack`의
+`browserstack()`는 [BrowserStack](/integrations/browserstack)에,
+`@e2e-dev/revyl`의 `revyl()`은 [Revyl](/integrations/revyl)에 이렇게
+동작합니다.
+
+클라우드에 agent-device 프로바이더 플러그인이 필요하면 의존성을 두고
+`agentDevicePlugin(import.meta.resolve('@agent-device/<plugin>'))`를
+넘기세요. `acquire`에서 `assertVersion(request.agentDeviceVersion)`을
+호출하고, 데몬 home에 플러그인을 등록하는 `prepareHome`을 임대와 함께
+넘기세요.
+
+```ts title="device-cloud-provider.ts" expandable
+import type { DeviceProvider } from '@e2e-dev/mobile';
+import { agentDeviceLeases } from '@e2e-dev/mobile/lease';
+
+/**
+ * Leases devices from a device cloud agent-device itself speaks to. Each
+ * worker slot gets its own agent-device daemon, whose runtime for the cloud
+ * starts the session when the lease is allocated and ends it on release.
+ * `provider` is agent-device's name for the cloud.
+ */
+export function cloudDevices(options: { provider: string; device: string; osVersion: string; app: string }): DeviceProvider {
+  const leases = agentDeviceLeases({ provider: options.provider, label: options.provider });
+  return {
+    name: options.provider,
+    async acquire(request) {
+      const token = request.env['CLOUD_TOKEN'];
+      if (token === undefined || token === '') throw new Error('CLOUD_TOKEN is not set');
+      return leases.acquire(request, {
+        // The daemon's runtime reads the credentials from its environment.
+        env: { CLOUD_TOKEN: token },
+        selectors: { device: options.device, providerOsVersion: options.osVersion, providerApp: options.app },
+        summary: `${options.device}, ${request.platform} ${options.osVersion}`,
+      });
+    },
+    release: (lease, context) => leases.release(lease, context),
+  };
+}
+```
+</Accordion>
+
+## 웹과의 차이
+
+| 웹에서 | 디바이스에서 |
+| --- | --- |
+| `app.open('/path')`와 에이전트의 `navigate` 동사 | 앱 URL과 `navigate` 없음. `app.open()`은 `app.bundleId`를 새로 실행하고, `device.openLink(url)`이 그 안으로 링크를 엽니다. [`app.linkBase`](/reference/config#linkbase)가 있으면 `app.open('/path')`는 경로를 링크로 엽니다 |
+| `test.setup`이 세션을 저장하고 `session:`이 복원 | 없음. 시뮬레이터에는 이식 가능한 세션 스냅샷이 없습니다. 테스트마다 로그인하거나 앱을 시드하세요 |
+| 시크릿 입력 | `type_secret`과 `screen.getByLabel(...).fill(secret)`이 선언된 시크릿을 보안 필드에 채웁니다 |
+| `--video`가 WebM 스크린캐스트를 씀 | `--video`가 디바이스 화면의 MP4를 쓰거나(`videoTouches: true`면 탭이 보임), 디바이스 프로바이더 자체 녹화를 유지합니다 |
+| 캐시가 페이지 경로에 앵커 | 캐시가 위치 `<bundle id> / <screen title>`에 앵커합니다. 제목은 iOS에서 내비게이션 바, Android에서 툴바에서 읽습니다 |
+
+### 알려진 디바이스 제한
+
+- 디바이스 노드는 `getAttribute()`로 `label`, `resource-id`, `class`,
+  `placeholder`, Android의 `content-desc`만 노출합니다.
+  [`getAttribute`](/reference/screen#getattribute)를 보세요.
+- iOS의 React Native 탭(`accessibilityRole="tab"`)은 역할이 `other`입니다.
+  테스트 ID나 라벨로 쿼리하고 `toBeSelected`를 확인하세요.
+  체크박스, 라디오, `toBeChecked`는 두 플랫폼에서 동작합니다.
+- iOS에서 평범한 React Native `View`는 트리에 자식이 없으므로 그 위의
+  `filter({ has })`와 그로 범위 지정한 쿼리는 아무것도 맞지 않고,
+  `filter({ hasNot })`는 제외하려던 행을 포함해 그런 행을 모두
+  남깁니다. 화면의 `ScrollView`(`device.locator('role=scroll-area')`)로
+  범위를 잡거나, 자식에 테스트 ID를 주세요.
+- 48dp보다 작게 그린 Jetpack Compose clickable은 트리에 버튼 두 개로
+  보이며, 탭은 `has no parent-owned touch point`로 실패합니다. 컨트롤을
+  Android 최소 터치 타깃인 48dp 이상으로 만드세요.
+- `display: none`으로 숨긴 요소는 트리에 없으므로 `toBeAttached`가
+  실패합니다. `toHaveCount(0)` 또는 `toBeHidden`을 확인하세요.
+- 소프트 키보드가 중심을 가린 노드는 화면 밖으로 스크롤된 것과 같이
+  숨겨집니다. 키보드 키, 제안 바, 독은 보이고, 포커스된 필드도 보입니다.
+  자식 하나가 키보드 위에 보이면 컨테이너는 보입니다. 다른 가려진
+  노드에서 `toBeVisible()`은 실패하고, 탭은 `ACTION_FAILED`로
+  실패합니다. 먼저 `device.dismissKeyboard()`를 호출하거나 노드가
+  보이도록 스크롤하세요.
+  [가시성](/reference/mobile#visibility)을 보세요.
+- iOS의 `doubleTap()`과 `screen.doubleTapAt()`은 약 285ms에서 335ms
+  간격의 탭 두 번입니다. 더블 탭 감지기에 350ms 이상 창을 주세요.
+- iOS에서 `device.foregroundApp()`은 `device.home()` 뒤에도 세션 앱을
+  이름 붙입니다. 대신 화면을 확인하세요.
+- 클립보드 서비스용 셸 명령이 없는 Android 빌드(Android 16 에뮬레이터가
+  하나)에서는 `device.clipboard()`와 `device.setClipboard()`가
+  `UNSUPPORTED_CAPABILITY`를 던집니다. 복사를 확인하려면 필드에
+  붙여넣고 필드를 다시 읽으세요.
+- iPhone Duo에서 `--video`는 녹화가 시작될 때 켜져 있던 디스플레이를
+  녹화합니다. `device.fold`로 앱이 다른 디스플레이로 가면 이후 영상은
+  검정입니다.
+
+## 문제 해결
+
+디바이스 실패는 agent-device의 원래 오류 메시지를 드러냅니다. 래퍼 오류
+코드만이 아니라 메시지 자체를 읽으세요.
+
+**iOS 자동화 러너가 바쁘거나 멈춤.** 무거운 애니메이션이나 Ctrl-C로 끊긴
+실행이 러너를 막을 수 있습니다. 한 번 다시 실행해 보세요. 계속되면
+아래 명령으로 데몬을 멈추고 시뮬레이터를 재부팅하세요.
+
+**`device.installApp()`이 Android 패키지를 감지하지 못함.** agent-device가
+APK 매니페스트를 읽지 못하면 설정에 `app.bundleId`를 명시하거나
+`ANDROID_HOME`을 내보내고 agent-device 데몬을 다시 시작하세요.
+
+**Android가 insufficient foreground content를 보고하거나 iOS가 앱이
+실행 중이 아니라고 보고함.** 보통 앱이 아직 콜드 스타트 중이라는
+뜻입니다. 대기하는 로케이터와 `expect()`는 콜드 스타트를 통과해
+기다리고, `isVisible()`이나 `count()` 같은 즉시 읽기는 매칭이
+없습니다. 그래서 `not.toBeVisible()`은 화면이 읽히지 않을 때(렌더 전에
+크래시한 앱 포함)도 통과할 수 있습니다. 실행 뒤에는 긍정적인
+`expect(...).toBeVisible()` 확인을 선호하세요.
+
+**디바이스 타임아웃.** 시뮬레이터 부팅·실행·액션이 타임아웃하면 e2e는
+이미 디바이스에 도달했을 수 있는 액션을 재시도하지 않고 스텝을
+실패시킵니다. `longPress` 같은 긴 제스처는 `actionTimeout`을 올리거나
+호출별 `timeout`을 넘기세요.
+
+<CodeGroup>
+```bash npm
+npx e2e doctor                   # agent-device, the toolchain, the devices, the app
+npx agent-device daemon stop     # after a wedge: drops every session, the next run starts the daemon
+xcrun simctl shutdown <udid> && xcrun simctl boot <udid>
+```
+
+```bash pnpm
+pnpm exec e2e doctor                   # agent-device, the toolchain, the devices, the app
+pnpm exec agent-device daemon stop     # after a wedge: drops every session, the next run starts the daemon
+xcrun simctl shutdown <udid> && xcrun simctl boot <udid>
+```
+
+```bash bun
+bunx e2e doctor                   # agent-device, the toolchain, the devices, the app
+bunx agent-device daemon stop     # after a wedge: drops every session, the next run starts the daemon
+xcrun simctl shutdown <udid> && xcrun simctl boot <udid>
+```
+</CodeGroup>
+
+## 다음
+
+<CardGroup cols={2}>
+  <Card title="모바일 엔진 레퍼런스" icon="mobile-screen" href="/reference/mobile">
+    모든 옵션, `device` 픽스처, 툴 팩.
+  </Card>
+  <Card title="로케이터" icon="crosshairs" href="/core-concepts#locators">
+    어떤 플랫폼에서든 `screen`과 `expect`로 정확한 탭, 스와이프, 확인.
+  </Card>
+</CardGroup>

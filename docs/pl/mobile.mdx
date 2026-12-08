@@ -1,8 +1,9 @@
 ---
 title: Mobile
-description: Skonfiguruj symulator, emulator albo podłączony telefon jako target, napisz test na urządzenie i sprawdź, co działa inaczej niż na webie.
+description: "Testuj aplikacje na iOS i Androida na symulatorach, emulatorach i podłączonych telefonach z @e2e-dev/mobile, korzystając z tych samych API agent, screen i expect co w testach webowych."
 "og:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
 "twitter:image": "https://e2e.com/docs/images/og/mobile.png?v=0a8bfea0a3"
+keywords: [iOS, Android, iPhone, iPad, simulator, emulator]
 ---
 
 import { Video } from '../snippets/video.jsx';
@@ -15,10 +16,10 @@ z tych samych API `agent`, `screen` i `expect` co testy przeglądarkowe.
 ## Konfiguracja
 
 Zainstaluj Xcode z runtime'em symulatora iOS albo Android SDK z emulatorem.
-Potem przejdź przez [Szybki start](/quickstart) i wybierz **Mobile
-(iOS/Android)**. Na macOS kreator wybiera iOS, a na pozostałych systemach
-Androida. Jako testowaną aplikację ustawia systemowe Ustawienia i jeden
-worker, więc test zadziała, zanim jeszcze wskażesz swoją aplikację.
+Potem przejdź przez [Szybki start](/quickstart) i wybierz **Mobile**. Na macOS kreator wybiera iOS, a na pozostałych systemach
+Androida. Jako testowaną aplikację wybiera systemowe Ustawienia, a liczbę
+workerów ustawia na jeden, więc test zadziała, zanim jeszcze wskażesz swoją
+aplikację.
 Urządzenie uruchamia się, zanim ruszy pomiar czasu testu, więc jego start
 nie wlicza się do `launchTimeout`. Gotowe konfiguracje znajdziesz w
 [przykładowych projektach](/example-projects).
@@ -65,8 +66,8 @@ iOS albo plik `.apk` na Androida:
 Target mobilny wymaga `bundleId`, `appPath` albo obu tych pól. Silnik sam
 niczego nie instaluje. Wywołaj `device.installApp()` raz na każdym
 urządzeniu, w [fixturze workera](/fixtures#share-a-fixture-across-a-worker)
-z [`auto: true`](/fixtures#run-a-fixture-for-every-test). Wywołana bez
-ścieżki instaluje `app.appPath`. Jeśli nie podasz `bundleId`,
+z [`auto: true`](/fixtures#run-a-fixture-for-every-test). Bez ścieżki
+metoda instaluje `app.appPath`. Jeśli nie podasz `bundleId`,
 `app.open()` uruchomi aplikację zainstalowaną z buildu.
 
 Jak uruchamiać zestaw testów w CI, opisuje sekcja
@@ -86,13 +87,22 @@ app: {
 ```
 
 - Na iOS argumenty uruchomieniowe trafiają do procesu aplikacji, a na
-  Androidzie do `am start`.
+  Androidzie do `am start`. W postaci obiektu każdy argument ma nazwę, więc
+  `{ e2e: true }` to `-e2e YES` na iOS i `--ez e2e true` na Androidzie.
+  Zobacz [dokumentację silnika mobilnego](/reference/mobile#launch-arguments-and-permissions).
 - Uprawnienia są ustawiane przed startem aplikacji, więc system nie pyta
   o zgodę. `app.clearState()` resetuje je razem z danymi, a potem ustawia
   ponownie.
 - Na iOS `deny` odmawia aplikacji uprawnienia bez pytania użytkownika. Na
   Androidzie cofa uprawnienie, więc system zapyta o nie ponownie.
-- Wstępne uruchomienie aplikacji przed testami (warm-up) nie przekazuje ani
+- `permissions: 'all'` przyznaje każde uprawnienie, które da się ustawić
+  na danej platformie: na Androidzie każde uprawnienie runtime
+  zadeklarowane przez aplikację, a na symulatorze iOS każdą usługę
+  prywatności, którą może ustawić jego runtime, z lokalizacją `always`.
+  Android pomija uprawnienia przyznawane przy instalacji, takie jak
+  `INTERNET`. Symulator nie pozwala ustawić powiadomień, więc zaakceptuj
+  prośbę o zgodę na powiadomienia przez `device.alert('accept')`.
+- Wstępne uruchomienie (warm-up) przed przebiegiem testów nie przekazuje ani
   argumentów, ani uprawnień, więc każdy test zaczynaj od `app.open()`.
 - Argumenty, które przełączają tryb buildu, w praktyce zmieniają aplikację.
   Nadaj każdemu trybowi osobne `app.identity`, żeby nagrania z różnych
@@ -120,25 +130,29 @@ dla każdego języka:
   engine: mobile({ platform: 'ios' }),
   app: {
     bundleId: 'com.example.app',
-    launchArguments: ['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR'],
+    launchArguments: { AppleLanguages: ['fr'], AppleLocale: 'fr_FR' },
   },
 }
 ```
 
+- W postaci listy to samo uruchomienie wygląda tak:
+  `['-AppleLanguages', '(fr)', '-AppleLocale', 'fr_FR']`.
 - Aplikacja musi mieć lokalizację w tym języku. Jeśli jej nie ma, iOS
   wyświetli aplikację w jej języku deweloperskim (development language).
-- Na Androidzie języka nie da się ustawić argumentem uruchomieniowym. Na
-  urządzeniu w chmurze ustaw `language` i `locale` w `browserstack()` albo
+- Na Androidzie języka nie da się ustawić argumentem uruchomieniowym.
+  `AppleLanguages` albo `AppleLocale` w obiekcie targetu Androida
+  powoduje błąd już przy wczytywaniu konfiguracji. Na urządzeniu
+  w chmurze ustaw `language` i `locale` w `browserstack()` albo
   `testmu()`. Na lokalnym urządzeniu zmień język systemu przed
-  uruchomieniem testów.
+  przebiegiem testów.
 
 ### Buildy deweloperskie Expo
 
 Build deweloperski (`expo-dev-client`) startuje na ekranie dev launchera
 i pobiera JavaScript z serwera deweloperskiego. Na symulatorze iOS poniższe
 argumenty uruchomieniowe od razu otwierają aplikację z serwera i wyłączają
-dev menu, jego ekran onboardingu i pływający przycisk. Serwer uruchamia
-`app.command`:
+dev menu, jego ekran onboardingu i pływający przycisk. `app.command`
+uruchamia serwer:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -167,7 +181,8 @@ export default {
 - Po wstępnym uruchomieniu (warm-up) aplikacja zostaje na ekranie dev
   launchera. Każdy test zaczynaj od `app.open()`.
 - Przy pierwszym uruchomieniu trzeba poczekać, aż serwer deweloperski
-  zbuduje bundle aplikacji. Pierwszej asercji w teście daj dłuższy timeout.
+  zbuduje bundle aplikacji. Dla pierwszej asercji w teście ustaw dłuższy
+  limit czasu.
 - Na Androidzie expo-dev-launcher nie czyta `--initialUrl`. Otwórz serwer
   przez `device.openLink` z linkiem buildu w postaci
   `exp+<slug>://expo-development-client/?url=<encoded server URL>`.
@@ -218,13 +233,11 @@ resource id. Każdy framework UI ustawia je po swojemu:
   `android:id/content`, pasują tylko wtedy, gdy podasz je w całości.
 - Na Androidzie Compose ukrywa test tagi, dopóki główny composable nie
   ustawi `Modifier.semantics { testTagsAsResourceId = true }`. Bez tego
-  `getByTestId` niczego nie znajdzie. iOS czyta tagi Compose Multiplatform
-  bez zmian, więc we współdzielonym ekranie flagę ustawiasz w aktywności
-  na Androidzie.
+  `getByTestId` ich nie znajdzie. (iOS czyta tagi Compose Multiplatform bez
+  zmian, więc tę flagę wystarczy ustawić w aktywności na Androidzie.)
 - W SwiftUI `.accessibilityIdentifier()` na kontenerze, takim jak `VStack`,
-  zastępuje id wszystkich elementów w środku. `getByTestId` kończy się wtedy
-  błędem `LOCATOR_AMBIGUOUS` dla id kontenera i nie znajduje niczego dla id
-  dzieci. Wstaw `.accessibilityElement(children: .contain)` przed
+  nadpisuje identyfikatory jego dzieci, przez co dopasowania stają się
+  niejednoznaczne. Dodaj `.accessibilityElement(children: .contain)` przed
   identyfikatorem, żeby zachować jedne i drugie.
 - We Flutterze owiń `Semantics` przycisku w `MergeSemantics`, żeby id i rola
   przycisku trafiły do jednego węzła.
@@ -269,11 +282,11 @@ await expect(screen.getByText('Order #42')).toBeVisible();
 ```
 
 `device.setNetwork('offline')` i `device.setAirplaneMode(true)` działają
-tylko na Androidzie. Symulator iOS korzysta z sieci Maca, a simctl potrafi
-zmienić jedynie to, co pokazuje pasek statusu, więc na iOS oba wywołania
-kończą się błędem `UNSUPPORTED_CAPABILITY`. `setNetwork('online')`
-i `setAirplaneMode(false)` na iOS nic nie robią, więc hook sprzątający
-wspólny dla obu platform i tak przejdzie.
+tylko na Androidzie. Symulatory iOS korzystają z sieci Maca, na którym
+działają, więc na iOS oba wywołania rzucają błąd nieobsługiwanej funkcji.
+`setNetwork('online')` i `setAirplaneMode(false)` na iOS bezpiecznie nic
+nie robią, więc hooki sprzątające wspólne dla obu platform nadal
+przechodzą.
 
 Na Androidzie `setNetwork('offline')` wyłącza tylko Wi-Fi, więc aplikacja
 może nadal mieć internet przez sieć komórkową. Żeby odciąć aplikację od
@@ -349,7 +362,7 @@ aplikację od nowa, więc samo przywrócenie ustawienia wystarczy.
 </Accordion>
 
 <Accordion title="Zdjęcia do testu pickera">
-`device` nie potrafi dodać zdjęć do biblioteki, więc dodaj je z hosta przed
+`device` nie może dodać zdjęć do biblioteki, więc dodaj je z hosta przed
 `app.open()`. Na symulatorze iOS zrobisz to przez `xcrun simctl addmedia`,
 a `deviceId` to UDID symulatora. Każde wywołanie `addmedia` dodaje kolejną
 kopię, a krok agenta nie odróżni identycznych zdjęć, dlatego przykład
@@ -392,12 +405,12 @@ test('attaches the receipt from the photo library', { platforms: ['ios'] }, asyn
 Systemowy picker działa poza aplikacją, ale jego zdjęcia są w drzewie
 ekranu: każde jako `image` o nazwie złożonej z `Photo, ` i daty zrobienia
 zdjęcia. Picker sortuje zdjęcia według tej daty, od najnowszych. Liczy się
-data z metadanych EXIF, a nie dzień, w którym dodałeś zdjęcie.
+data z metadanych EXIF, a nie dzień dodania zdjęcia.
 
 Na emulatorze Androida trzeba wgrać plik przez `adb` i uruchomić skanowanie
 mediów, a tamtejszy picker to osobna aplikacja z własnymi nazwami. Tej
 strony nie sprawdzano na Androidzie, więc zanim napiszesz locator, sprawdź
-w trace'ie drzewo pickera.
+drzewo pickera na stronie trace'a.
 </Accordion>
 
 <Accordion title="Składane symulatory i emulatory">
@@ -430,6 +443,18 @@ test('the list and the detail split across the fold', async ({ agent, app, devic
   await agent.assert('the list and the detail sit on either side of the fold', { vision: true });
 });
 ```
+
+Agent składa urządzenie narzędziem `fold` z `foldTools`. Dodaj je do
+narzędzi agenta, żeby `agent.act`, `e2e explore` i serwer MCP mogły
+składać i rozkładać urządzenie. Pozycja ustawiona przez agenta też
+przechodzi na kolejne testy, więc zostaw w `afterEach` przywracanie
+pozycji (złożenie urządzenia):
+
+```ts
+import { foldTools, mobileTools } from '@e2e-dev/mobile/tools';
+
+tools: { ...mobileTools(iphoneDuo), ...foldTools(iphoneDuo) },
+```
 </Accordion>
 
 ### Nagraj przejście
@@ -451,15 +476,16 @@ test('the sheet slides up', { video: 'off' }, async ({ app, screen }) => {
 
 Zacznij nagrywanie po `app.open()`. Zatrzymanie nagrania rozpoczętego po
 `device.closeApp()` kończy sesję urządzenia, więc potem otwórz aplikację
-ponownie. Tapnięcia są widoczne na nagraniu, chyba że
-[`videoTouches`](/reference/mobile#videotouches) ma wartość `false`.
+ponownie. Tapnięcia są widoczne na nagraniu, gdy
+[`videoTouches`](/reference/mobile#videotouches) ma wartość `true`, ale
+nie na nagraniu, które robi sam dostawca urządzeń.
 
 ## Kilka urządzeń
 
 <Video>
-  <video src="/images/cross-platform.mp4" aria-label="Jeden zestaw testów działa jednocześnie na webie, iOS i Androidzie." muted loop playsInline controls />
+  <video src="/images/cross-platform.mp4" aria-label="Jeden zestaw testów działa jednocześnie w przeglądarce, na iOS i Androidzie." muted loop playsInline controls />
 
-  Jeden zestaw testów działa na webie, iOS i Androidzie.
+  Jeden zestaw testów działa w przeglądarce, na iOS i Androidzie.
 </Video>
 
 Dodaj target dla każdej platformy:
@@ -494,17 +520,23 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] })
 Bez `device` silnik używa uruchomionych urządzeń, aż do limitu workerów.
 Sparowany iPhone albo iPad dostępny przez USB albo sieć też liczy się jako
 uruchomiony. Jeśli żadne urządzenie nie jest uruchomione, silnik sam
-uruchamia wyłączone. Wybiera je najpierw według typu (na iOS iPhone przed
+uruchamia jedno z wyłączonych. Wybiera je najpierw według typu (na iOS iPhone przed
 iPadem, a iPad przed Apple TV; na Androidzie telefon albo tablet przed
 telewizorem), potem według najnowszej wersji systemu, a na końcu według
 nazwy. Dwa workery nigdy nie sterują tym samym urządzeniem.
 
+Żeby jednorazowo uruchomić target na innym urządzeniu, przekaż
+w `--device` nazwę urządzenia, UDID symulatora albo numer seryjny emulatora,
+a w `--target` target, gdy kilka wybranych targetów może przyjąć urządzenie:
+`e2e run --target iphone --device 'iPad Pro 13-inch (M5)'`.
+Przebieg steruje wtedy tym jednym urządzeniem zamiast `device` targetu.
+
 ## Narzędzia agenta
 
 Agent ma wbudowane podstawowe akcje, takie jak `tap`, `type` i `scroll`.
-Dodaj `mobileTools`, żeby mógł też przełączać aplikacje, wykonywać dowolne
-swipe'y i obsługiwać systemowe alerty. Przekaż wszystkie silniki urządzeń
-z konfiguracji do jednego wywołania:
+Dodaj `mobileTools`, żeby mógł też przełączać aplikacje i obsługiwać
+systemowe alerty. Przekaż wszystkie silniki urządzeń z konfiguracji do
+jednego wywołania:
 
 ```ts title="e2e.config.ts"
 import type { E2EConfig } from 'e2e';
@@ -525,9 +557,9 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Wywołania trafiają do silnika, który wykonuje bieżącą próbę. `open_app`,
-`swipe` i `alert` zmieniają stan urządzenia, więc podczas odtwarzania z
-cache'u agent wykonuje je na żywo. Opis każdego narzędzia znajdziesz
+Wywołania trafiają do silnika, który wykonuje bieżącą próbę. `open_app`
+i `alert` zmieniają stan urządzenia, więc podczas odtwarzania z cache'u
+agent wykonuje je na żywo. Opis każdego narzędzia znajdziesz
 w [dokumentacji silnika mobilnego](/reference/mobile#agent-tools). Jak dodać
 obok nich własne narzędzia, opisuje strona [Narzędzia projektu](/tools).
 
@@ -565,7 +597,7 @@ albo iPad dostępny przez USB albo sieć, a także podłączony telefon
 z Androidem, liczy się jako uruchomione urządzenie i trafia do puli obok
 uruchomionych symulatorów.
 
-Telefon wystarczy skonfigurować raz:
+Jednorazowa konfiguracja telefonu:
 
 <Tabs>
   <Tab title="iOS">
@@ -575,8 +607,8 @@ Telefon wystarczy skonfigurować raz:
     telefonie. Ustaw `AGENT_DEVICE_IOS_TEAM_ID` na identyfikator swojego
     zespołu (Team ID), a `AGENT_DEVICE_IOS_BUNDLE_ID` na unikalne id
     w odwrotnej notacji DNS, na przykład `com.example.agentdevice.runner`.
-    Profil podpisywania musi dopuszczać to id i `<id>.uitests`. Przy
-    pierwszym uruchomieniu runner jest budowany, więc trwa ono dłużej.
+    Profil podpisywania musi dopuszczać to id i `<id>.uitests`. Pierwszy
+    przebieg buduje runnera, więc trwa dłużej.
   - Po zmianie tych zmiennych uruchom `npx agent-device daemon stop`.
     Działający daemon nadal używa środowiska, z którym wystartował.
   - `app.appPath` musi wskazywać podpisany build na fizyczne urządzenie,
@@ -604,7 +636,8 @@ Na telefonie kończą się błędem z komunikatem agent-device.
   symulatorze: `app.permissions`, `device.setPermission`, `app.clearState()`,
   `device.setLocation`, `device.clearLocation`, `device.setAppearance`,
   metody biometryczne i `device.clearKeychain`. To samo dotyczy
-  `device.clipboard`, `device.setClipboard` i `device.fold`.
+  `device.clipboard`, `device.setClipboard`, `device.fold`, `device.lock`
+  i `device.unlock`.
 - Żeby zacząć od czystego stanu na iPhonie, zainstaluj aplikację ponownie
   przez `device.installApp(path, { reinstall: true })`. Ustaw
   `app.bundleId` albo opcję `app`, żeby agent-device wiedział, którą
@@ -614,7 +647,8 @@ Na telefonie kończą się błędem z komunikatem agent-device.
   ekranu działają. Instalacje, `--video`, `device.openLink`
   i `app.launchArguments` kończą się błędem. Zainstaluj build z Xcode
   i jawnie ustaw `app.bundleId`.
-- Na telefonie z Androidem `device.setLocation` działa tylko na emulatorze.
+- Na fizycznym telefonie z Androidem `device.setLocation` nie działa —
+  działa tylko na emulatorze.
   `device.setBiometrics('fingerprint', ...)` działa tylko tam, gdzie
   telefon udostępnia `cmd fingerprint`.
 - Na iPhonie `--video` jest składane ze zrzutów ekranu (około 15 klatek na
@@ -630,8 +664,8 @@ i sprzątaniem urządzeń.
 Ustaw `device` na `DeviceProvider`, żeby uruchamiać testy na urządzeniach
 udostępnianych przez zewnętrzną usługę. Zadziała każda usługa, która uruchamia
 daemon agent-device obok symulatora, emulatora albo telefonu. Na starcie
-uruchomienia dostawca wypożycza jedno urządzenie na każdy slot workera,
-a po zakończeniu uruchomienia je zwalnia.
+przebiegu dostawca rezerwuje jedno urządzenie na każdy slot workera,
+a po zakończeniu przebiegu je zwalnia.
 
 Dla [Expo Simulators](/integrations/eas) użyj `expoSimulators()` z
 `@e2e-dev/eas`. Dla [TestMu AI](/integrations/testmu) użyj `testmu()` z
@@ -648,12 +682,12 @@ mobile({
 })
 ```
 
-- Każdy worker wypożycza własną sesję, a usługa nalicza opłaty przez cały
+- Każdy worker rezerwuje własną sesję, a usługa nalicza opłaty przez cały
   czas trwania sesji. Nie ustawiaj `workers` wyżej, niż zestaw testów jest
   w stanie wykorzystać.
 - Cache odtwarzania używa `app.bundleId` jako klucza, więc nagrania
   zrobione lokalnie odtwarzają się na urządzeniach w chmurze.
-- Wypożyczone urządzenia przechodzą wstępne uruchomienie (warm-up) tak samo
+- Zarezerwowane urządzenia przechodzą wstępne uruchomienie (warm-up) tak samo
   jak lokalne, zanim ruszy pomiar czasu testu.
 
 <Accordion title="Kontrakt DeviceProvider">
@@ -690,24 +724,31 @@ runnera. Żądanie zawiera `platform`, `runId`, `targetName`, `slot`, `slots`, `
 
 - Czytaj tokeny z `request.env`, nie z `process.env`. Czytaj pliki projektu
   spod `request.projectRoot`, nie spod `process.cwd()`.
-- Target, który nie ma nic do uruchomienia, niczego nie wypożycza.
+- Target, który nie ma nic do uruchomienia, niczego nie rezerwuje.
 - Ustawiaj `installedApp` tylko wtedy, gdy żądanie ma `appPath`. W
-  przeciwnym razie uruchomienie się nie powiedzie.
+  przeciwnym razie przebieg zakończy się błędem.
+- Żeby zainstalować `appPath` z żądania przez daemon rezerwacji, zwróć
+  `installLeasedApp(request, lease)` z `@e2e-dev/mobile/lease`.
 
 **`release`** wykonuje się po zakończeniu ostatniego workera, w ramach
-`cleanupTimeout`, niezależnie od tego, jak skończyło się uruchomienie: po
+`cleanupTimeout`, niezależnie od tego, jak skończył się przebieg: po
 błędzie, po przerwaniu albo po wyjątku rzuconym przez `prepare`. Dostaje
-obiekt zwrócony przez `acquire`, więc dostawca może przechowywać w nim
-własne pola. Do workerów trafiają tylko pola `DeviceLease`. Gdy
-wypożyczenie dla jednego slotu się nie powiedzie, uruchomienie kończy się
-przed jakimkolwiek testem, a silnik i tak zwalnia każde urządzenie, które
-udało się wypożyczyć.
+obiekt zwrócony przez `acquire` (dostawca może więc przechowywać w nim
+własne pola) oraz `context` z `timeoutMs`, czyli czasem w milisekundach,
+jaki pozostaje na sprzątanie w chwili startu `release`. Do workerów trafiają
+tylko pola `DeviceLease`. Gdy rezerwacja dla jednego slotu się nie powiedzie,
+przebieg kończy się przed jakimkolwiek testem. Silnik i tak zwalnia wtedy
+każdą rezerwację, którą udało się uzyskać. `acquire` albo `release` może
+rzucić `ConfigurationError` z `e2e/engine`, na przykład przy brakującym
+kluczu API. Wtedy przebieg kończy się błędem konfiguracji z kodem dostawcy,
+takim jak `INVALID_CONFIG` (kod wyjścia 2). Każdy inny błąd to
+`ENGINE_FAILURE` (kod wyjścia 3).
 
 **`client`** to konfiguracja klienta agent-device w postaci danych JSON,
-nakładana na nazwę sesji i adres `daemon`. Wypożyczenie, które ustawia
+nakładana na nazwę sesji i adres `daemon`. Rezerwacja, która ustawia
 `session`, `daemonBaseUrl`, `daemonAuthToken` albo `daemonTransport`, jest
-odrzucane. W chmurach urządzeń obsługiwanych natywnie przez agent-device
-`client` przenosi zakres wypożyczenia zwrócony przez `leases.allocate`: `tenant`,
+odrzucana. W chmurach urządzeń obsługiwanych natywnie przez agent-device
+`client` przenosi zakres rezerwacji zwrócony przez `leases.allocate`: `tenant`,
 `runId`, `leaseId`, `leaseBackend` i `leaseProvider`. Polecenie bez zakresu
 trafia do urządzeń lokalnych. `stateDir` w `client` kieruje workera do
 daemona uruchomionego przez dostawcę, więc adres `daemon` nie jest
@@ -715,10 +756,10 @@ potrzebny.
 
 **`record`** jest opcjonalne. Gdy próba nagrywa wideo, worker wywołuje je
 zamiast nagrywania ekranu przez agent-device. Worker może działać w innym
-procesie, więc `record` dostaje tylko pola wypożyczenia, a nie stan, który
+procesie, więc `record` dostaje tylko pola rezerwacji, a nie stan, który
 zachował `acquire`. Zwraca `ProviderRecording` (typ z `e2e/engine`). Jego
-`stop` albo zapisuje plik w otrzymanym katalogu i zwraca `{ file }`
-(plik trafia do `video/<file>`), albo zwraca `{ url, mediaType }` dla
+`stop` może zapisać plik w otrzymanym katalogu i zwrócić `{ file }` (plik
+trafia do `video/<file>`). Może też zwrócić `{ url, mediaType }` dla
 nagrania przechowywanego przez usługę, a raport linkuje do tego nagrania.
 Jeśli `record` zawiedzie, start próby kończy się błędem. Nieudane `stop`
 jest ponawiane jeszcze raz na koniec próby.
@@ -785,9 +826,9 @@ export function hostedDevices(options: { serviceUrl: string; image: string }): D
 Chmura urządzeń, z którą agent-device komunikuje się sam, nie wymaga
 pisania własnego API sesji. `agentDeviceLeases()` z `@e2e-dev/mobile/lease`
 uruchamia daemon agent-device na każdy slot workera z danymi
-uwierzytelniającymi z `env`, przydziela wypożyczenie według `selectors`,
-podtrzymuje je, dopóki uruchomienie z niego korzysta, a przy zwalnianiu
-zgłasza błąd, jeśli agent-device nie potwierdzi zakończenia sesji. Tak działa
+uwierzytelniającymi z `env` i przydziela rezerwację według `selectors`.
+Podtrzymuje ją, dopóki przebieg z niej korzysta, a przy zwalnianiu zgłasza
+błąd, jeśli agent-device nie potwierdzi zakończenia sesji. Tak działa
 `testmu()` z `@e2e-dev/testmu` dla [TestMu AI](/integrations/testmu),
 `browserstack()` z `@e2e-dev/browserstack` dla
 [BrowserStack](/integrations/browserstack) i `revyl()` z
@@ -797,7 +838,7 @@ Gdy chmura wymaga wtyczki dostawcy dla agent-device, dodaj ją jako
 zależność i przekaż
 `agentDevicePlugin(import.meta.resolve('@agent-device/<plugin>'))`: wywołaj
 jej `assertVersion(request.agentDeviceVersion)` w `acquire`, a jej
-`prepareHome` przekaż razem z wypożyczeniem. Ta funkcja rejestruje wtyczkę
+`prepareHome` przekaż razem z rezerwacją. Ta funkcja rejestruje wtyczkę
 w katalogu domowym daemona.
 
 ```ts title="device-cloud-provider.ts" expandable
@@ -830,31 +871,33 @@ export function cloudDevices(options: { provider: string; device: string; osVers
 ```
 </Accordion>
 
-## Co działa inaczej niż na webie
+## Co działa inaczej niż w przeglądarce
 
-| Na webie | Na urządzeniu |
+| W przeglądarce | Na urządzeniu |
 | --- | --- |
 | `app.open('/path')` i czasownik agenta `navigate` | Nie ma URL-a aplikacji ani `navigate`. `app.open()` uruchamia od nowa aplikację `app.bundleId`, a `device.openLink(url)` otwiera w niej link. Gdy ustawisz [`app.linkBase`](/reference/config#linkbase), `app.open('/path')` otwiera ścieżkę jako link |
-| `test.setup` zapisuje sesję, `session:` ją przywraca | Niedostępne. Symulator nie ma przenośnego snapshotu sesji; loguj się w każdym teście albo wstępnie zasil aplikację danymi |
+| `test.setup` zapisuje sesję, `session:` ją przywraca | Niedostępne. Symulator nie ma przenośnego snapshotu sesji; loguj się w każdym teście albo zaseeduj w aplikacji dane testowe (seed) |
 | Wpisywanie sekretów | `type_secret` i `screen.getByLabel(...).fill(secret)` wpisują zadeklarowane sekrety do zabezpieczonych pól |
-| `--video` zapisuje screencast WebM | `--video` zapisuje MP4 z ekranu urządzenia z widocznymi tapnięciami (`videoTouches: false` je ukrywa) albo zachowuje własne nagranie dostawcy urządzeń |
+| `--video` zapisuje screencast WebM | `--video` zapisuje MP4 z ekranu urządzenia (`videoTouches: true` pokazuje tapnięcia) albo zachowuje własne nagranie dostawcy urządzeń |
 | Cache wiąże wpisy ze ścieżką strony | Cache wiąże wpisy z lokalizacją `<bundle id> / <screen title>`, gdzie tytuł pochodzi z paska nawigacji na iOS i z paska narzędzi (toolbar) na Androidzie |
 
 ### Znane ograniczenia urządzeń
 
-- Węzły na urządzeniu mają tylko jeden atrybut: `placeholder`.
+- Węzeł na urządzeniu udostępnia przez `getAttribute()` tylko `label`,
+  `resource-id`, `class`, `placeholder` i, na Androidzie, `content-desc`.
+  Zobacz [`getAttribute`](/reference/screen#getattribute).
 - Zakładka React Native (`accessibilityRole="tab"`) ma na iOS rolę `other`.
   Wyszukuj ją po test ID albo etykiecie i sprawdzaj asercją `toBeSelected`.
-  Checkboksy, przyciski radiowe i `toBeChecked` działają na obu platformach.
+  Checkboxy, radio buttony i `toBeChecked` działają na obu platformach.
 - Na iOS zwykły `View` z React Native nie ma dzieci w drzewie, więc
   `filter({ has })` na nim i zapytania ograniczone do niego niczego nie
   dopasowują, a `filter({ hasNot })` zostawia każdy taki wiersz, także ten,
-  który chciałeś wykluczyć. Ogranicz zakres do `ScrollView` ekranu
+  który miał zostać wykluczony. Ogranicz zakres do `ScrollView` ekranu
   (`device.locator('role=scroll-area')`) albo nadaj dzieciom test ID.
-- Klikalny element Jetpack Compose narysowany mniejszy niż 48dp pojawia się
-  w drzewie jako dwa przyciski, a tapnięcie kończy się błędem
+- Klikalny element Jetpack Compose o rozmiarze mniejszym niż 48 dp pojawia
+  się w drzewie jako dwa przyciski, a tapnięcie kończy się błędem
   `has no parent-owned touch point`. Powiększ kontrolkę do co najmniej
-  48dp, czyli minimalnego rozmiaru obszaru dotyku na Androidzie.
+  48 dp, czyli minimalnego rozmiaru obszaru dotyku na Androidzie.
 - Elementu ukrytego przez `display: none` nie ma w drzewie, więc
   `toBeAttached` nie przejdzie. Użyj asercji `toHaveCount(0)` albo
   `toBeHidden`.
@@ -881,65 +924,33 @@ export function cloudDevices(options: { provider: string; device: string; osVers
 
 ## Rozwiązywanie problemów
 
-Przy błędzie urządzenia widzisz oryginalny komunikat agent-device. W krokach
-agenta błąd silnika, dla którego nie ma bardziej szczegółowego kodu, jest
-zgłaszany jako `APP_UNREACHABLE`, więc najpierw czytaj komunikat, a dopiero
-potem kod: często wcale nie zawiodła aplikacja.
+Przy błędzie urządzenia widzisz oryginalny komunikat agent-device. Czytaj
+sam komunikat, a nie tylko kod błędu, który go opakowuje.
 
-**Runner automatyzacji iOS jest zajęty, zawieszony albo nie może zwrócić
-snapshotu.** Ciężki albo animowany ekran może przeciążyć runnera, a po
-przerwaniu uruchomienia przez Ctrl-C runner może pozostać zajęty. Komunikat
-wskazuje runnera i podpowiada, co zrobić najpierw, zwykle uruchomić testy
-ponownie. Jeśli problem wróci przy kolejnym uruchomieniu, zatrzymaj daemon
+**Runner automatyzacji iOS jest zajęty albo zawieszony.** Ciężkie animacje
+albo przebieg przerwany przez Ctrl-C mogą zawiesić runnera. Spróbuj jeden raz
+uruchomić testy ponownie; jeśli problem się powtarza, zatrzymaj daemon
 i zrestartuj symulator poleceniami poniżej.
 
-**`device.installApp()` na Androidzie zgłasza brak bundle ID albo pakietu.**
-agent-device nie potrafił ustalić, jaki pakiet zawiera build, więc
-`app.open()` nie ma czego uruchomić. Gdy nie może odczytać manifestu APK,
-sięga po `aapt` z Android SDK, którego szuka w `ANDROID_SDK_ROOT`,
-`ANDROID_HOME`, `~/Library/Android/sdk` na macOS albo `~/Android/Sdk`.
-Ustaw `app.bundleId` w targecie. Możesz też wyeksportować `ANDROID_HOME`,
-a potem zatrzymać daemon agent-device, żeby przy następnym uruchomieniu
-wystartował już z tą zmienną.
+**`device.installApp()` nie może wykryć pakietu na Androidzie.** Jeśli
+agent-device nie może odczytać manifestu APK, jawnie ustaw `app.bundleId`
+w konfiguracji albo wyeksportuj `ANDROID_HOME` i zrestartuj daemon
+agent-device.
 
-**Android zgłasza za mało treści aplikacji na pierwszym planie albo iOS
-zgłasza, że aplikacja nie działa.** agent-device nie mógł jeszcze odczytać
-ekranu, często dlatego, że aplikacja wciąż ładuje się po zimnym starcie. Na
-iOS ten stan jest tolerowany tylko do pierwszego czytelnego ekranu po
-`app.open()`, `app.restart()` albo `device.openLink()`, tak jak na fizycznym
-iPhonie, który wciąż uruchamia aplikację; jeśli aplikacja zamknie się
-później, błąd pojawia się od razu. Akcja locatora, która czeka, albo
-`expect` przeczekuje ten stan tak samo jak element, który jeszcze się nie
-pojawił. Jeśli ekran jest wciąż nieczytelny, gdy czas oczekiwania minie,
-krok kończy się błędem z tym komunikatem. Odczyty natychmiastowe, takie jak
-`count()` i `isVisible()`, zamiast tego nie znajdują żadnych dopasowań, więc
-`not.toBeVisible()` może przejść, gdy ekran jest nieczytelny, także
-w aplikacji, która padła przed wyrenderowaniem. Obserwacja, na przykład
-w następnej turze agenta, od razu kończy się tym błędem.
+**Android zgłasza za mało treści na pierwszym planie albo iOS zgłasza, że
+aplikacja nie działa.** Zwykle oznacza to, że aplikacja wciąż jest
+w trakcie zimnego startu. Czekające locatory i `expect()` przeczekują
+zimny start, a odczyty natychmiastowe, takie jak `isVisible()` czy
+`count()`, nie znajdują żadnych dopasowań. Dlatego `not.toBeVisible()` może
+przejść, gdy ekranu nie da się odczytać, także w aplikacji, która padła
+przed wyrenderowaniem. Po starcie aplikacji używaj raczej pozytywnych
+asercji `expect(...).toBeVisible()`.
 
-**Timeout na urządzeniu.** Przekroczenie limitu czasu na urządzeniu przy
-uruchamianiu symulatora, łączeniu z runnerem albo uruchamianiu aplikacji
-kończy się błędem `ENGINE_FAILURE` z komunikatem i wskazówką agent-device,
-nigdy `LAUNCH_TIMEOUT`, `ACTION_FAILED` ani `STEP_TIMEOUT`.
-
-**Akcja, która przekracza swój timeout.** Tapnięcie, wypełnienie pola,
-naciśnięcie klawisza, swipe albo `back` ma własny `timeout` (domyślnie
-`actionTimeout`). Jeśli urządzenie nie odpowie na czas, krok kończy się
-błędem `ACTION_FAILED` i nie jest ponawiany, bo zdarzenie mogło już dotrzeć
-do urządzenia. Oczekujące tapnięcie, podwójne tapnięcie, fokus,
-zaznaczenie albo odznaczenie jest anulowane, gdy krok przestaje na nie
-czekać albo uruchomienie zostaje przerwane. Zdarzenia już wysłane do
-urządzenia mogą jednak zostać wykonane. `longPress`, którego przytrzymanie
-trwa co najmniej tyle, ile zostało czasu, jest odrzucany przed wysłaniem;
-zwiększ jego `timeout`. Snapshoty i zrzuty ekranu muszą się zmieścić
-w timeoucie wywołania, które je wykonuje, więc urządzenie, które przestaje
-odpowiadać, kończy krok błędem `ACTION_FAILED`, zamiast blokować go do
-timeoutu testu. `locator.waitFor`, `expect` i `toHaveScreenshot` dają
-ostatniemu snapshotowi dodatkowy czas (nie dłuższy niż najwolniejszy
-dotychczasowy snapshot i w granicach timeoutu testu), więc jeśli ekran
-pojawi się w tym czasie, asercja nadal przejdzie. Jeśli element w ogóle się
-nie pojawi, krok kończy się błędem `LOCATOR_NOT_FOUND`, a w przypadku
-`expect` błędem `ASSERTION_FAILED`.
+**Przekroczony limit czasu na urządzeniu.** Gdy uruchamianie symulatora, start aplikacji
+albo akcja przekroczy limit czasu, e2e kończy krok błędem, zamiast ponawiać
+akcję, która mogła już dotrzeć do urządzenia. Przy długich gestach, takich
+jak `longPress`, zwiększ `actionTimeout` albo przekaż `timeout`
+w samym wywołaniu.
 
 <CodeGroup>
 ```bash npm

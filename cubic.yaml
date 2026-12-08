@@ -1,0 +1,67 @@
+# yaml-language-server: $schema=https://cubic.dev/schema/cubic-repository-config.schema.json
+
+version: 1
+reviews:
+  enabled: true
+  sensitivity: medium
+  incremental_commits: true
+  check_drafts: false
+  architecture_diagrams: false
+  resolve_threads_when_addressed: true
+
+  ignore:
+    files:
+      - pnpm-lock.yaml
+      - '**/CHANGELOG.md'
+      - '**/dist/**'
+      - 'plugins/e2e/skills/**/*.md'
+      - 'docs/ja/**'
+      - 'docs/zh/**'
+      - 'docs/cs/**'
+      - 'docs/es/**'
+      - 'docs/pt/**'
+      - 'docs/hi/**'
+      - 'docs/fr/**'
+      - 'docs/pl/**'
+      - 'docs/id/**'
+      - 'docs/uk/**'
+      - '**/goldens/**'
+      - '**/boxes/**'
+      - 'apps/*/.e2e/cache/**'
+      - 'packages/desktop/src/native.ts'
+
+  custom_instructions: |-
+    ## Scope
+
+    Review only the lines this PR adds or modifies. Do not report pre-existing
+    issues in surrounding code, even when a nearby line changed. Do not produce
+    external spec-parity diffs (for example listing every difference from Fetch,
+    Playwright, or another library) unless the PR explicitly claims parity for
+    that behavior.
+
+    ## The bar for a comment
+
+    Report defects with a concrete, reachable failure scenario (input or state
+    -> wrong user-visible behavior, security invariant break, contract break, or
+    data loss) and the fix. Zero comments on a clean PR is a good review; do not
+    manufacture findings.
+
+    Skip:
+    - Issues CI already fails on (`oxlint`, `fallow`, `typecheck`, `docs:check`,
+      `check:peer-ranges`, `plugins:check`, `cargo clippy`).
+    - Wording micro-qualifications or stylistic rewrites in docs, changesets,
+      and comments unless a claim is factually wrong or misleads a user into
+      broken code.
+    - Speculative edge-case hardening or defensive guards for invariants types
+      or callers already guarantee.
+    - Test coverage requests unless you name a realistic regression that types,
+      lint, and existing tests miss.
+
+    On docs pages outside `docs/reference/`, never ask to add an edge case,
+    limit, or error to a guide; those belong in the `docs/reference/` entry.
+
+    Cap non-blocking nits at 3 per PR. On incremental commits, flag only new
+    regressions introduced by the new commit.
+
+pr_descriptions:
+  generate: false

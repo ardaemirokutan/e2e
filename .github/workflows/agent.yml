@@ -36,6 +36,15 @@ on:
 # The repository's own runs are not usage: the CLI sends no telemetry from CI here.
 env:
   E2E_TELEMETRY_DISABLED: '1'
+  # Turborepo's remote cache on Vercel: the `TURBO_TEAM` variable here, and
+  # the `TURBO_TOKEN` secret only on the steps that run turbo, so installs and
+  # tests never see it. Only a push to main writes to the cache; every other
+  # run (pull requests, the merge queue, schedules, dispatches, and the
+  # nightly agent-device run, which builds against another driver) only reads.
+  # A fork's pull request gets no token and keeps the runner's local cache.
+  TURBO_TEAM: ${{ vars.TURBO_TEAM }}
+  TURBO_CACHE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'local:rw,remote:rw' || 'local:rw,remote:r' }}
+  TURBO_TELEMETRY_DISABLED: '1'
 
 permissions:
   contents: read
@@ -113,6 +122,8 @@ jobs:
         uses: ./.github/actions/chromium
       - name: Build
         run: pnpm run build
+        env:
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
       - name: Run ${{ matrix.script }}
         continue-on-error: ${{ matrix.optional }}
         env:

@@ -23,6 +23,9 @@ async function gone(pid: number, ms = 3_000): Promise<boolean> {
 
 const ok = (data: unknown): Answer => ({ ok: true, data });
 
+/** A read on a locked screen: no race to read through again, as only the user can unlock it. */
+const LOCKED = { code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/^the screen is locked, so no window of SpikeForm can be read/) };
+
 /** The worker's state directory the surface's app process keeps; fails when it has none, so a test names the cause. */
 function workerHome(surface: DesktopSurface): string {
   const home = (surface as unknown as { appProcess: { home: string | undefined } }).appProcess.home;
@@ -453,6 +456,33 @@ describe('DesktopSurface: attaching to a running copy', () => {
     expect(alive(fake.pid)).toBe(true);
   });
 
+  it('fails the open at once on a locked screen, as a launch does, rather than hand the session a screen it reads again for hours', async () => {
+    // A locked screen lists none of the copy's windows.
+    const { surface, fake } = await initialized({ runningCopies: [runningCopy()], listWindows: [ok([])] }, attach);
+    fake.locked = true;
+    const started = Date.now();
+    await expect(surface.restart(operation())).rejects.toMatchObject(LOCKED);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    await expect(surface.observe(operation(), undefined)).rejects.toMatchObject(LOCKED);
+    expect(alive(fake.pid)).toBe(true);
+  });
+
+  it("waits for the attached copy's window to become readable, and fails as a launch does when it never does", async () => {
+    const { surface } = await initialized({ runningCopies: [runningCopy()], listWindows: [windows(() => [{ id: 'w-mine', is_focused: true, accessible: false }])] }, attach);
+    await expect(surface.restart({ ...operation(), timeoutMs: 15_000 })).rejects.toMatchObject({
+      code: 'ENGINE_FAILURE',
+      message: 'SpikeForm runs, but its window cannot be read through accessibility: the last read listed 1 window, 1 unreadable. The window may be off screen',
+    });
+  }, 30_000);
+
+  it('opens an attached copy with no window open on an empty screen, without waiting for one', async () => {
+    const { surface } = await initialized({ runningCopies: [runningCopy()], listWindows: [ok([])] }, attach);
+    const started = Date.now();
+    await surface.restart(operation());
+    expect(Date.now() - started).toBeLessThan(5_000);
+    expect((await surface.observe(operation(), undefined)).root.children ?? []).toEqual([]);
+  });
+
   it('says which app is missing when the bundle id names none', async () => {
     const { surface } = await initialized({ runningCopies: [failure('APP_NOT_FOUND', 'not_delivered', 'no installed app has the name or bundle id "dev.e2e.spike.form"')] }, attach);
     await expect(surface.restart(operation())).rejects.toMatchObject({ code: 'ENGINE_FAILURE', message: expect.stringMatching(/check the target's app\.bundleId or app\.appPath$/) });
@@ -520,11 +550,13 @@ describe('DesktopSurface: the launch wait', () => {
     await launched({ listWindows: [{ ok: true, data: [], sleepMs: 9_100 }, windows(() => [{ id: 'w-mine', is_focused: true }])] }, { openTimeoutMs: 15_000, observe: false });
   }, 30_000);
 
-  it('says the screen is locked when macOS reports it so, rather than that the app opened no window', async () => {
+  it('says the screen is locked when macOS reports it so, at once rather than that the app opened no window', async () => {
     const fake = fakeDriver({ listWindows: [ok([])] });
     fake.locked = true;
-    await expect(launched(fake, { openTimeoutMs: 15_000 })).rejects.toThrow(/screen is locked/);
-  }, 30_000);
+    const started = Date.now();
+    await expect(launched(fake, { openTimeoutMs: 15_000 })).rejects.toMatchObject(LOCKED);
+    expect(Date.now() - started).toBeLessThan(5_000);
+  });
 
   it('reads again when the driver says a read of the window may be retried', async () => {
     const busy = failure('APP_UNRESPONSIVE', 'not_delivered', 'the app did not answer in time', { retryable: true });
@@ -666,15 +698,15 @@ describe('DesktopSurface: reading', () => {
     expect(await surface.locate(testId('username'), operation())).toEqual([]);
   });
 
-  it('reads again, never an empty screen or a closed window, once the screen locks after the open', async () => {
+  it('fails, never with an empty screen or a closed window, once the screen locks after the open', async () => {
     const both = windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }]);
     const fake = fakeDriver({ listWindows: [both, both, ok([])] });
     const { surface } = await launched(fake, { observe: false });
     await surface.activateWindow('w-panel', { signal, timeoutMs: 5_000 });
     fake.locked = true;
-    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject(LOCKED);
     // The window stays the active one: a locked screen lists none, which is no proof that it closed.
-    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject(LOCKED);
   });
 
   it('gives the driver a read budget that ends before the call is cut off, so a read cut short still answers', async () => {
@@ -690,15 +722,15 @@ describe('DesktopSurface: reading', () => {
     const fake = fakeDriver({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), unreadable] });
     const { surface } = await launched(fake, { observe: false });
     fake.locked = true;
-    await expect(surface.observe(operation(), undefined)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.observe(operation(), undefined)).rejects.toMatchObject(LOCKED);
   });
 
-  it('reads again, never a closed window, when the screen locks between the window list and the read', async () => {
+  it('fails, never with a closed window, when the screen locks between the window list and the read', async () => {
     const fake = fakeDriver({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }, { id: 'w-panel' }])], snapshot: [snapshotAnswer('macos/appkit-form'), failure('WINDOW_NOT_FOUND', 'not_delivered')] });
     const { surface } = await launched(fake, { observe: false });
     await surface.activateWindow('w-panel', { signal, timeoutMs: 5_000 });
     fake.locked = true;
-    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.locate(testId('username'), operation())).rejects.toMatchObject(LOCKED);
   });
 
   it('never reads the Siri dialog in place of a window of the app it cannot read', async () => {
@@ -2042,11 +2074,11 @@ describe('DesktopSurface: quitting', () => {
     const { surface, fake } = await launched({ listWindows: [windows(() => [{ id: 'w-mine', is_focused: true }]), ok([])] }, { observe: false });
     await expect(surface.pressKey('ControlOrMeta+n', operation())).rejects.toMatchObject({ code: 'NOT_ACTIONABLE', message: expect.stringMatching(/has no window/) });
     expect(fake.of('press')).toHaveLength(0);
-    // A locked screen lists no window of the app either: that is no proof it has none, and the call reads again.
+    // A locked screen lists no window of the app either: that is no proof it has none, so the call fails on the lock.
     fake.locked = true;
-    await expect(surface.pressKey('ControlOrMeta+n', operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.pressKey('ControlOrMeta+n', operation())).rejects.toMatchObject(LOCKED);
     await startAttempt(surface);
-    await expect(surface.screenshot('locked', operation())).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.screenshot('locked', operation())).rejects.toMatchObject(LOCKED);
   });
 
   it("presses a key into the app's window through desktop.keyboard.press(), for an app with no control that takes focus", async () => {

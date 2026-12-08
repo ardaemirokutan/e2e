@@ -21,6 +21,7 @@ runner: &runner
   - 'pnpm-lock.yaml'
   - 'pnpm-workspace.yaml'
   - 'tsconfig.base.json'
+  - 'turbo.json'
   - 'scripts/**'
   - '.github/filters.yml'
 

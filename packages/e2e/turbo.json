@@ -1,0 +1,21 @@
+{
+  "$schema": "../../node_modules/turbo/schema.json",
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["@e2e-dev/core#build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/stamp-dist.ts",
+        "$TURBO_ROOT$/README.md",
+        "$TURBO_ROOT$/skills/e2e/**",
+        "$TURBO_ROOT$/docs/**/*.mdx",
+        "$TURBO_ROOT$/docs/snippets/*.jsx",
+        "!$TURBO_ROOT$/docs/node_modules/**",
+        "!$TURBO_ROOT$/docs/{ja,zh,cs,es,pt,hi,fr,pl,id,uk}/**",
+        "$TURBO_ROOT$/packages/{core,web,mobile,electron,desktop,acp}/package.json"
+      ],
+      "outputs": ["dist/**", "skills/**", "docs/**", "README.md"]
+    }
+  }
+}

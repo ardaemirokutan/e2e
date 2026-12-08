@@ -107,12 +107,14 @@ export function sameSheet(a: string | undefined, b: string | undefined): boolean
 export const UNREADABLE = new Error('no window of the app could be read');
 
 /**
- * The retryable `NODE_STALE` of a locked screen: macOS then lists the app's
- * windows as unreadable, or none of them, which must not read as a window
- * that closed or an app with none open.
+ * A locked screen: macOS then lists the app's windows as unreadable, or none
+ * of them, which must not read as a window that closed or an app with none
+ * open. It is no race a read gets past: only the user can unlock it, so it is
+ * never retryable, or a read would wait out its whole deadline, which in an
+ * `e2e mcp` session is the session's lifetime.
  */
 export function lockedScreen(appName: string | undefined): EngineError {
-  return new EngineError('NODE_STALE', `the screen is locked, so no window of ${appName ?? 'the app'} can be read through accessibility; reading again`, { retryable: true, cause: UNREADABLE });
+  return new EngineError('ENGINE_FAILURE', `the screen is locked, so no window of ${appName ?? 'the app'} can be read through accessibility; unlock it and run again`, { retryable: false });
 }
 
 /** What `OpenWindows` asks of the OS: whether its screen is locked, and the app's name for the failure that says so. */
@@ -198,7 +200,7 @@ export class OpenWindows {
    * is `ACTION_FAILED`, never another window or an empty screen in its place:
    * `FIRST_SCREEN` once the first window closed with another still open, and
    * an id the listing lacks. A locked screen lists no window, which is no
-   * proof that one closed: it is the retryable `lockedScreen`.
+   * proof that one closed: it is `lockedScreen`.
    */
   resolve(screen: string | undefined, windows: readonly RawWindow[]): CallWindow {
     if (screen === undefined) return { kind: 'active' };

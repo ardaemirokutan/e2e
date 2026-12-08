@@ -98,7 +98,7 @@ describe('OpenWindows', () => {
     open.see([]);
     expect(open.firstId).toBe('101');
     for (const named of [FIRST_SCREEN, '102']) {
-      expect(() => open.resolve(named, [])).toThrow(expect.objectContaining({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked, so no window of Form/) }));
+      expect(() => open.resolve(named, [])).toThrow(expect.objectContaining({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/screen is locked, so no window of Form/) }));
     }
     // A call that names no screen is not the listing's to refuse.
     expect(open.resolve(undefined, [])).toEqual(ACTIVE);

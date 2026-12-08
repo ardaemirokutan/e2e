@@ -1,0 +1,282 @@
+---
+title: Filtry testów
+description: "Przyspiesz CI dzięki filtrom testów, które z --changed-since uruchamiają tylko testy, na które pull request może wpłynąć, i zaczynają od testów, na które zmiana najprawdopodobniej wpływa."
+"og:image": "https://e2e.com/docs/images/og/filters.png?v=2de53e0ea4"
+"twitter:image": "https://e2e.com/docs/images/og/filters.png?v=2de53e0ea4"
+---
+
+import { Video } from '../snippets/video.jsx';
+
+Z `--changed-since <ref>` filtr testów pomija testy, na które zmiana od tego
+refa nie może wpłynąć, i zaczyna od plików z testami, które najprawdopodobniej
+nie przejdą. Filtr decyzyjny pyta [model decyzyjny](/decision-models), np.
+Jev, o każdy test. Bez tej flagi, np. na `main` i lokalnie, uruchamiają się
+wszystkie testy.
+
+<Video>
+  <video src="/images/filters.mp4" aria-label="Dwa przebiegi obok siebie. Z --changed-since filtr decyzyjny pomija 25 z 27 testów, a przebieg przechodzi w 12 sekund. Pełny przebieg po 30 sekundach wciąż trwa." muted loop playsInline controls />
+
+  Z `--changed-since origin/main` filtr decyzyjny pomija 25 z 27 testów.
+</Video>
+
+## Dodaj filtr decyzyjny
+
+<CodeGroup>
+```bash npm
+npm install -D @e2e-dev/decision ai
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/decision ai
+```
+
+```bash bun
+bun add -d @e2e-dev/decision ai
+```
+</CodeGroup>
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  filters: [decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })],
+} satisfies E2EConfig;
+```
+
+W CI przekazuj `--changed-since` w pull requestach, a w kroku e2e ustaw
+klucz AI Gateway:
+
+```yaml title=".github/workflows/e2e.yml"
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      fetch-depth: 0
+  # ...
+  - run: npx e2e run ${{ github.event_name == 'pull_request' && format('--changed-since origin/{0}', github.base_ref) || '' }}
+    env:
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+```
+
+Przekazuj `--changed-since` tylko przy zdarzeniach `pull_request`, aby pushe,
+kolejki merge i zaplanowane przebiegi nadal wykonywały cały zestaw testów.
+Nigdy nie używaj tej flagi przy `pull_request_target` (tam niezaufany kod z
+forków działa z dostępem do twoich sekretów). `fetch-depth: 0` daje gitowi
+historię brancha bazowego, której potrzebuje do wyznaczenia merge base'u;
+bez tego przebieg kończy się błędem.
+
+Filtr decyzyjny porównuje commity twojego brancha z merge base'em, czyta diff
+oraz twoje pliki testów i testów przygotowujących (z zamaskowanymi statycznymi sekretami, poza
+wartościami zwracanymi przez dostawcę sekretów) i pomija testy, którym
+przypisał poniżej 20% prawdopodobieństwa, że zmiana na nie wpływa. Wszystko,
+czego model nie może ocenić (bardzo duży diff, za duży plik testów albo
+nieudane wywołanie, np. przez brak klucza API w PR-ze z forka), nadal się
+uruchamia, z ostrzeżeniem w wyjściu, a bezpośrednio edytowane testy dostają
+pierwszeństwo. Wymaga `ai` 7.0.134+.
+
+Działa każdy [model decyzyjny](/decision-models), który odpowiada na pytania
+typu `boolean` (np. `typeSafeAi.decisionModel('jev-latest')` bezpośrednio
+przez `@ai-sdk/typesafe-ai` z `TYPESAFE_AI_API_KEY`). Ustawienia gatewaya,
+np. `{ gateway: { zeroDataRetention: true } }`, przekaż w `providerOptions`.
+
+## Podgląd lokalny
+
+<CodeGroup>
+```bash npm
+npx e2e list --changed-since origin/main
+```
+
+```bash pnpm
+pnpm exec e2e list --changed-since origin/main
+```
+
+```bash bun
+bunx e2e list --changed-since origin/main
+```
+</CodeGroup>
+
+`e2e list` wypisuje każdy test pominięty przez filtr razem z powodem. Nie
+uruchamia twojej aplikacji i wykonuje te same wywołania modelu co przebieg
+testów. Najpierw zacommituj zmiany, aby filtr mógł odczytać diff.
+
+## Co uruchamia się zawsze
+
+- Cały zestaw testów, gdy nie przekażesz `--changed-since` (albo od merge
+  base'u nic się nie zmieniło).
+- Ponowne uruchomienia z `--last-failed` i kolejne ponowne uruchomienia w
+  trybie `--watch`.
+
+Filtr decyzyjny zawsze uruchamia też:
+
+- Każdy test, którego plik testów, plik testu przygotowującego albo zapisane zrzuty ekranu
+  się zmieniły.
+- Cały zestaw testów, gdy zmieni się twój `e2e.config.*` albo lockfile
+  zależności (np. `pnpm-lock.yaml`, `Podfile.lock`, `gradle.lockfile`,
+  `Gemfile.lock`, `go.sum`, `Cargo.lock` lub `libs.versions.toml`).
+
+Jeśli filtr rzuci wyjątek, zwróci nieprawidłowy wynik albo przekroczy limit
+czasu 5 minut, e2e loguje ostrzeżenie, a ten filtr niczego nie wyklucza
+(kolejne filtry w łańcuchu nadal działają). W innych usługach CI przekazuj
+`--changed-since origin/main` w buildach PR-ów z historią gita wystarczającą
+do wyznaczenia merge base'u (zobacz
+[GitLab](/ci/gitlab#run-only-affected-tests)). Z `--shard` każdy shard
+filtruje tylko swoją część testów.
+
+## Najpierw najbardziej prawdopodobne
+
+Filtr decyzyjny ocenia każdy zachowany test według tego, jak prawdopodobne
+jest, że zmiana na niego wpływa (100% dla bezpośrednio edytowanych testów,
+testów przygotowujących i snapshotów, w pozostałych przypadkach prawdopodobieństwo podane
+przez model). Najpierw uruchamia pliki z największym ryzykiem, aby błędy
+pojawiły się wcześnie, zwłaszcza z `--max-failures` albo przy jednym
+workerze, domyślnym w CI. W obrębie każdego przedziału priorytetu
+przebiegi z wieloma workerami sortują też pliki według
+[historii czasów wykonania](/ci#cache-the-timings-history).
+
+Własne filtry mogą ustalać taką samą kolejność, zwracając oceny `relevance`
+od 0 do 1 ([zobacz niżej](#write-your-own)).
+
+## Co widzisz
+
+- **Terminal**: jedna linia na filtr, np.
+  `decision kept 7 of 77 tests, left out 70 (1 call, 17.6k tokens, $0.0007)`.
+  Notatka filtra decyzyjnego kończy się informacją o wydatkach: liczbą
+  wywołań modelu, liczbą tokenów i kosztem, jeśli dostawca go raportuje, jak robi to
+  AI Gateway. Gdy oceny rozkładają testy na więcej niż jeden przedział, dalej
+  pojawia się linia, np. `ranked 7 of 7 tests by relevance, likeliest first`.
+  W podsumowaniu pojawia się potem wiersz `Left out`. Gdy filtry nie zostawią
+  nic do uruchomienia, przebieg kończy się sukcesem i nie startuje
+  żadnej aplikacji.
+- **[Komentarz w pull requeście](/github) i `summary.md`**: nagłówek
+  `7 passed, 70 left out by filters` i zwinięta tabela testów z powodami.
+- **`junit.xml` i `report.json`**: każdy pominięty test to przypadek
+  oznaczony jako skipped, z `skip.filter` w raporcie, obok `run.filters` i
+  `run.changes`. Zobacz [Reportery](/reference/reporters#test-filters).
+
+## Dostosuj filtr decyzyjny
+
+Opakuj filtr decyzyjny, aby zmienić to, co ocenia. Ten uruchamia każdy test,
+gdy zmieni się `infra/`, pomija zmiany w `apps/mobile/`, do którego te
+testy nie docierają, i zawsze uruchamia testy `smoke`:
+
+```ts title="tuned-filter.ts"
+import type { TestFilter } from 'e2e';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+
+const decision = decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') });
+
+export const tuned = {
+  name: 'decision',
+  filter(tests, context) {
+    if (context.changes.files.some((file) => file.startsWith('infra/'))) return { exclude: {}, note: 'infra/ changed' };
+    const judged = tests.filter((test) => !test.tags.includes('smoke'));
+    const files = context.changes.files.filter((file) => !file.startsWith('apps/mobile/'));
+    if (files.length === 0) return { exclude: Object.fromEntries(judged.map((test) => [test.id, 'only apps/mobile/ changed'])) };
+    return decision.filter(judged, { ...context, changes: { ...context.changes, files } });
+  },
+} satisfies TestFilter;
+```
+
+Umieść `tuned` w `filters` zamiast `decisionFilter(...)`. Aby uruchomić
+wszystkie testy w jednym pull requeście, pomijaj `--changed-since`, gdy pull
+request ma etykietę `all-tests`. Dodaj `labeled` do zdarzeń, aby dodanie etykiety
+rozpoczynało przebieg:
+
+```yaml title=".github/workflows/e2e.yml"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+# ...
+      - run: npx e2e run ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'all-tests') && format('--changed-since origin/{0}', github.base_ref) || '' }}
+```
+
+## Napisz własny filtr
+
+Filtr to `{ name, filter }`: `filter` dostaje testy i zmianę, a zwraca testy
+do pominięcia z powodem dla każdego z nich. Może też ocenić pozostałe testy
+w skali od 0 do 1 za pomocą `relevance`. Ten filtr mapuje zmienione ścieżki
+na tagi testów i zaczyna od testów, do których obszaru dociera zmiana:
+
+```ts title="areas-filter.ts"
+import type { TestFilter } from 'e2e';
+
+/** The test tags each part of the app reaches, by path from the repository root. */
+const AREAS: Readonly<Record<string, readonly string[]>> = {
+  'src/todos/': ['todos'],
+  'src/auth/': ['auth', 'smoke'],
+  'src/checkout/': ['checkout'],
+};
+/** Every tag an area reaches; a test without one always runs. */
+const AREA_TAGS: ReadonlySet<string> = new Set(Object.values(AREAS).flat());
+
+export const areas = {
+  name: 'areas',
+  filter(tests, { changes }) {
+    const reached = new Set<string>();
+    let unmapped: string | undefined;
+    for (const file of changes.files) {
+      const area = Object.keys(AREAS).find((prefix) => file.startsWith(prefix));
+      if (area === undefined) unmapped = file;
+      else for (const tag of AREAS[area] ?? []) reached.add(tag);
+    }
+    const exclude: Record<string, string> = {};
+    const relevance: Record<string, number> = {};
+    for (const test of tests) {
+      const tags = test.tags.filter((tag) => AREA_TAGS.has(tag));
+      if (tags.some((tag) => reached.has(tag))) relevance[test.id] = 1;
+      else if (tags.length > 0 && unmapped === undefined) exclude[test.id] = 'the change reaches none of its areas';
+    }
+    if (unmapped === undefined) return { exclude, relevance };
+    return { exclude, relevance, note: `${unmapped} is in no area, so areas leaves nothing out` };
+  },
+} satisfies TestFilter;
+```
+
+Umieść go przed filtrem decyzyjnym, aby model oceniał tylko testy zachowane
+przez `areas`:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+import { areas } from './areas-filter.ts';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  filters: [areas, decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })],
+} satisfies E2EConfig;
+```
+
+- Każdy test, którego nie wymienisz w `exclude`, się uruchamia (podobnie jak
+  każdy wykluczony test z tej samej grupy sekwencyjnej (serial) co zachowany test).
+- `relevance` mapuje ID testów na oceny od 0 do 1 (przy kilku filtrach
+  wygrywa najwyższa ocena). Nawet filtr, który rzuca wyjątek, może dołączyć
+  do błędu mapę `relevance`, aby bezpośrednio zmienione testy nadal
+  uruchamiały się jako pierwsze.
+- Filtry tworzą łańcuch i działają po kolei, więc każdy widzi tylko testy
+  zachowane przez poprzedni filtr.
+- Przekazuj `signal` do każdej pracy asynchronicznej, a prompty przepuszczaj
+  przez `redact`, zanim wyślesz je do modelu. `redact` maskuje statyczne
+  sekrety i hasła z danych logowania (także każdy ich fragment o
+  długości co najmniej 8 znaków), ale wartości zwracane przez dostawcę
+  sekretów przepuszcza bez zmian.
+- Wykonuj pracę filtra wewnątrz `filter()`, a nie na najwyższym poziomie
+  modułu, bo procesy workerów też importują twój plik konfiguracji.
+
+Typy znajdziesz w [`TestFilter`](/reference/config#testfilter).
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Ciągła integracja" icon="rotate" href="/ci">
+    Blokuj pull requesty, dziel testy na shardy i ponownie uruchamiaj nieudane testy.
+  </Card>
+  <Card title="Reportery" icon="file-lines" href="/reference/reporters">
+    Odczytuj `run.changes`, `run.filters` i `skip.filter` we własnym reporterze.
+  </Card>
+</CardGroup>

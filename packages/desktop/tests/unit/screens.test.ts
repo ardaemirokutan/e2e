@@ -203,7 +203,7 @@ describe('DesktopSurface: the screen a call names', () => {
     const { surface, fake, app } = await launched([MAIN, PANEL]);
     app.open = [];
     fake.locked = true;
-    await expect(surface.observe(operation(FIRST_SCREEN), undefined)).rejects.toMatchObject({ code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) });
+    await expect(surface.observe(operation(FIRST_SCREEN), undefined)).rejects.toMatchObject({ code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/screen is locked/) });
     fake.locked = false;
     app.open = [PANEL, MAIN];
     await surface.observe(operation(FIRST_SCREEN), undefined);
@@ -347,7 +347,7 @@ describe('DesktopSurface: screens', () => {
 
   it('fails while a locked screen hides every window, listed as none or as unreadable', async () => {
     const { surface, fake, app } = await launched([MAIN, PANEL]);
-    const locked = { code: 'NODE_STALE', retryable: true, message: expect.stringMatching(/screen is locked/) };
+    const locked = { code: 'ENGINE_FAILURE', retryable: false, message: expect.stringMatching(/screen is locked/) };
     fake.locked = true;
     app.open = [];
     await expect(surface.screens(operation())).rejects.toMatchObject(locked);

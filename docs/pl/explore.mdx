@@ -1,0 +1,385 @@
+---
+title: Eksploracja i bug bashe
+sidebarTitle: Eksploracja i bug bash
+description: "Testuj eksploracyjnie z e2e explore: daj agentowi AI cel zamiast pliku z testem albo uruchom bug bash, który każdy znaleziony błąd potwierdza nieprzechodzącym testem."
+"og:image": "https://e2e.com/docs/images/og/explore.png?v=8969611dd1"
+"twitter:image": "https://e2e.com/docs/images/og/explore.png?v=8969611dd1"
+---
+
+import { ShowMore } from '../snippets/show-more.jsx';
+import { Video } from '../snippets/video.jsx';
+
+`e2e explore` uruchamia agenta na twojej aplikacji z celem zamiast pliku
+z testem. Agent planuje krok, wykonuje go i zapisuje wykryte problemy,
+dopóki nie zbada całego zakresu celu albo nie wyczerpie budżetu, a potem
+pisze ocenę. Używa tego samego modelu, tych samych narzędzi i reguł akcji
+co `agent.act()`. Żeby pokryć całą aplikację albo branch, uruchom wiele
+eksploracji naraz jako [bug bash](#bug-bashes).
+
+<Video>
+  <video src="/images/explore.mp4" aria-label="e2e explore steruje aplikacją w przeglądarce w trybie headed i zgłasza wykryte problemy w terminalu." muted loop playsInline controls />
+
+  `e2e explore --headed` steruje aplikacją i zgłasza wykryte problemy na bieżąco.
+</Video>
+
+## Uruchom eksplorację
+
+Nazwij scenariusz i cel użytkownika, a w razie potrzeby dodaj ograniczenia:
+
+<CodeGroup>
+```bash npm
+npx e2e explore 'Explore the checkout flow like a first-time buyer and report anything off'
+```
+
+```bash pnpm
+pnpm exec e2e explore 'Explore the checkout flow like a first-time buyer and report anything off'
+```
+
+```bash bun
+bunx e2e explore 'Explore the checkout flow like a first-time buyer and report anything off'
+```
+</CodeGroup>
+
+Ograniczenia dodaj bezpośrednio w prompcie (na przykład „zatrzymaj się
+przed złożeniem zamówienia”). Bez promptu `e2e explore` domyślnie używa `"Explore the app and
+find bugs"`. Pojedyncze nieudane kroki nie przerywają eksploracji.
+
+Jeśli nie masz jeszcze `e2e.config.ts`, `explore` najpierw uruchamia kreator
+[`e2e init`](/reference/cli#e2e-init) i zaczyna eksplorację od razu po
+zakończeniu konfiguracji. W środowiskach nieinteraktywnych, takich jak CI,
+zamiast tego kończy się błędem o brakującej konfiguracji.
+
+## Przeczytaj wyniki
+
+Terminal pokazuje każdy wykryty problem i każdy ukończony krok na bieżąco:
+
+```text
+ ❯  web  Exploring  Explore this bookshop like a careful first-time buyer: browse the catalog, ...
+   ⚑ medium issue  Home greeting exposes an unresolved userName template (/)
+   ⚑ high issue  Neuromancer shows an impossible negative stock availability (/catalog)
+   ✓ 1  Catalog browsing 31.46s · 7 actions · 4 findings
+   ⚑ high issue  Cart total does not update when Hyperion quantity increases (/cart)
+   ⚑ trivial warning  Checkout newsletter label misspells Receive (/checkout)
+   ✓ 2  Cart quantities and removal 19.47s · 4 actions · 3 findings
+   ended: the agent covered the goal
+```
+
+`issue` kończy przebieg niepowodzeniem z kodem wyjścia 1. `warning` nie.
+Raport końcowy pokazuje najpoważniejsze problemy na początku. Każdy
+wykryty problem ma kroki do jego odtworzenia, a gdy to możliwe, także zrzut
+ekranu. Porównaj każdy wykryty problem z jego dowodami, zanim cokolwiek z nim
+zrobisz.
+Pozostałe kody wyjścia, raport JSON i ścieżki artefaktów opisuje
+[dokumentacja CLI](/reference/cli#e2e-explore).
+
+## Sprawdź inne rozmiary ekranu
+
+Gdy silnik targetu może zmieniać rozmiar viewportu (silnik webowy to
+umożliwia), cel może poprosić o sprawdzenie układu przy innych szerokościach:
+
+<CodeGroup>
+```bash npm
+npx e2e explore 'Check the pricing page at desktop, tablet, and phone widths for broken layouts'
+```
+
+```bash pnpm
+pnpm exec e2e explore 'Check the pricing page at desktop, tablet, and phone widths for broken layouts'
+```
+
+```bash bun
+bunx e2e explore 'Check the pricing page at desktop, tablet, and phone widths for broken layouts'
+```
+</CodeGroup>
+
+## Zacznij jako zalogowany użytkownik
+
+Dodaj `--session <name>`, czyli nazwę sesji, którą zapisuje
+[test przygotowujący](/authentication):
+
+<CodeGroup>
+```bash npm
+npx e2e explore --session admin 'Explore the admin settings and find bugs'
+```
+
+```bash pnpm
+pnpm exec e2e explore --session admin 'Explore the admin settings and find bugs'
+```
+
+```bash bun
+bunx e2e explore --session admin 'Explore the admin settings and find bugs'
+```
+</CodeGroup>
+
+Explore uruchamia tylko ten test przygotowujący i przywraca sesję. Agent
+eksplorujący wie, że aplikacja startuje z zalogowanym użytkownikiem, i nie
+planuje kroku logowania.
+
+Zrzuty ekranu maskują pole hasła. Wartość, którą aplikacja pokazuje
+w jakimkolwiek innym miejscu, trafia do modelu. Zobacz
+[zrzuty ekranu po wypełnieniu sekretem](/reference/security#screenshots-after-a-secret-fill).
+
+## Eksploruj zmianę z pull requesta
+
+Dodaj `--changed-since <ref>`, żeby eksplorować to, co zmienił branch.
+Planer czyta komunikaty commitów i zacommitowany diff od merge base'u
+z podanym refem. Poświęca kroki ekranom, na które zmiana może wpłynąć.
+
+<CodeGroup>
+```bash npm
+npx e2e explore --changed-since origin/main
+```
+
+```bash pnpm
+pnpm exec e2e explore --changed-since origin/main
+```
+
+```bash bun
+bunx e2e explore --changed-since origin/main
+```
+</CodeGroup>
+
+Jako `issue` liczą się tylko defekty, które zmiana mogła spowodować;
+niezwiązane problemy w innych miejscach aplikacji trafiają do raportu jako
+`warning` i nie kończą przebiegu niepowodzeniem.
+
+Bez jawnego promptu `explore` skupia się na tym, co zmienił twój diff,
+i może pominąć zmiany niewidoczne dla użytkowników (na przykład PR-y
+zmieniające tylko dokumentację albo tylko testy), jeśli drzewo robocze jest
+czyste, a cały diff mieści się w limicie. Pominięty przebieg przechodzi; na tę
+decyzję mogą wpłynąć komunikaty commitów z brancha, tekst PR-a i kod
+(odczytaj `run.explore.ended`, żeby odróżnić pominięcie od czystej
+eksploracji). Co trafia do modelu, opisuje strona
+[Bezpieczeństwo](/reference/security#mcp-and-explore).
+
+W GitHub Actions uruchamiaj `explore` w osobnym jobie `pull_request`.
+Z [reporterem GitHub](/github) wykryte problemy trafiają prosto do komentarza
+w PR-ze (PR-y z forków nie publikują komentarzy; zobacz
+[kiedy nic nie jest publikowane](/github#when-nothing-is-posted)).
+
+```yaml title=".github/workflows/explore.yml"
+on: pull_request
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    # An issue exits 1. Keep the findings as a review aid, not a merge gate.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # ...install, browsers
+      - run: npx e2e explore --changed-since origin/${{ github.base_ref }} --max-steps 4
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+`fetch-depth: 0` daje gitowi historię brancha bazowego, której potrzebuje do
+porównania z twoim branchem; bez tego przebieg kończy się błędem.
+W pull requestach na GitHubie i merge requestach na GitLabie planer czyta też
+tytuł i opis PR-a, więc napisz, co powinno się zmienić w widoczny sposób.
+
+Utrzymuj czyste drzewo robocze po instalacji i buildzie, żeby PR-y
+zmieniające tylko dokumentację nadal mogły zostać pominięte (użyj `npx`
+zamiast `pnpm exec`, jeśli `pnpm` zmienia twój lockfile).
+
+<Warning>
+Nigdy nie uruchamiaj tego na `pull_request_target`. Taki przebieg ma
+dostęp do twoich sekretów, a model czyta diff, komunikaty commitów i opis
+pull requesta napisane przez autora forka.
+</Warning>
+
+## Jeśli przebieg kończy się za wcześnie
+
+Przebieg kończy się po 8 krokach albo 10 minutach. Żeby dotrzeć dalej
+w scenariuszu, zwiększ `--max-steps <n>` (maksymalnie 100) albo
+`--timeout <ms>` (maksymalnie `7200000`, czyli 2 godziny).
+
+Przebieg, któremu po głównych scenariuszach zostaje czas, wraca do nich
+z nietypowymi danymi wejściowymi, połączonymi filtrami, przeładowaniami
+strony, a gdy skonfigurowano więcej niż jedno konto i nie podano
+`--session`, także z innym kontem. Kończy się wcześniej tylko wtedy, gdy nie
+da się dotrzeć do niczego nowego.
+
+## Wybierz target i agenta
+
+Explore używa targetów, polecenia aplikacji, modeli i agentów
+z `e2e.config.ts`. Wybierz je przez `--target <name>` i `--agent <name>`.
+Bez `--target` explore używa pierwszego targetu.
+
+Agent, który działa na [twoim agencie kodującym](/subscriptions#use-your-coding-agent),
+eksploruje na nim i nie potrzebuje modelu.
+
+## Pomiń wykryte problemy, które zostały już przejrzane
+
+Przebieg nie wie, które wykryte problemy zgłosił wcześniejszy przebieg.
+Wypisz te, które twój zespół odrzucił, w [`context`](/reference/config#context)
+agenta i eksploruj jako ten agent z `--agent explorer`:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'The catalog lists books. A backorder is a book sold before it is in stock.';
+
+const reviewed = `
+Already reviewed by the team. Do not report these again unless the app now
+behaves clearly differently or worse, and then say what changed:
+- /catalog: a book shows a negative stock count (intended: backorders)
+- /checkout: "Recieve" is misspelled on the newsletter label (already filed)
+`;
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    explorer: { model: gateway('openai/gpt-6-luna-fast'), context: `${vocabulary}\n${reviewed}` },
+  },
+} satisfies E2EConfig;
+```
+
+- Agenci nie dziedziczą po `default`, więc `explorer` powtarza wspólne
+  słownictwo przed listą.
+- Podaj ekran i powód. Zbyt ogólny wpis ukrywa prawdziwe błędy.
+- Lista wskazuje kierunek modelowi i niczego nie filtruje, więc wykryty
+  problem może wrócić.
+- Przy długiej liście zwiększ jednocześnie
+  [`maxContextBytes`](/reference/config#maxcontextbytes) i
+  [`maxInputTokens`](/reference/config#maxinputtokens).
+
+## Eksploruj z kodu
+
+Żeby uruchomić eksplorację z własnego kodu, z wartością konfiguracji,
+możliwością anulowania i zdarzeniami postępu, wywołaj
+[`explore` z `e2e/runner`](/reference/runner#explore).
+
+## Bug bashe
+
+Bug bash uruchamia jednocześnie wiele sesji `e2e explore`, każdą na innym
+obszarze aplikacji. Potem agent kodujący pisze test dla każdego wykrytego
+problemu i zgłasza go jako błąd tylko wtedy, gdy test nie przechodzi.
+
+<Video>
+  <video src="/images/bug-bash.mp4" aria-label="Agent kodujący uruchamia bug bash w przeglądarkach w trybie headed." muted loop playsInline controls />
+
+  Każda przeglądarka to jedna sesja explore.
+</Video>
+
+### Zanim zaczniesz
+
+- Upewnij się, że twoja aplikacja może obsłużyć kilku agentów eksplorujących
+  naraz. Albo uruchom aplikację raz z `reuseExisting: true` w
+  `app.command`, albo użyj portu `0` w URL-u, żeby każdy przebieg
+  dostał własną kopię. (W CI e2e ignoruje `reuseExisting`, więc użyj portu
+  `0`). Zobacz [Uruchamianie aplikacji](/web#starting-your-app).
+- Na urządzeniach mobilnych skonfiguruj osobny target dla każdego
+  symulatora lub emulatora, żeby każdy agent eksplorujący miał własne
+  urządzenie.
+- Każda sesja explore wywołuje model, a na koniec wypisuje zużycie tokenów,
+  koszt i czas trwania.
+- Nie modyfikuj danych na współdzielonej ani produkcyjnej stronie.
+
+Resztę przygotowań, na przykład konta z danych testowych (seed) i logowanie,
+agent wykonuje na podstawie skilla.
+
+### Zainstaluj skill
+
+Agent kodujący prowadzi bug bash według [skilla `e2e`](/coding-agents),
+który instaluje `e2e init`. Żeby zainstalować go bez `init`:
+
+<CodeGroup>
+```bash npm
+npx skills add e2e-inc/e2e
+```
+
+```bash pnpm
+pnpm dlx skills add e2e-inc/e2e
+```
+
+```bash bun
+bunx skills add e2e-inc/e2e
+```
+</CodeGroup>
+
+### Uruchom bug bash
+
+Daj prompt swojemu agentowi kodującemu:
+
+```text
+Bug bash the checkout and account settings on this branch.
+```
+
+### Co robi agent
+
+<ShowMore id="bug-bash-steps">
+
+1. Czyta trasy aplikacji. Na branchu czyta też diff.
+2. Pisze od 5 do 10 charterów. Charter to jednozdaniowy cel dla jednego
+   obszaru z jednym nastawieniem: nowy użytkownik, liczby i teksty,
+   nietypowe dane wejściowe, stan po przeładowaniu albo ścieżki błędów.
+3. Uruchamia jedno `e2e explore` dla każdego chartera, 4 jednocześnie, każde
+   z własną personą (`--agent`) i katalogiem wyjściowym (`--output`).
+4. Scala wykryte problemy ze wszystkich charterów.
+5. Odrzuca wykryte problemy o znanej przyczynie. Przyczyną może być ograniczenie
+   agenta eksplorującego (na przykład link, który otwiera nową kartę),
+   środowisko lokalne, celowe rozwiązanie projektowe albo dane testowe.
+6. Pisze test repro dla każdego pozostałego wykrytego problemu: kroki tego
+   problemu jako wywołania `agent.act`, a oczekiwane zachowanie jako końcowe
+   `agent.assert`. Może uruchomić osobnego subagenta dla każdego obszaru.
+7. Uruchamia testy repro. Wykryty problem zostaje potwierdzony jako błąd tylko
+   wtedy, gdy jego test repro faktycznie nie przechodzi z powodu zgłoszonego
+   defektu.
+8. Raportuje w tej kolejności: potwierdzone błędy, ryzyka produkcyjne,
+   których nie da się zweryfikować lokalnie, odrzucone wykryte problemy
+   według powodu i ostrzeżenia.
+
+</ShowMore>
+
+Każdy potwierdzony błąd ma swój test repro i kroki. Ma też zrzut ekranu
+i nagranie wideo agenta eksplorującego, gdy silnik je rejestruje.
+
+<Warning>
+Nagranie wideo nie jest maskowane. Jeśli agent eksplorujący wpisał hasło,
+obejrzyj nagranie, zanim je udostępnisz.
+</Warning>
+
+Pełną procedurę wyświetlisz poleceniem `npx e2e guide bug-bash`.
+
+### Testy repro
+
+Test repro nie przechodzi, dopóki błąd nie zostanie naprawiony. Agent
+oznacza każdy taki test tagiem `bugbash`. Wyłącz je z przebiegu, który
+blokuje merge:
+
+<CodeGroup>
+```bash npm
+npx e2e run --exclude-tag bugbash
+```
+
+```bash pnpm
+pnpm exec e2e run --exclude-tag bugbash
+```
+
+```bash bun
+bunx e2e run --exclude-tag bugbash
+```
+</CodeGroup>
+
+Po poprawce test przechodzi. Usuń tag i zachowaj test jako test
+regresyjny.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Agenci i persony" icon="users" href="/agents">
+    Agenci, jako których może działać explore.
+  </Card>
+  <Card title="Serwer MCP" icon="plug" href="/coding-agents#let-the-agent-use-the-app">
+    Sesje na żywo dla agentów kodujących, kilka naraz.
+  </Card>
+</CardGroup>

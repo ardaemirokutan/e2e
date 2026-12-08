@@ -90,9 +90,10 @@ safest one requires.
 - **Verification (poor ⚠️ / decent 👀 / good ✅):** the behavior is proven,
   not asserted. Hold `## Verified` to the evidence table in
   [writing-pr](../writing-pr/SKILL.md): a `main` vs `this PR` table for a
-  fix, the `pnpm bench:ab` output in its fold for a perf claim or a runner,
-  agent, or engine change, a recording for terminal output, the run's video for
-  on-screen behavior. A feature owes the rows its surface matches. A row
+  fix, the `pnpm bench:ab` output in its fold for a perf claim or a change
+  to the runner, the agent loop, or an engine, a recording for terminal output,
+  the run's video for on-screen behavior. A feature owes the rows its surface
+  matches. A row
   that applies with no evidence and no stated reason caps the verdict at
   `decent`, and makes it `poor` when it is the PR's main claim. Evidence
   comes from the head: when pushes followed it, count it only if the files
@@ -113,8 +114,9 @@ safest one requires.
   changed path, not only that they are green. A `<workflow> gate` check passes over a suite that
   `.github/filters.yml` skipped, and the PR's testbed check runs only the
   tests the decision filter picked: look for `skipping` rows in
-  `gh pr checks`. The agentic suites need the model key, so they are
-  skipped on fork and Dependabot PRs and first run in the merge queue. A
+  `gh pr checks`. The agentic suites need the model key, so a fork's or
+  Dependabot's PR skips them, and they first run on its change in the merge
+  queue (web) or on main after the merge (mobile). A
   strict-cache suite covers a replay change only
   if a committed recording contains the changed action. A unit test on a
   fake engine does not show a real browser or device. Look for swallowed errors,

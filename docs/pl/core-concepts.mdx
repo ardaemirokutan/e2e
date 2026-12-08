@@ -1,20 +1,41 @@
 ---
 title: Podstawowe pojęcia
-description: Cele, asercje i locatory oraz to, jak z ich pomocą układać i uruchamiać testy.
+description: "Poznaj trzy rodzaje kroków testu w e2e (cele agenta, asercje AI i dokładne locatory), dowiedz się, kiedy używać kroków agentowych, a kiedy deterministycznych, i jak łączyć je w jednym teście."
 "og:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
 "twitter:image": "https://e2e.com/docs/images/og/core-concepts.png?v=e4829aef06"
 ---
 
-Test łączy trzy rodzaje kroków:
+Test składa się z trzech rodzajów kroków, a ty decydujesz, na ile jest
+agentowy. Agent sam ustala interakcje prowadzące do celu i ocenia asercję,
+a locator robi dokładnie to, co jest w teście.
 
-| Krok | API | Wywołanie modelu |
+| Krok | API | Wywołuje model? |
 | --- | --- | --- |
 | [Cel](#goals) | `agent.act` | Tak, chyba że [cache](/cache) go odtworzy |
 | [Asercja](#assertions) | `agent.assert`, `agent.waitFor`, `agent.extract` | Tak |
 | [Locator](#locators) | `screen` i `expect` | Nie |
 
-Jeśli używasz [własnego executora](/executors), `act` i `assert` nie potrzebują
-modelu.
+Test może być w pełni deterministyczny: napisany wyłącznie na locatorach
+nigdy nie wywołuje modelu i nie potrzebuje klucza API. Może też być w pełni
+agentowy albo łączyć oba podejścia. Zacznij od dowolnego z nich i zmieniaj
+je krok po kroku.
+
+Test deterministyczny, bez wywołań modelu:
+
+```ts title="tests/add-todo.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('adds a todo', async ({ app, screen }) => {
+  await app.open('/todos');
+  await screen.getByLabel('New todo').fill('Buy milk');
+  await screen.getByRole('button', 'Add').tap();
+
+  await expect(screen.getByTestId('todo')).toHaveCount(1);
+  await expect(screen.getByText('Buy milk')).toBeVisible();
+});
+```
+
+Ta sama aplikacja z wplecionymi krokami agenta:
 
 ```ts title="tests/todos.e2e.ts"
 import { describe, test, expect } from 'e2e';
@@ -34,217 +55,140 @@ describe('todos', () => {
 });
 ```
 
-Każdy test sprawdza jedno zachowanie w trzech blokach: najpierw przygotowuje
-stan początkowy, potem wykonuje testowaną akcję, a na końcu sprawdza wynik.
-
-Pamiętaj o `await` przy każdym wywołaniu metod agenta i ekranu oraz przy
-`expect.poll`. Jeśli funkcja testu się zakończy, gdy jakiś krok jeszcze trwa,
-test kończy się błędem `STEP_NOT_AWAITED`.
+Każdy test sprawdza jedno zachowanie: przygotuj stan początkowy, wykonaj
+akcje prowadzące do jednego celu, a potem sprawdź wynik. Zawsze używaj
+`await` przy każdym wywołaniu `agent`, `screen` i `expect.poll`. Jeśli test
+się zakończy, gdy jakiś krok jeszcze trwa, e2e oznacza test jako nieudany.
 
 ## Cele
 
-`agent.act` przyjmuje jeden cel i wykonuje akcje potrzebne do jego
-osiągnięcia. Kończy działanie, gdy cel zostanie osiągnięty, albo rzuca
-wyjątek, jeśli się nie uda.
+`agent.act` przyjmuje polecenie w języku naturalnym, wykonuje interakcje
+potrzebne do osiągnięcia celu i rzuca wyjątek, jeśli mu się nie uda.
+Opisujesz, czego chce użytkownik, na przykład zastosowania kodu rabatowego,
+a agent sam ustala, których kontrolek użyć:
 
 ```ts
-await agent.act('complete checkout with the test card');
-await agent.act('invite {email} as an editor', { params: { email: 'ada@example.test' } });
+await app.open('/checkout');
+await agent.act('apply the discount code SUMMER');
 ```
 
-Każdy cel powinien być atomowy: jeden rezultat potwierdzany jednym
-sprawdzeniem. Jeśli każda z dwóch części polecenia zostawia stan, który warto
-sprawdzić, to masz dwa cele. Test może mieć wiele celów.
+Użyj celu, gdy zmiany w UI ciągle zmuszają cię do poprawiania selektorów
+albo gdy scenariusz wymaga wielu interakcji, ale łatwo go opisać zwykłymi
+słowami, na przykład wypełnienie i wysłanie formularza. Nawet gdy przesuniesz
+przycisk albo przeprojektujesz formularz, agent i tak zrealizuje zamiar za
+pomocą tego, co jest na ekranie. Cele pozwalają też monitorować staging albo
+produkcję na prawdziwych danych, bez przygotowywania danych testowych (seed). Używaj tam konta
+testowego, bo model widzi to, co jest na ekranie. Zobacz
+[Bezpieczeństwo](/security).
 
-```ts title="Bad: three goals in one call, no check between them"
-await agent.act('open the Pro plan, set the seats to {seats}, and check out', {
-  params: { seats: 3 },
-});
-```
+Gdy późniejsze sprawdzenie w teście przejdzie, e2e nagrywa akcje i
+[odtwarza je](/cache) przy następnym przebiegu bez wywołania modelu. Gdy
+UI się zmieni i nagranie przestanie pasować, agent
+[przejmuje sterowanie i dostosowuje się do zmian](/self-healing).
 
-```ts title="Good: one atomic goal per call, arrange, act, assert"
-test('checks out the Pro plan', async ({ app, agent, screen }) => {
-  await app.open('/plans');
-  await agent.act('open the Pro plan');
-  await agent.act('set the seats to {seats}', { params: { seats: 3 } });
-  await agent.waitFor('the cart shows the Pro plan with 3 seats');
-
-  await agent.act('check out');
-
-  await expect(screen.getByText('Order confirmed')).toBeVisible();
-});
-```
-
-Najpierw idą cele przygotowujące, zakończone czekaniem na stan, do którego
-prowadzą. Potem testowany cel, a na końcu asercje sprawdzające jego wynik.
-Dzięki temu błąd wskazuje cel, który zawiódł. Każdy cel jest odtwarzany
-z własnego nagrania i ma osobne [limity](/reference/agent#budgets) wywołań
-modelu i akcji. Akcje prowadzące do jednego rezultatu nie są osobnymi
-celami: otwarcie ekranu lub menu z potrzebną kontrolką, przewinięcie do
-niej, zamknięcie banera czy wypełnienie pól jednego formularza.
-
-- Kolejność celów ustalasz ty, a akcje wybiera agent.
-- Zakończ test asercją `expect` na wyniku. [Cache odtwarzania](/cache)
-  nagrywa cel dopiero wtedy, gdy przejdzie późniejsze sprawdzenie lub
-  oczekiwanie.
-- Używaj słów, które widać na ekranie.
-- Dane testowe przekazuj w `params`. Hasło przekazuj jako `Secret`. Model
-  nigdy nie dostaje jego wartości w postaci tekstu. Zobacz
-  [Uwierzytelnianie](/authentication).
-- Jeśli wartość zmienia się przy każdym uruchomieniu, użyj `unique()`, żeby
-  [cache mógł odtworzyć krok](/cache#what-must-match):
-
-```ts
-import { unique } from 'e2e';
-
-const email = `ada+${Date.now()}@example.test`;
-await agent.act('sign up with email {email}', { params: { email: unique(email) } });
-```
-
-`act` robi zrzuty ekranu, gdy ich potrzebuje. W niektórych silnikach może
-też tapać i wpisywać tekst we wskazanych punktach obrazu.
-
-Jeśli cel się nie powiedzie, przeczytaj raport i doprecyzuj polecenie.
-Słownictwo wspólne dla wielu celów umieść w [`context`](/agents) agenta.
+Zacznij od jednego wywołania dla testowanego zachowania i używaj nazw
+widocznych na ekranie. Gdy następny krok wymaga znanego stanu,
+[podziel scenariusz](/agent-steps#split-a-long-flow-into-goals).
+Dane testowe przekazuj w `params`: [`Secret`](/authentication) ukrywa hasło
+przed modelem, a [`unique()`](/cache#what-must-match) pozwala odtworzyć
+krok, nawet gdy wartość zmienia się przy każdym przebiegu.
 
 ## Asercje
 
-Asercja ocenia ekran. Model widzi stwierdzenie, tekstowy snapshot bieżącego
-ekranu z zamaskowanymi sekretami, lokalizację ekranu i kontekst agenta. Nie
-widzi wcześniejszych kroków ani podsumowań z `act`.
+Asercja agenta ocenia wyłącznie bieżący ekran. Model nie widzi
+wcześniejszych kroków ani podsumowań z `agent.act`.
 
-- `agent.assert` sprawdza ekran w bieżącym stanie. Jeśli stwierdzenie jest
-  fałszywe, krok kończy się błędem `ASSERTION_FAILED`. Gdy dowodów jest za
-  mało, kończy się błędem `ASSERTION_INCONCLUSIVE`.
-- `agent.waitFor` czeka, aż warunek zostanie spełniony. Wywołuje model tylko
-  wtedy, gdy zmieni się ekran lub jego lokalizacja.
-- `agent.extract` odczytuje dane z ekranu do typu opisanego schematem
-  zgodnym ze [Standard Schema](https://standardschema.dev), na przykład Zod.
+- **`agent.assert`** sprawdza ekran w tej chwili i kończy się błędem, gdy
+  stwierdzenie jest fałszywe albo brakuje dowodów.
+- **`agent.waitFor`** czeka, aż warunek zostanie spełniony.
+- **`agent.extract`** odczytuje z ekranu ustrukturyzowane dane według
+  schematu, na przykład obiektu Zod.
+
+Użyj asercji, gdy to samo wymaganie może spełnić kilka różnych sformułowań
+albo układów, na przykład komunikat walidacji, który wyjaśnia problem, ale
+nie musi pasować do jednego konkretnego zdania:
 
 ```ts
-import { expect } from 'e2e';
-import { z } from 'zod';
-
-await agent.assert('the dashboard shows a trial badge');
-await agent.waitFor('a download link appears', { timeout: 120_000 });
-await agent.assert('the chart trends upward', { vision: true });
-
-const data = await agent.extract('every todo title', {
-  schema: z.object({ titles: z.array(z.string()) }),
-});
-expect(data.titles).toContain('Buy milk');
+await agent.assert('the error message explains that an email address is required');
 ```
 
-Jeśli sprawdzasz tekst wygenerowany przez model, oceniaj jego sens, a nie
-dokładne brzmienie zdania. Gdy liczy się dokładny tekst, użyj
-[locatora](#locators).
-
-Do sprawdzeń wizualnych, na przykład wykresu albo układu ekranu, dodaj
-`vision: true`. Żeby model oceniał tylko zrzut ekranu, użyj
-`vision: 'only'`. Obrazy zwiększają liczbę tokenów wejściowych. Zobacz
-[dokumentację agenta](/reference/agent#vision).
+W asercjach oceniaj sens, a gdy liczy się dokładne brzmienie, użyj
+[locatora](#locators). Przy wykresie albo układzie ekranu przekaż
+[`vision: true`](/reference/agent#vision). Strona [Jak działają kroki agenta](/agent-steps)
+opisuje, co widzi model i ile kosztuje krok.
 
 ## Locatory
 
-Locator znajduje znaną kontrolkę bez wywoływania modelu. Używaj go, gdy
-dokładnie wiesz, jaką akcję wykonać albo jakiej wartości oczekujesz.
+Locatory trafiają bezpośrednio w znane kontrolki, bez wywoływania modelu.
+Używaj `screen` i `expect`, gdy znasz dokładną interakcję albo dokładną
+wartość do sprawdzenia:
 
 ```ts
-// Role and name first, label second, test ID last.
-await screen.getByRole('button', 'Sign in').tap();
-await screen.getByLabel('Email').fill('ada@example.test');
-
-// Scope into a row.
-const row = screen.getByRole('listitem').filter({ hasText: 'Design review' });
-await row.getByRole('button', 'Archive').tap();
-
-// Gestures and coordinates.
-await screen.swipe({ direction: 'up' });
-await screen.getByRole('image', 'Seat map').tap({ position: { x: 120, y: 48 } });
-
-// Assertions retry until they pass or time out.
-await expect(screen.getByRole('status')).toHaveText('2 remaining');
+await screen.getByLabel('Discount code').fill('SUMMER');
+await screen.getByRole('button', 'Apply').tap();
+await expect(screen.getByRole('status')).toHaveText('10% off');
 ```
 
-- Akcja, odczyt albo asercja dotycząca jednego węzła kończy się błędem, gdy
-  zapytanie dopasuje więcej niż jeden węzeł. Użyj `.filter()`, `.first()`
-  albo `.nth()`, żeby zawęzić wynik do jednego węzła.
-- Bezpośredni odczyt, na przykład `textContent()`, czeka na dopasowanie,
-  a potem czyta raz i nie ponawia odczytu w oczekiwaniu na konkretną
-  wartość.
+Używaj locatorów do mechanizmów, które same są przedmiotem testu, na
+przykład wysłania pustego formularza, skrótu klawiszowego albo przesunięcia
+przy przeciąganiu. Używaj ich też w testach przygotowujących logowanie
+i w projektach, które działają bez modelu. Używaj `expect`, gdy wynikiem jest dokładna
+wartość, liczba albo stan, lub gdy komunikat musi mieć konkretne brzmienie.
 
-Zobacz [opis API screen](/reference/screen) i
-[opis API expect](/reference/expect#locator-matchers). Przechwytywanie
-żądań, ciasteczka, okna dialogowe i pobieranie plików opisuje strona
-[Praca z przeglądarką](/reference/web).
+Szukaj najpierw po roli i nazwie, potem po etykiecie, a test ID zostaw na
+koniec, żeby test odwoływał się do kontrolek, które rozpoznaje użytkownik.
+Akcja albo asercja na jednym elemencie kończy się błędem, gdy locator
+dopasuje kilka elementów, więc zawęź go przez `.filter()`, `.first()` albo
+`.nth()`. `expect` ponawia sprawdzenie, aż przejdzie albo upłynie limit
+czasu. Zobacz [opis API screen](/reference/screen) i
+[opis API expect](/reference/expect#locator-matchers), a przechwytywanie
+żądań, ciasteczka, okna dialogowe i pobieranie plików znajdziesz
+w [dokumentacji silnika webowego](/reference/web).
+
+## Łączenie kroków
+
+Sposób wykonania akcji i sposób sprawdzenia wyniku wybieraj niezależnie. Pozwól agentowi przejść
+przez zmieniający się UI, a potem sprawdź dokładną wartość przez `expect`:
+
+```ts
+await agent.act('apply the discount code SUMMER');
+await expect(screen.getByRole('status')).toHaveText('10% off');
+```
+
+Możesz też wypełnić i wysłać formularz locatorami, a potem użyć
+`agent.assert`, żeby sprawdzić, czy komunikat walidacji wyjaśnia problem.
+
+- **Cel dopasowuje się do treści polecenia.** Niejasne polecenie może
+  dopuścić niezamierzony wynik. Jeśli liczy się konkretna ścieżka, nazwij ją w celu albo użyj locatorów do tych akcji. `expect` po
+  `agent.act` wyłapie cel, który przeszedł w niewłaściwy sposób.
+- **Wywołania modelu zwiększają opóźnienie i koszt, a czasem prowadzą do
+  pomyłek.** [Cache odtwarzania](/cache) eliminuje większość tych problemów
+  w `agent.act`, ale asercje agenta zawsze wykonują się na żywo.
 
 ## Organizacja testów
 
-```ts
-import { beforeEach, describe, test } from 'e2e';
+Grupuj testy za pomocą `describe` i ustawiaj `tags`, `retries` albo
+`timeout` dla grupy lub pojedynczego testu. Wszystkie opcje znajdziesz
+w [opisie API test](/reference/test).
 
-describe('billing', { tags: ['billing'] }, () => {
-  beforeEach(async ({ app }) => { await app.open('/billing'); });
-
-  test('upgrades', { retries: 2, timeout: 60_000 }, async ({ agent }) => {
-    await agent.act('upgrade to Pro');
-  });
-});
-
-test('needs two organizations', async ({ app }) => {
-  test.skip((await countOrganizations()) < 2, 'nothing to switch to');
-  await app.open('/organizations');
-});
-```
-
-- Każdy test uruchamia się w osobnej próbie. Zaczynaj go jak najbliżej
-  sprawdzanego ekranu, żeby żadne uruchomienie nie musiało się do niego
-  przeklikiwać. Dane twórz w fixture'ach albo hookach. W przeglądarce
-  przywróć [zapisaną sesję](/authentication) i otwórz ekran bezpośrednio
-  przez jego ścieżkę. Na urządzeniu otwórz [deep link](/mobile#the-device-fixture).
-- `test.skip(condition, reason)` przerywa test i oznacza go jako `skipped`,
-  gdy warunek jest spełniony.
-- Jeśli przepływ obejmuje wiele testów, ustaw `{ serial: true }` w grupie.
-  Testy uruchamiają się wtedy po kolei na jednym workerze i są ponawiane
-  razem.
-- Do przygotowania i sprzątania użyj `test.extend`. Zobacz
-  [Pisanie fixture'ów](/fixtures).
-- Zaimportuj `test` z `@e2e-dev/web`, `@e2e-dev/mobile` albo
-  `@e2e-dev/desktop`, żeby otypować fixture `browser`, `device` albo `desktop`.
-
-Wszystkie opcje znajdziesz w [opisie API test](/reference/test).
-
-## Uruchamianie jednego testu
-
-<CodeGroup>
-```bash npm
-npx e2e run tests/signup.e2e.ts:12   # the test at line 12
-npx e2e run --grep checkout          # tests with a matching title
-npx e2e run --target web             # one target
-```
-
-```bash pnpm
-pnpm exec e2e run tests/signup.e2e.ts:12   # the test at line 12
-pnpm exec e2e run --grep checkout          # tests with a matching title
-pnpm exec e2e run --target web             # one target
-```
-
-```bash bun
-bunx e2e run tests/signup.e2e.ts:12   # the test at line 12
-bunx e2e run --grep checkout          # tests with a matching title
-bunx e2e run --target web             # one target
-```
-</CodeGroup>
-
-Wszystkie flagi znajdziesz w [dokumentacji CLI](/reference/cli#e2e-run).
+- **Zaczynaj blisko ekranu, który testujesz.** Każdy test uruchamia się
+  w osobnej próbie, więc utwórz dane w [fixturze](/fixtures), przywróć
+  [zapisaną sesję](/authentication), otwórz bezpośredni URL albo użyj
+  mobilnego [deep linku](/mobile#the-device-fixture).
+- **Współdziel to, co się powtarza.** Powtarzany locator zapisz w `const`,
+  przygotowanie umieść w hooku albo fixturze, a dla ekranu, z którego
+  korzysta kilka testów, użyj [page objectu](/page-object-model).
+- **Łącz zależne testy w łańcuch** przez
+  [`{ serial: true }`](/reference/test#serial) w `describe`. Uruchamiają
+  się wtedy po kolei na jednym workerze i są ponawiane razem.
 
 ## Co dalej
 
 <CardGroup cols={2}>
-  <Card title="Cache" icon="box-archive" href="/cache">
-    Odtwarzaj cele, które przeszły, bez wywoływania modelu.
-  </Card>
   <Card title="Jak działają kroki agenta" icon="list-check" href="/agent-steps">
     Werdykty, kody wyjścia i to, co widzi model.
+  </Card>
+  <Card title="Samonaprawiające się testy" icon="bandage" href="/self-healing">
+    Zobacz, jak agent radzi sobie, gdy nagrany scenariusz się zmieni.
   </Card>
 </CardGroup>

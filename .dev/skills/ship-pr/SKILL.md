@@ -17,23 +17,32 @@ of skipping it quietly.
 
 ## 1. Checks
 
-**Important:** first run the shortening pass from
-[authoring-docs](../authoring-docs/SKILL.md#important-shorten-every-page) on
-every guide page the change touches (`docs/**/*.mdx` outside
-`docs/reference/`), even for a one-paragraph edit. A reference page the
+**Important:** first put each new docs fact where
+[authoring-docs](../authoring-docs/SKILL.md#important-where-a-fact-goes)
+says (edge cases and fix details go to `docs/reference/`, not a guide), then
+run its shortening pass on every guide section that grew (`docs/**/*.mdx`
+outside `docs/reference/`). A reference page the
 change touches follows
-[authoring-docs, Reference pages](../authoring-docs/SKILL.md#reference-pages)
+[authoring-docs, Reference pages](../authoring-docs/references/reference-pages.md)
 instead: `## Reference` first, minimal summary tables, every fact kept. The
 checks below then catch an anchor either pass broke.
 
-Run what CI runs for what you touched, and fix everything:
+Run what covers what you touched, building **once**, and fix everything:
 
 ```bash
-pnpm check                    # lint, dead code, typecheck, error codes, peer ranges, docs
-pnpm test                     # or the touched package: pnpm --filter e2e run test:unit
-pnpm --filter @e2e-dev/testbed test
-pnpm test:web-benchmark       # when the runner, web engine, or benchmark changed
+pnpm check                                     # builds dist once + lint, dead code, typecheck, error codes, peer ranges, docs
+pnpm --filter <touched-pkg> run test:unit      # no test:unit: `test` if it only runs vitest, else vitest run <file>; *.e2e.ts via the e2e CLI (verify)
 ```
+
+A change under `packages/core` also runs `packages/e2e`'s tests, which cover
+core's behavior.
+
+Do **not** run full-repo `pnpm test`, `pnpm test:testbed`, `pnpm test:web-benchmark`,
+or `pnpm bench:ab` locally by default: each root test script triggers another
+full `pnpm run build`, and CI's parallel shards own the full matrix. Run a
+specific testbed or benchmark file directly against the already-built `dist`
+(see step 2), and run `pnpm bench:ab` only when the PR claims a speedup or
+changes the runner, the agent loop, or an engine.
 
 Then the repo rules `pnpm check` cannot see (`AGENTS.md`, "Contracts"):
 
@@ -41,17 +50,17 @@ Then the repo rules `pnpm check` cannot see (`AGENTS.md`, "Contracts"):
   bumped `patch` on `0.x` even for a feature. `minor` only when the change is
   breaking (summary opens `**Breaking:**`) or the maintainer calls a big
   release (`**Release:**`).
-- Behavior changes update the matching `docs/**/*.mdx` page in the same
-  change, "not implemented yet" callouts included, and `skills/e2e/` when it
-  describes the changed surface.
+- Behavior changes update the docs in the same change, "not implemented
+  yet" callouts included, and `skills/e2e/` when it describes the changed
+  surface. A fix edits a guide only where the guide is now wrong; the exact
+  rule goes in the `docs/reference/` entry.
 - A public API change reviews the emitted `.d.ts` and updates
   `packages/e2e/tests/types/sdk-types.ts`; a wire change edits the schema,
   both fixtures, and the producer together.
 - A new build input or benchmark dependency goes into `.github/filters.yml`.
 - A new integration, CI service, or migration guide gets the vendor's logo
   on every card that links to it, never a Font Awesome placeholder, and a
-  card on its section's overview
-  ([authoring-docs, Vendor logos](../authoring-docs/SKILL.md#vendor-logos)).
+  card on its section's overview (`pnpm docs:check` checks both).
   A package PR needs this as much as a docs PR.
 
 ## 2. Verify
@@ -62,20 +71,24 @@ scratch project for `init`, or the docs site. Bug fixes capture main against
 the branch. Keep the output and any video for the PR.
 
 Capture the evidence `## Verified` will need while the builds are warm
-([writing-pr](../writing-pr/SKILL.md) has the table): the
-`pnpm bench:ab` output for a perf claim or a runner, agent, or engine change,
-and a `pnpm record:terminal` recording, main beside the branch, when the
-terminal output or UI changes. Keep each command you ran and its output:
-they go into the `Commands and output` fold.
+([writing-pr](../writing-pr/SKILL.md) has the table): `pnpm bench:ab` when
+the PR claims a speedup or changes the runner, the agent loop, or an engine, and a
+`pnpm record:terminal` recording, main beside the branch, when the terminal
+output or UI changes. Keep each command you ran and its output: they go into
+the `Commands and output` fold.
 
 ## 3. Self-review in a fresh context
 
-The agent that wrote the change does not get to judge it. Spawn a reviewer
-with no memory of this conversation (a subagent, or a new session) and give
-it [references/review-prompt.md](references/review-prompt.md) with the base
-branch filled in. Fix every `critical` and `important` finding you agree
-with, then rerun steps 1 and 2 for what the fixes touched. For each finding
-you reject, keep the one-line reason for the PR body or handoff.
+The agent that wrote the change does not get to judge it. Run **one** fresh
+review pass: spawn a reviewer with no memory of this conversation (a
+subagent, or a new session) and give it
+[references/review-prompt.md](references/review-prompt.md) with the base
+branch filled in. Verify each finding against the code before editing: fix
+real defects inside the PR's scope, reject pre-existing or out-of-scope asks
+(list them under the PR's `Not in this PR` fold or handoff), then re-run
+only the targeted build/test for what the fixes touched (skip re-running
+tests after docs-only or comment-only edits). A fix that changes behavior
+step 2 captured gets step 2 again, so the evidence matches.
 
 No way to spawn a reviewer: re-read the whole diff cold against the same
 prompt yourself, and say so in the handoff.

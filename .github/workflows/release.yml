@@ -16,6 +16,9 @@ concurrency:
 # The repository's own runs are not usage: the CLI sends no telemetry from CI here.
 env:
   E2E_TELEMETRY_DISABLED: '1'
+  # No Turborepo remote cache here: what publishes is built from source, never
+  # restored from a cache that any run holding the token could have written.
+  TURBO_TELEMETRY_DISABLED: '1'
 
 permissions:
   contents: read
@@ -129,12 +132,14 @@ jobs:
     # Must stay GitHub-hosted: npm Trusted Publishing rejects OIDC tokens
     # from self-hosted runners, third-party runner services included.
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     outputs:
       e2e-version: ${{ steps.published.outputs.e2e-version }}
     permissions:
       contents: write
       pull-requests: write
+      # Reads spec's run on this commit before a publish.
+      actions: read
       # OIDC for npm Trusted Publishing and provenance.
       id-token: write
     steps:
@@ -148,11 +153,28 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
 
-      # No test gate here: `spec.yml` already covers every commit on `main`.
-      # Check main is green before merging the release PR. Peer ranges are the
-      # one thing the version bump rewrites, so they are checked again.
+      # Peer ranges are the one thing the version bump rewrites, so they are
+      # checked again.
       - name: Peer ranges
         run: pnpm run check:peer-ranges
+
+      # A publish ships this commit, and the merge queue ran only a subset of
+      # spec on it, so the publish waits for spec's run on the push, which runs
+      # every job, and fails when that run did not pass. A run with changesets
+      # pending only opens or updates the release PR, publishes nothing, and
+      # does not wait.
+      - name: Require main's spec run to pass before a publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if find .changeset -name '*.md' ! -name README.md | grep -q .; then
+            echo "changesets pending: this run publishes nothing"
+            exit 0
+          fi
+          id="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/spec.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" --jq '.workflow_runs[0].id // empty')"
+          [ -n "$id" ] || { echo "::error::no spec run for the push of $GITHUB_SHA, not publishing"; exit 1; }
+          gh run watch "$id" --exit-status --interval 30 > /dev/null \
+            || { echo "::error::spec on the push of $GITHUB_SHA did not pass, not publishing"; exit 1; }
 
       # The driver goes into the platform packages, stamped with their
       # versions; on a run that only opens the release PR it is unused.
@@ -234,16 +256,17 @@ jobs:
         with:
           fetch-depth: 0
 
-      # `spec.yml` runs on every push to main; a nightly ships only a commit
-      # it passed. A red main fails this run instead of skipping it, so a
-      # rerun of spec on the same commit lets the next night ship it. The
-      # gate is asked for by name: a commit on main has more check runs than
-      # one page lists, and the gate is rarely among the first hundred.
-      - name: Require a green spec gate on this commit
+      # `spec.yml` runs every job on a push to main; a nightly ships only a
+      # commit that run passed. A red, running, or missing run fails this one
+      # instead of skipping it, so a rerun of spec on the same commit lets the
+      # next night ship it. The run is asked for by event: the merge queue's
+      # run on the same commit is a subset that skips the older Node versions,
+      # and its `spec gate` passes while the push run may still be going.
+      - name: Require main's spec run to pass on this commit
         run: |
-          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=spec%20gate&per_page=100" \
-            --jq '[.check_runs[] | select(.name == "spec gate")] | sort_by(.completed_at) | last | .conclusion // "pending"')"
-          [ "$conclusion" = "success" ] || { echo "::error::spec gate on $GITHUB_SHA is $conclusion, not publishing"; exit 1; }
+          conclusion="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/spec.yml/runs?head_sha=$GITHUB_SHA&event=push&per_page=1" \
+            --jq '.workflow_runs[0] | if . == null then "missing" elif .status != "completed" then .status else .conclusion end')"
+          [ "$conclusion" = "success" ] || { echo "::error::spec on the push of $GITHUB_SHA is $conclusion, not publishing"; exit 1; }
 
       - uses: pnpm/action-setup@9fd676a19091d4595eefd76e4bd31c97133911f1 # v4.2.0
       - uses: ./.github/actions/node

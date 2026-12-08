@@ -2,6 +2,7 @@ import { test } from '@e2e-dev/desktop';
 import { readFileSync } from 'node:fs';
 import { decodeSync } from '@swc/anyfiles-image';
 import { credentials, expect } from 'e2e';
+import { frontmost, TESTBED_APP } from './frontmost.ts';
 
 test.describe('sign-in form', () => {
   test.beforeEach(async ({ app }) => {
@@ -65,6 +66,20 @@ test.describe('sign-in form', () => {
     await screen.getByRole('textbox', 'Password').pressSequentially('testing');
     await screen.getByRole('button', 'Sign in').tap();
     await expect(screen.getByTestId('status')).toHaveText('Signed in as Ada on Pro (password: 7 characters)');
+  });
+
+  test('refuses a shortcut whose menu item is disabled in the background, and sends one that is enabled', async ({ screen, desktop }) => {
+    // A headed or physical-input run brings the app forward, where Format › Mark is enabled.
+    test.skip(frontmost() === TESTBED_APP, 'the app is in front');
+    // Format › Mark needs a key window, which an app in the background has none of: AppKit would drop its key.
+    const refused = await desktop.keyboard.press('Meta+b').then(
+      () => undefined,
+      (cause: unknown) => cause,
+    );
+    expect(refused).toMatchObject({ code: 'ACTION_FAILED', message: expect.stringContaining('"Format › Mark" is disabled') });
+    await expect(screen.getByTestId('status')).toHaveText('Not signed in');
+    await desktop.keyboard.press('Meta+j');
+    await expect(screen.getByTestId('status')).toHaveText('Stamped');
   });
 
   test('puts the keyboard in the password field when it is tapped', async ({ screen, desktop }) => {

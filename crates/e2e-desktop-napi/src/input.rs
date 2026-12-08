@@ -26,6 +26,8 @@ pub enum Route {
 struct Key {
     code: u16,
     character: Option<char>,
+    /// The character the key types without Shift: a menu lists Command-Shift-1 as `1` with the Shift bit, not as `!`.
+    base: Option<char>,
 }
 
 fn named_key(name: &str) -> Option<u16> {
@@ -150,6 +152,31 @@ pub struct Combo {
     flags: CGEventFlags,
 }
 
+/// The bits accessibility writes for a menu item's modifiers besides Command (`kAXMenuItemModifier*`).
+pub const MENU_SHIFT: i64 = 1;
+pub const MENU_OPTION: i64 = 2;
+pub const MENU_CONTROL: i64 = 4;
+
+impl Combo {
+    /// The key equivalent a menu item lists for this combo: its character and its other modifiers as accessibility
+    /// writes them (`MENU_SHIFT`, `MENU_OPTION`, `MENU_CONTROL`). `None` without Command, or for a key that types no character.
+    pub fn menu_equivalent(&self) -> Option<(char, i64)> {
+        if !self.flags.contains(CGEventFlags::CGEventFlagCommand) {
+            return None;
+        }
+        let character = self.key.base?;
+        let mut modifiers = 0;
+        for (flag, bit) in
+            [(CGEventFlags::CGEventFlagShift, MENU_SHIFT), (CGEventFlags::CGEventFlagAlternate, MENU_OPTION), (CGEventFlags::CGEventFlagControl, MENU_CONTROL)]
+        {
+            if self.flags.contains(flag) {
+                modifiers |= bit;
+            }
+        }
+        Some((character.to_ascii_lowercase(), modifiers))
+    }
+}
+
 /// Whether a combo's key adds Shift: a capital letter does, so it types a capital, but not under Command, Control, or
 /// Option, where it is its key alone, as on the web: `cmd+A` is Command-A.
 fn adds_shift(character: char, flags: CGEventFlags) -> bool {
@@ -209,12 +236,13 @@ pub fn parse_combo(combo: &str) -> Outcome<Combo> {
             };
             // With Shift the key types its shifted character; one with none on the US layout is left to the app to work out.
             let typed = if flags.contains(CGEventFlags::CGEventFlagShift) { shifted(lower) } else { Some(lower) };
-            Key { code, character: typed }
+            Key { code, character: typed, base: Some(lower) }
         }
         _ => {
             let name = last.to_ascii_lowercase();
             let code = named_key(&name).ok_or_else(|| Failure::refused(codes::ACTION_NOT_SUPPORTED, format!("\"{last}\" is not a key")))?;
-            Key { code, character: if name == "space" { Some(' ') } else { None } }
+            let character = if name == "space" { Some(' ') } else { None };
+            Key { code, character, base: character }
         }
     };
     Ok(Combo { key, flags })
@@ -309,7 +337,8 @@ pub fn type_text(text: &str, route: Route, run: &TypingRun, deadline: std::time:
         let units = match piece {
             Piece::Return | Piece::Tab => {
                 let code = if piece == Piece::Tab { 48 } else { 36 };
-                press(&Combo { key: Key { code, character: None }, flags: CGEventFlags::CGEventFlagNull }, route).map_err(|failure| stopped(failure, sent))?;
+                press(&Combo { key: Key { code, character: None, base: None }, flags: CGEventFlags::CGEventFlagNull }, route)
+                    .map_err(|failure| stopped(failure, sent))?;
                 sent = true;
                 continue;
             }
@@ -384,7 +413,7 @@ pub fn pointer(x: f64, y: f64, action: Pointer, proceed: &dyn Fn(i64) -> Outcome
 
 #[cfg(test)]
 mod tests {
-    use super::{Piece, TypingRun, parse_combo, pieces};
+    use super::{Combo, Key, MENU_CONTROL, MENU_OPTION, MENU_SHIFT, Piece, TypingRun, parse_combo, pieces};
     use crate::runs::cancel_input;
     use core_graphics::event::CGEventFlags;
 
@@ -474,6 +503,26 @@ mod tests {
         // No text sends no key, and still answers once the wait for the last one ran.
         super::type_text("", super::Route::Process(-1), &TypingRun::start(None), later, &|| Ok(()), &|| finished.set(finished.get() + 1)).expect("typed");
         assert_eq!(finished.get(), 1);
+    }
+
+    #[test]
+    fn gives_the_menu_equivalent_of_a_command_shortcut_only() {
+        // Built by hand, not parsed: parsing a Command combo reads this Mac's keyboard layout, and on AZERTY no key types 1
+        // without Shift.
+        let combo = |base: Option<char>, flags: CGEventFlags| Combo { key: Key { code: 0, character: base, base }, flags };
+        let cmd = CGEventFlags::CGEventFlagCommand;
+        assert_eq!(combo(Some('b'), cmd).menu_equivalent(), Some(('b', 0)));
+        assert_eq!(combo(Some('t'), cmd | CGEventFlags::CGEventFlagShift).menu_equivalent(), Some(('t', MENU_SHIFT)));
+        assert_eq!(combo(Some('1'), cmd | CGEventFlags::CGEventFlagShift).menu_equivalent(), Some(('1', MENU_SHIFT)));
+        assert_eq!(combo(Some(' '), cmd).menu_equivalent(), Some((' ', 0)));
+        assert_eq!(combo(Some('w'), cmd | CGEventFlags::CGEventFlagAlternate).menu_equivalent(), Some(('w', MENU_OPTION)));
+        assert_eq!(combo(Some('f'), cmd | CGEventFlags::CGEventFlagControl).menu_equivalent(), Some(('f', MENU_CONTROL)));
+        assert_eq!(combo(Some('b'), CGEventFlags::CGEventFlagControl).menu_equivalent(), None);
+        assert_eq!(combo(None, cmd).menu_equivalent(), None);
+        // What parsing gives a key: its unshifted character, and none for a key that types none.
+        assert_eq!(parse_combo("shift+1").unwrap().key.base, Some('1'));
+        assert_eq!(parse_combo("space").unwrap().key.base, Some(' '));
+        assert_eq!(parse_combo("cmd+left").unwrap().key.base, None);
     }
 
     #[test]

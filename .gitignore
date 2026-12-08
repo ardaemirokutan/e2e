@@ -31,3 +31,5 @@ packages/e2e/docs/
 .env*
 # `pnpm run canary` writes this changeset and consumes it in the same run.
 .changeset/canary.md
+# Turborepo's local cache and logs.
+.turbo/

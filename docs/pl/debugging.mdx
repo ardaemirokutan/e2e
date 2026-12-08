@@ -1,0 +1,263 @@
+---
+title: Debugowanie przebiegu
+description: "Debuguj nieudany test end-to-end za pomocą jego strony trace'a, zrzutu ekranu i logu aplikacji z chwili błędu, ponownego uruchomienia w trybie headed, wykonywania testu krok po kroku i wywołań modelu wykonanych przez agenta."
+"og:image": "https://e2e.com/docs/images/og/debugging.png?v=38a51086e1"
+"twitter:image": "https://e2e.com/docs/images/og/debugging.png?v=38a51086e1"
+keywords: [trace, failure, report, artifacts]
+---
+
+Nieudany test wypisuje błąd i ścieżkę do strony trace'a. Przejdź kolejno
+przez poniższe kroki i zatrzymaj się na tym, który wyjaśnia błąd.
+
+## Odczytaj błąd
+
+Sekcja `Failed Tests` reportera `list` pokazuje błąd, linię, na której test
+się wywrócił, podobne dopasowania dla locatora, który zawiódł, to, co
+zalogowała aplikacja, i stronę trace'a:
+
+```text
+ FAIL  |web| tests/todos.e2e.ts > shows the remaining count
+LOCATOR_NOT_FOUND: locator did not become visible: getByRole("heading", name: "Todos")
+ ❯ tests/todos.e2e.ts:31:3
+ ❯ at http://127.0.0.1:4271/nope
+ ❯ app 2 errors, 2 warnings logged
+   × console error: Error occurred prerendering page "/todos"
+   × network error: GET /api/todos 500 Internal Server Error
+ ❯ trace .e2e/results/todos-shows-the-remaining-count-796fac5f12ab34cd/trace.md
+```
+
+Kod błędu wskazuje przyczynę, a sekcja
+[Typowe błędy](/reference/errors#common-errors) podaje dla każdego kodu
+najczęstszą przyczynę i sposób naprawy. [Kod wyjścia](/reference/errors#exit-codes)
+mówi, jakiego rodzaju jest błąd i czy ponowna próba może pomóc.
+
+Żeby dostać podsumowanie całego przebiegu, dodaj reporter
+[`markdown`](/reference/reporters#markdown), który zapisuje
+`.e2e/summary.md`. Skrypt odczyta te same informacje z
+[`report.json`](/reference/reporters#report-json).
+
+<a id="traces" />
+
+## Otwórz stronę trace'a
+
+Domyślnie każdy test, który zakończył się błędem, przekroczył limit czasu,
+został przerwany albo okazał się niestabilny (flaky), dostaje stronę
+trace'a, `trace.md`, w swoim katalogu w `.e2e/results/`. Otwórz ją
+w podglądzie Markdown w edytorze, żeby działały linki. Strona wymienia
+każdy krok wraz z tym, co zrobił, a potem log aplikacji, ostatnie tury
+agenta i ekran w chwili błędu.
+
+<Accordion title="Przykładowa strona trace'a">
+
+````markdown
+# ✗ todos › shows the remaining count
+
+`tests/todos.e2e.ts` · failed · 2.2s
+
+**ASSERTION_FAILED**
+
+```text
+expect.toHaveText failed
+locator: getByRole("status", name: "Remaining")
+expected: text "1 remaining"
+observed: text "0 remaining" (match count 1)
+```
+
+Ran on: browser `chromium 141.0.7390.37` · user agent `Mozilla/5.0 (Macintosh; …) HeadlessChrome/141.0.7390.37 Safari/537.36`
+
+Look at: `tests/todos.e2e.ts:15`
+
+## Steps
+
+1. ✓ `app.open` `/todos` (37ms in beforeEach) — `tests/todos.e2e.ts:4`
+2. ✓ `agent.act` "Add a todo named Milk." (429ms, 2 model calls) — `tests/todos.e2e.ts:12`
+   - cache: no replay: nothing recorded for this step yet; recording saved (`.e2e/cache/1227d5a6….json`)
+   - type "Milk" into textbox "New todo" (17ms)
+   - press "Enter" on the focused field (5ms)
+   - ✗ network error: `POST /api/todos 500 Internal Server Error`
+   - screen: 6 changes since step 1 at `/todos`, 38 nodes
+     - `added listitem "Milk Delete Milk" testid="todo"`
+     - `added checkbox "Milk"`
+     - `changed status "Remaining" text="1 remaining" (was: status "Remaining" text="0 remaining")`
+     - 3 more
+3. ✓ `locator.check` `getByLabel("Milk")` (13ms) — `tests/todos.e2e.ts:14`
+   - check checkbox "Milk" (13ms)
+   - screen: 3 changes since step 2 at `/todos`, 38 nodes
+     - `added checkbox "Milk" [checked]`
+     - `changed status "Remaining" text="0 remaining" (was: status "Remaining" text="1 remaining")`
+     - `removed checkbox "Milk"`
+4. ✗ `expect.toHaveText` `getByRole("status", name: "Remaining")` (1.6s) — **ASSERTION_FAILED** — `tests/todos.e2e.ts:15`
+   - expect gave up after 16 reads in 1.6s: text "0 remaining" (1 match) x16
+
+## App log
+
+What the app logged, oldest first, with the step it happened in.
+
+- step 2 · ✗ network error: `POST /api/todos 500 Internal Server Error`
+
+## Screen at failure
+`http://127.0.0.1:4271/todos` · viewport 1280x720 · 38 nodes
+
+![screenshot at failure](attempt-1/screenshots/001-failure.png)
+
+```text
+#n29 textbox "New todo"
+#n30 button "Add"
+ #n35 listitem "Milk Delete Milk" testid="todo"
+  #n36 checkbox "Milk" [checked]
+#n40 status "Remaining" text="0 remaining"
+```
+````
+
+</Accordion>
+
+`--trace` zachowuje stronę dla każdego testu w przebiegu, także dla
+testów, które przeszły. Tryby opisuje [`trace`](/reference/config#trace),
+a każdą część strony sekcja
+[Co zawiera strona trace'a](/reference/config#what-a-trace-page-holds).
+
+## Sprawdź ekran i log aplikacji
+
+Sekcja **Screen at failure** zawiera zrzut ekranu i drzewo semantyczne,
+które widział test. Porównaj je z locatorem albo asercją, które zawiodły.
+
+Sekcja **App log** zawiera wyjście konsoli aplikacji, nieprzechwycone
+wyjątki i nieudane żądania, każde z krokiem, w którym wystąpiło. Zajrzyj do
+niej, gdy asercja przez cały czas odczytywała tę samą błędną wartość: często
+wyjaśnia to nieudane żądanie. Jeśli odczyty asercji się zmieniały, wystąpił
+wyścig między asercją a aplikacją.
+
+<a id="artifacts" /><a id="console-output" />
+
+Zrzut ekranu, ewentualne wideo i pobrane pliki to pliki w katalogu testu.
+Wymienia je sekcja [Co zapisuje przebieg](/reference/config#what-a-run-captures).
+`console.log` w teście wypisuje tekst w trakcie jego działania, pod
+[nagłówkiem z nazwą testu](/reference/reporters#console-output).
+
+## Obejrzyj przebieg testu
+
+Uruchom test ponownie z widoczną przeglądarką. Dodaj `--video`, żeby nagrać
+przebieg.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/todos.e2e.ts --headed
+```
+
+```bash pnpm
+pnpm exec e2e run tests/todos.e2e.ts --headed
+```
+
+```bash bun
+bunx e2e run tests/todos.e2e.ts --headed
+```
+</CodeGroup>
+
+Każde nagranie trafia do katalogu swojej próby, a podsumowanie błędu
+wypisuje jego ścieżkę. W CI ustaw w konfiguracji `video: 'on-first-retry'`.
+Test, który przejdzie za pierwszym razem, niczego nie nagrywa, a niestabilny
+test zostawia nagranie swojej ponownej próby.
+
+Sekcja [Nagrywanie](/reference/config#recording) opisuje wszystkie tryby,
+to, które ustawienie wygrywa, i co się dzieje w silniku, który nie obsługuje
+nagrywania.
+
+## Wykonaj test krok po kroku
+
+`--step` uruchamia pierwszy krok, a każdy kolejny wstrzymuje, dopóki nie
+naciśniesz klawisza. Dodaj `--headed`, żeby oglądać przeglądarkę między
+krokami.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/checkout.e2e.ts --step --headed
+```
+
+```bash pnpm
+pnpm exec e2e run tests/checkout.e2e.ts --step --headed
+```
+
+```bash bun
+bunx e2e run tests/checkout.e2e.ts --step --headed
+```
+</CodeGroup>
+
+Gdy tryb krokowy czeka na klawisz, Enter uruchamia wstrzymany krok, `s`
+pokazuje ekran, `l` log aplikacji, a `q` zatrzymuje przebieg. Czas pauzy nie
+wlicza się do limitów czasu kroku, testu ani przebiegu. Sekcja
+[Tryb krokowy](/reference/cli#step-mode) wymienia wszystkie klawisze i to,
+co działa bez pauzy.
+
+<a id="step-through-a-test-without-a-terminal" />
+
+Bez terminala, na przykład w powłoce agenta kodującego, `--step` uruchamia
+test w tle i wraca przy pierwszym wstrzymanym kroku, pokazując jego ekran.
+Uruchom `e2e run --step next` dla każdego kolejnego kroku, `--step rest`,
+żeby wykonać resztę, albo `--step stop`, żeby zakończyć przebieg. Zobacz
+[Polecenia trybu krokowego](/reference/cli#step-commands).
+
+## Wstrzymaj test
+
+Za pomocą [`screen.pause()`](/reference/screen#screen-pause) możesz
+wstrzymać test w wybranej linii, z otwartą aplikacją, dopóki go nie
+wznowisz. Test zatrzymuje się za każdym razem, gdy ta linia się wykona, na
+przykład w każdej iteracji pętli.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+
+test('pays with a card', async ({ app, screen }) => {
+  await app.open('/checkout');
+  await screen.pause();
+});
+```
+
+Uruchom test z `--headed`, żeby oglądać przeglądarkę podczas pauzy. Naciśnij
+Enter, żeby wznowić, albo `s` i `l`, żeby zobaczyć ekran i log aplikacji,
+tak jak w trybie `--step`. Bez terminala wznów test poleceniem
+`e2e run --step next` z innej powłoki w tym samym katalogu. W CI
+`screen.pause()` od razu kończy test błędem, więc usuń je przed commitem.
+
+<a id="agent-steps" />
+
+## Sprawdź, co dostał model
+
+Uruchom ponownie krok `agent.act` albo `agent.assert` na żywo i zapisz, co
+zrobił agent:
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/todos.e2e.ts --no-cache --debug --ai-trace
+```
+
+```bash pnpm
+pnpm exec e2e run tests/todos.e2e.ts --no-cache --debug --ai-trace
+```
+
+```bash bun
+bunx e2e run tests/todos.e2e.ts --no-cache --debug --ai-trace
+```
+</CodeGroup>
+
+`--debug` wypisuje tabelę z jednym wierszem na każdy krok agenta: czas
+trwania, wywołania modelu, tokeny, udział prompt cache'u i koszt, jeśli
+dostawca go podaje. Zobacz [Wyjście trybu debug](/reference/cli#debug-output).
+
+`--ai-trace` zapisuje `.e2e/ai-trace.json` z każdym wywołaniem modelu.
+Odczytaj go narzędziem unbox-ai, jak pokazuje sekcja
+[Wyjście](/reference/cli#output), żeby zobaczyć prompty i wywołania
+narzędzi. Odtworzony krok nie wywołuje modelu i nie zostawia AI trace'a,
+więc `--no-cache` zapisuje trace całego scenariusza i wyklucza nieaktualne
+[nagranie](/cache). Strona [Jak działają kroki agenta](/agent-steps)
+wyjaśnia, co model widzi i co może zrobić.
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Referencja CLI" icon="terminal" href="/reference/cli#e2e-run">
+    Wszystkie flagi `e2e run`.
+  </Card>
+  <Card title="Błędy" icon="triangle-exclamation" href="/reference/errors">
+    Wszystkie kody błędów z typowymi przyczynami i sposobami naprawy.
+  </Card>
+</CardGroup>

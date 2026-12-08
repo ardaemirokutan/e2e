@@ -2,31 +2,58 @@
 
 How to decide on a review finding, whoever posted it. Bots come and go and
 change behavior; this file names none of them. Learn who is reviewing a PR
-from `pr-status.ts` (thread and comment authors, check names), not from a
-list.
+from the PR itself (thread and comment authors, `gh pr checks` names), not
+from a list.
 
 ## Every finding
 
 1. Read the code it points at, and its callers, before deciding.
 2. Check the claim against the current head. Findings go stale: a later
    commit may already fix it, or it may cite lines that moved.
-3. Reproduce it when you can: a failing unit test, an integration fixture
-   project, or a testbed page. A finding you reproduced is a fix; one you
-   could not reproduce needs a disproof from the code, not a shrug.
-4. Decide: **fix**, **dismiss with a disproof**, or **escalate**.
+3. Judge **materiality**, not bot severity tags (bots routinely mislabel real
+   security or correctness bugs as `Minor`/`P3` and style nits as `P2`).
+   Reproduce suspected blockers when you can, but reproducing a speculative
+   edge case or pre-existing quirk does **not** make it an in-PR fix.
+4. Decide: **fix**, **dismiss with a disproof or scope boundary**, or **escalate**.
 
 ## Fix
 
-A plausible defect in code this PR adds or changes: wrong behavior, a
-security invariant break, a race, a broken contract. Fix it in this PR with
-a test that fails without the fix, reply with the commit, resolve.
+Only defects introduced by code this PR adds or changes that cause **wrong
+user-visible behavior, a security invariant break, a contract break, a race,
+or data loss**. Fix it in this PR with a test that fails without the fix
+(when it clears the regression bar), reply with the commit, and resolve.
 
-## Dismiss with a disproof
+Do not fix wording micro-qualifications, speculative edge-case hardening,
+external spec-parity deltas, or pre-existing bugs in this PR just because
+they are easy to patch.
 
-Reply with the one fact that disproves it, then resolve. Common shapes:
+An **Out of scope** comment on a hunk this PR added: revert the hunk (file
+a follow-up issue if it fixed something real), reply with the commit, and
+resolve. If the change needs that hunk to work, reply saying why and
+resolve.
 
+## Dismiss with a disproof or scope boundary
+
+Reply with the one fact or boundary, then resolve. Common shapes:
+
+- **Direction change or out-of-scope ask from a human / teammate review.**
+  Do not silently absorb a redesign, an external spec-parity list, or a
+  20-item review dump into an open PR: late drive-by edits break working
+  code and restart CI and bots. Separate clear in-scope blockers (fix those)
+  from everything else (list as follow-ups, leave direction calls unresolved
+  as escalated for the PR owner to decide, and never resolve a human's
+  design thread unilaterally).
 - **Pre-existing.** `git blame` or `git log -L` shows the flagged lines
-  predate the branch. A real, cheap issue gets a follow-up, not scope creep.
+  predate the branch. Even if real and reproducible, do not pull it into
+  this PR: open a follow-up issue/ticket, cite it, and resolve. A
+  pre-existing security break never goes in a public issue: report it
+  privately as `SECURITY.md` says, and escalate the thread (see Escalate).
+- **Wording or edge-case hardening.** A doc/changeset micro-qualification
+  that does not fix a factual error, or defensive hardening for an exotic
+  edge case (like `__proto__` CSS tag names or synthetic host overrides).
+  Decline as out of scope and resolve.
+- **Low-value test request.** A reviewer asks for a test without naming a
+  realistic regression that TypeScript, lint, and existing tests miss.
 - **Misread library semantics.** Cite the library source or docs (Playwright,
   the AI SDK, agent-device, node).
 - **Already guaranteed.** Name the shared helper, type, closed schema, or
@@ -42,15 +69,8 @@ The security invariants in `AGENTS.md` (secrets, fill authorization, tool
 call authorization, navigation policy, sessions, report escaping), the public
 contract (`dist/*.d.ts`, `tests/types/sdk-types.ts`, `e2e/engine`), wire
 schemas, peer ranges and release config, and CI gating (`filters.yml`,
-required checks). Fix it, or reply, leave the thread unresolved, and name it
-in the handoff.
-
-## Stop the loop
-
-A reviewer that answers every fix with a narrower edge case in the same
-function is hardening a heuristic, not finding bugs. After two rounds on the
-same function, reply that the remaining cases are out of scope and name them
-in the handoff.
+required checks). Fix it if this PR broke it; otherwise reply, leave the
+thread unresolved, and ask the PR owner (babysit, "Hand off").
 
 ## Patterns reviewers keep catching here
 

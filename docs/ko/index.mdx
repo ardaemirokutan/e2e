@@ -1,0 +1,87 @@
+---
+title: 소개
+description: "e2e는 웹, iOS, Android 앱을 위한 오픈소스 AI 테스트 프레임워크입니다. 정확한 로케이터, 자연어 에이전트 스텝, 또는 둘을 함께 써서 엔드투엔드 테스트를 작성합니다."
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+e2e는 웹과 모바일 앱을 위한 오픈소스 테스트 프레임워크입니다. 정확한
+[로케이터](/core-concepts#locators)와
+[어설션](/reference/expect#locator-matchers), AI 에이전트가 실행하는 자연어
+[목표](/core-concepts#goals), 또는 둘을 같은 테스트에 섞어 쓸 수 있습니다.
+
+<VideoCard
+  id="NEawZb6Hssw"
+  title="2분으로 보는 e2e"
+  subtitle="에이전트 목표와 로케이터 확인을 연결하고, 같은 테스트를 웹·iOS·Android에서 실행하며, 1분 만에 프로젝트를 설정합니다."
+/>
+
+```ts title="tests/checkout.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('a member upgrades to Pro', async ({ app, agent, screen }) => {
+  await app.open('/settings/billing');
+
+  await agent.act('upgrade the workspace to the Pro plan');
+  await agent.assert('the invoice preview shows a prorated amount');
+
+  await expect(screen.getByRole('status')).toContainText('Pro');
+});
+```
+
+## e2e를 쓰는 이유
+
+- **테스트 유지보수가 줄어듭니다.** 깨지기 쉬운 셀렉터와 대기 연쇄 대신
+  사용자 목표를 적습니다. UI가 바뀌면 에이전트가 맞추므로 고쳐야 할 테스트가
+  줄어듭니다.
+- **재실행이 빠르고 저렴합니다.** `agent.act` 스텝이 통과하고 이후 확인이
+  결과를 검증하면, e2e는 [기록된 동작을 캐시](/cache)합니다. 이후 실행은
+  모델 호출 없이 리플레이하고, 앱이 바뀌었을 때만 에이전트로 폴백합니다.
+
+## 동작 방식
+
+- **타깃.** 테스트를 한 번 작성해 Chromium, Firefox, WebKit, iOS 시뮬레이터,
+  Android 에뮬레이터에서 실행합니다. [웹 엔진](/web)은 Playwright로
+  브라우저를 구동하고, [모바일 엔진](/mobile)은 agent-device로 디바이스를
+  구동하며, [자체 엔진을 연결](/writing-an-engine)할 수도 있습니다.
+- **에이전트 스텝.** `agent.act`는 목표를 완료하고, `agent.assert`,
+  `agent.waitFor`, `agent.extract`는 화면을 검사합니다.
+  [구독](/subscriptions), [API 키, 또는 로컬 모델](/models)을 가져오면
+  됩니다.
+- **리포트와 보안.** e2e는 모델 입력에서 [등록된 시크릿을 가리고](/security),
+  스텝·스크린샷·트레이스를 본인이나 코딩 에이전트가 읽을
+  [리포트](/debugging)에 기록합니다.
+
+## CI의 릴리스 게이트
+
+릴리스 게이트는 커밋마다 결정론적인 결과가 필요합니다. e2e는 모델 호출 없이
+CI에서 실행할 수 있습니다.
+
+- **로케이터만 쓰는 테스트.** 로케이터와 `expect()`로 테스트를 작성합니다
+  ([코딩 에이전트](/coding-agents)가 작성하게 해도 됩니다). 모델이나
+  API 키가 필요 없습니다.
+- **커밋된 기록.** [리플레이 캐시를 커밋](/cache#commit-the-replay-cache)하면
+  CI는 기록된 `agent.act` 스텝을 모델 호출 없이 리플레이합니다.
+  [`--strict-cache`](/cache#fail-on-a-stale-recording)를 쓰면 `agent.act`는
+  모델을 호출하지 않습니다. 기록이 없거나 불완전하거나 오래된 스텝은
+  실패합니다.
+- **결정론적 확인.** `expect(locator)`는 모델 없이 로컬에서 실행됩니다.
+  내장 에이전트에서는 `agent.assert`, `agent.waitFor`, `agent.extract`가
+  항상 모델을 호출합니다.
+
+## 시작하기
+
+<CardGroup cols={2}>
+  <Card title="퀵스타트" icon="rocket" href="/quickstart">
+    코딩 에이전트용 프롬프트 하나, 또는 수동 설정.
+  </Card>
+  <Card title="예제 프로젝트" icon="folder-open" href="/example-projects">
+    이미 e2e 테스트가 있는 독립 웹·모바일 앱을 실행합니다.
+  </Card>
+  <Card title="핵심 개념" icon="pen-to-square" href="/core-concepts">
+    목표, 어설션, 로케이터.
+  </Card>
+  <Card title="코딩 에이전트" icon="robot" href="/coding-agents">
+    코딩 에이전트가 테스트를 작성·실행·디버깅하게 합니다.
+  </Card>
+</CardGroup>

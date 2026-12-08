@@ -1,0 +1,311 @@
+---
+title: Uwierzytelnianie
+description: "Zaloguj się raz w teście przygotowującym, używaj zapisanej sesji w kolejnych testach i przekazuj hasła oraz inne sekrety tak, żeby nie trafiły do modelu AI."
+"og:image": "https://e2e.com/docs/images/og/authentication.png?v=6e061842b8"
+"twitter:image": "https://e2e.com/docs/images/og/authentication.png?v=6e061842b8"
+keywords: [login, sign in, password, secrets, session]
+---
+
+import { Video } from '../snippets/video.jsx';
+
+Test przygotowujący loguje się raz i zapisuje nazwaną sesję. Inne testy
+przywracają tę sesję, więc startują z zalogowanym użytkownikiem. Hasła i inne
+sekrety to referencje, które ukrywają wartość: e2e wpisuje za ciebie
+prawdziwą wartość, a wszędzie indziej pokazuje `<secret:name>` (z
+[kilkoma ograniczeniami](/reference/security#where-redaction-stops)).
+
+<Video>
+  <video src="/images/authentication.mp4" aria-label="Konfiguracja deklaruje dane logowania admina, test przygotowujący loguje się i zapisuje sesję admin, a przebieg w trybie headed otwiera stronę klientów już jako zalogowany użytkownik. 15 testów przechodzi w 12 sekund." muted loop playsInline controls />
+
+  Jeden test przygotowujący loguje się. Każdy test, który podaje `session: 'admin'`, startuje z zalogowanym użytkownikiem.
+</Video>
+
+<a id="sign-in-once-in-a-setup-test" />
+
+## Ponowne użycie sesji po zalogowaniu
+
+Zapisz sesję w treści `test.setup`. Przywróć ją opcją `session`. Runner
+uruchamia test przygotowujący, którego potrzebuje test, nawet gdy
+wybierzesz tylko ten test:
+
+<Tabs>
+  <Tab title="tests/auth.setup.e2e.ts">
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect, credentials } from 'e2e';
+
+test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ app, screen, session, browser }) => {
+  const admin = credentials.user('admin');
+
+  await app.open('/login');
+  await screen.getByLabel('Username').fill(admin.username);
+  await screen.getByLabel('Password').fill(admin.password);
+  await screen.getByRole('button', 'Sign in').tap();
+
+  await expect(browser).toHaveURL('/dashboard');
+  await expect(screen.getByRole('status', 'Greeting')).toContainText('admin');
+
+  await session.save('admin');
+});
+```
+
+  </Tab>
+  <Tab title="tests/dashboard.e2e.ts">
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('the dashboard opens directly', { session: 'admin' }, async ({ app, screen, browser }) => {
+  await app.open('/dashboard');
+
+  await expect(browser).toHaveURL('/dashboard');
+  await expect(screen.getByRole('status', 'Greeting')).toHaveText(
+    'Welcome back, admin!',
+  );
+});
+```
+
+  </Tab>
+</Tabs>
+
+<Note>
+`session.save()` nie sprawdza, czy logowanie się udało. Zanim zapiszesz
+sesję, sprawdź asercją URL albo element widoczny po zalogowaniu.
+</Note>
+
+## Zasady sesji
+
+| Zasada | Skutek naruszenia |
+| --- | --- |
+| Definiuj testy przygotowujące na najwyższym poziomie, nigdy wewnątrz `describe` | Błąd zbierania testów |
+| Daną nazwę sesji może zadeklarować tylko jeden test przygotowujący | Błąd zbierania testów |
+| Treść testu przygotowującego musi zapisać każdą nazwę, którą deklaruje | Naruszenie kontraktu sesji |
+| Nie zapisuj niezadeklarowanych nazw sesji | Naruszenie kontraktu sesji |
+| Silnik targetu musi obsługiwać zapisywanie i przywracanie stanu | Błąd zbierania testów, zanim testy się uruchomią (przeglądarki w chmurze przydzielane na każdą próbę nie mogą zapisywać sesji) |
+
+Jeśli test przygotowujący się nie powiedzie, testy zależne od jego sesji
+zostają pominięte, a niezależne testy działają dalej.
+
+W przeglądarkach sesja obejmuje ciasteczka, localStorage i IndexedDB (ale
+nie stan serwera ani bazy danych). Przywrócenie sesji nie otwiera strony,
+więc i tak wywołaj `app.open()` na początku każdego testu. Sesja istnieje
+przez jeden przebieg, jest zaszyfrowana na dysku kluczem trzymanym tylko
+w pamięci i zostaje usunięta podczas sprzątania. Zobacz
+[Sesje](/reference/security#sessions).
+
+## Dane logowania
+
+Zadeklaruj konta testowe w konfiguracji, a hasła odczytuj ze zmiennych
+środowiskowych:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  credentials: {
+    admin: {
+      username: 'admin@example.test',
+      password: process.env.ADMIN_PASSWORD ?? '',
+    },
+  },
+} satisfies E2EConfig;
+```
+
+e2e sprawdza hasła przy wczytywaniu konfiguracji: jeśli brakuje
+`ADMIN_PASSWORD` albo ma ono mniej niż 6 znaków, każde polecenie kończy się
+błędem konfiguracji, chyba że przekażesz
+[nadpisanie przez zmienną środowiskową](#override-a-value-per-run).
+
+<Accordion title="Trzymaj wartość poza zmiennymi środowiskowymi">
+
+Każdy proces uruchomiony przez runnera może odczytać string z `process.env`.
+`password` przyjmuje też funkcję, a `username` nie. Runner wywołuje tę
+funkcję tylko przy autoryzowanym wypełnieniu pola, w procesie runnera, więc
+wartość może pochodzić z menedżera sekretów albo być świeżym kodem jednorazowym:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { vault } from './support/vault.ts';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  credentials: {
+    admin: {
+      username: 'admin@example.test',
+      password: () => vault.read('e2e/admin-password'),
+    },
+  },
+} satisfies E2EConfig;
+```
+
+Wartość jest maskowana dopiero od pierwszego wypełnienia. Jeśli aplikacja
+może pokazać wartość, zanim test ją wpisze, użyj stringa. To samo dotyczy
+wpisu w `secrets`.
+
+</Accordion>
+
+## Hasło to referencja, a nie wartość
+
+`credentials.user(name)` zwraca nazwę użytkownika jako zwykły string, a
+hasło jako `Secret` o nazwie `<name>.password`. `Secret` nie ma `.value`.
+Przekaż go do `fill` albo do `params` kroku agenta:
+
+```ts
+await agent.act('Sign in', {
+  params: { username: admin.username, password: admin.password },
+});
+```
+
+Model widzi tylko nazwę i przeznaczenie sekretu. Gdy model wypełnia hasło,
+runner wymaga, żeby było to pole hasła, i sam wpisuje wartość. Zobacz
+[zasady wypełniania sekretami](/reference/security#secret-fills). Agent nie
+odczyta zabezpieczonego pola, więc zamiast tego sprawdź asercją, że
+logowanie się udało.
+
+Zrzuty ekranu maskują pole hasła. Wartość, którą aplikacja pokaże
+gdziekolwiek indziej, trafia do modelu. Zobacz
+[zrzuty ekranu po wypełnieniu sekretem](/reference/security#screenshots-after-a-secret-fill).
+
+<Warning>
+Maskowanie szuka w tekście dokładnie tej samej wartości. Przekształcona
+wartość, np. ostatnie cztery znaki klucza, nadal może się pojawić. Ogranicz
+wpisywanie sekretów do testów przygotowujących i sprawdzaj asercją wynik
+wysłania formularza. Zobacz
+[gdzie kończy się maskowanie](/reference/security#where-redaction-stops).
+</Warning>
+
+## Sekrety, które nie są hasłami
+
+Używaj `secrets` do kluczy API, tokenów webhooków i innych wartości, które
+wpisuje test:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  secrets: {
+    'stripe-key': process.env.STRIPE_TEST_KEY ?? '',
+    'webhook-token': process.env.WEBHOOK_TOKEN ?? '',
+  },
+} satisfies E2EConfig;
+```
+
+`secrets.get()` zwraca referencję. Używaj jej tak jak hasła:
+
+```ts
+import { secrets } from 'e2e';
+
+await screen.getByLabel('Secret key').fill(secrets.get('stripe-key'));
+await agent.act('Connect Stripe with the given key', {
+  params: { apiKey: secrets.get('stripe-key') },
+});
+```
+
+Wpisy `secrets` mogą wypełniać dowolne edytowalne pole, a odwołanie do
+nieskonfigurowanego sekretu kończy krok błędem. Zwykłe pola nie są maskowane
+tak jak pola haseł, więc zrzuty ekranu (także te dla modelu) pokażą wartość,
+dopóki jest widoczna w polu. `credentials.admin` i `secrets.admin` należą do
+osobnych przestrzeni nazw.
+
+Możesz też przekazać `secrets.get()` do opcji silnika, które to obsługują,
+np. [`basicAuth`](/web#protected-previews). Zobacz
+[Sekrety w opcjach silnika](/reference/security#secrets-in-engine-options).
+
+## Nadpisanie wartości na jeden przebieg
+
+Nadpisz dowolne skonfigurowane dane logowania albo sekret na jeden
+przebieg zmienną środowiskową:
+
+| Wpis | Zmienna |
+| --- | --- |
+| `credentials.admin.username` | `E2E_USER_ADMIN_USERNAME` |
+| `credentials.admin.password` | `E2E_USER_ADMIN_PASSWORD` |
+| `secrets['stripe-key']` | `E2E_SECRET_STRIPE_KEY` |
+
+Nazwy wpisów są zamieniane na wielkie litery, a znaki inne niż alfanumeryczne
+na `_` (dwie nazwy, które dają tę samą zmienną środowiskową, nie przechodzą
+walidacji konfiguracji).
+
+<CodeGroup>
+```bash npm
+E2E_USER_ADMIN_PASSWORD=... E2E_SECRET_STRIPE_KEY=sk_test_... npx e2e run
+```
+
+```bash pnpm
+E2E_USER_ADMIN_PASSWORD=... E2E_SECRET_STRIPE_KEY=sk_test_... pnpm exec e2e run
+```
+
+```bash bun
+E2E_USER_ADMIN_PASSWORD=... E2E_SECRET_STRIPE_KEY=sk_test_... bunx e2e run
+```
+</CodeGroup>
+
+## Kilku zalogowanych użytkowników
+
+Zapisz jedną sesję na użytkownika. Potem uruchom te same testy z każdą sesją
+i [agentem](/agents):
+
+<Tabs>
+  <Tab title="tests/personas.setup.e2e.ts">
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect, credentials } from 'e2e';
+
+const PERSONAS = ['buyer', 'admin'] as const;
+
+test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ app, screen, session, browser }) => {
+  for (const name of PERSONAS) {
+    const user = credentials.user(name);
+    await app.open('/login');
+    await screen.getByLabel('Username').fill(user.username);
+    await screen.getByLabel('Password').fill(user.password);
+    await screen.getByRole('button', 'Sign in').tap();
+    await expect(browser).toHaveURL('/dashboard');
+    await session.save(name);
+    await app.open('/logout');
+  }
+});
+```
+
+  </Tab>
+  <Tab title="tests/checkout.e2e.ts">
+
+```ts
+import { describe, test } from '@e2e-dev/web';
+
+for (const persona of ['buyer', 'admin'] as const) {
+  describe(`checkout as ${persona}`, { agent: persona, session: persona, tags: [persona] }, () => {
+    test('pays for one item', async ({ app, agent }) => {
+      await app.open('/cart');
+      await agent.act('pay for the item in the cart');
+      await agent.assert('the order confirmation is shown');
+    });
+  });
+}
+```
+
+  </Tab>
+</Tabs>
+
+Każda nazwa odnosi się do wpisu w `agents`, wpisu w `credentials` i zapisanej
+sesji. Gdy persony nie potrzebują osobnych sesji, zamiast tego
+[uruchom jeden scenariusz jako kilku agentów](/agents#one-flow-several-personas).
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Referencja API test" icon="flask" href="/reference/test">
+    `test.setup`, `sessions` i opcja `session`.
+  </Card>
+  <Card title="Referencja konfiguracji" icon="sliders" href="/reference/config#credentials">
+    Bloki `credentials` i `secrets`.
+  </Card>
+</CardGroup>

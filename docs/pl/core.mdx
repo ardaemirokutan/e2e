@@ -1,0 +1,443 @@
+---
+title: Automatyzacja przeglądarki i urządzeń
+sidebarTitle: Skrypty automatyzacji
+description: "Automatyzuj przeglądarkę, aplikację na iOS lub Androida albo aplikację na Maca z własnego skryptu za pomocą @e2e-dev/core, korzystając z silników e2e, screen i opcjonalnego agenta AI, bez runnera testów."
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+`@e2e-dev/core` steruje przeglądarką, aplikacją na iOS lub Androida albo
+aplikacją na Maca ze zwykłego kodu. Korzysta z silników e2e, `screen` i
+agenta, ale bez runnera testów: nie ma pliku konfiguracyjnego, raportu ani
+`expect`.
+
+<VideoCard
+  id="2YTREHZxrr4"
+  title="Agentowa automatyzacja przeglądarki i aplikacji mobilnych z e2e core"
+  subtitle="Połącz agenta AI z klasyczną, deterministyczną automatyzacją w jednym skrypcie, z jednym API dla przeglądarki, iOS, Androida i macOS. Użyj własnego modelu albo subskrypcji, za którą już płacisz."
+/>
+
+## Kiedy używać core
+
+| Chcesz | Użyj |
+| --- | --- |
+| Pisać testy i uruchamiać je lokalnie i w CI, z raportami | `e2e`. Zobacz [szybki start](/quickstart). |
+| Udostępnić agentowi kodującemu sesję na żywo w twojej aplikacji | [Serwer MCP](/coding-agents#let-the-agent-use-the-app) |
+| Sterować aplikacją z własnego programu: skryptu, scrapera, bota, przygotowania danych testowych | `@e2e-dev/core` |
+| Otworzyć drugą przeglądarkę albo urządzenie w teście | `@e2e-dev/core`. Zobacz [Otwieranie hosta w teście](#open-a-host-inside-a-test). |
+
+## Instalacja
+
+<CodeGroup>
+
+```bash npm
+npm install @e2e-dev/core @e2e-dev/web
+```
+
+```bash pnpm
+pnpm add @e2e-dev/core @e2e-dev/web
+```
+
+```bash bun
+bun add @e2e-dev/core @e2e-dev/web
+```
+
+</CodeGroup>
+
+Zainstaluj `@e2e-dev/mobile` zamiast `@e2e-dev/web` (albo obok niego), żeby
+sterować urządzeniami mobilnymi, albo `@e2e-dev/desktop`, żeby sterować
+aplikacjami na Maca i Windowsa. `@e2e-dev/core` nie wymaga zainstalowanego
+runnera testów `e2e` i działa na Node.js 22.22.3+ albo 24.8+.
+
+<Note>
+Zawsze importuj silniki z podścieżki `/engine` (np.
+`@e2e-dev/web/engine`). Główny punkt wejścia eksportuje fixture `test`,
+który wymaga pełnego pakietu `e2e`.
+</Note>
+
+## Sterowanie przeglądarką
+
+`launch` przygotowuje silnik i zwraca host. Sesja to jeden odizolowany
+kontekst przeglądarki na tym hoście. Zawiera wbudowane fixture'y `screen`,
+`app` i `platform` oraz ten, który dodaje silnik, tutaj `browser`.
+
+```ts title="prices.ts"
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+await using shop = await launch(web(), { app: { url: 'https://shop.example.com' } });
+
+for (const sku of ['A-1001', 'B-2040']) {
+  await using session = await shop.newSession();
+  await session.app.open(`/products/${sku}`);
+  const soldOut = session.screen.getByText('Sold out', { exact: false, visible: true });
+  if (await soldOut.isVisible()) continue;
+  const price = await session.screen.getByTestId('sale-price').textContent();
+  console.log(sku, price);
+}
+```
+
+Uruchom go poleceniem `node prices.ts`. Node.js uruchamia plik `.ts` bez
+kroku budowania.
+
+`screen` i `app` mają to samo API co w teście: zobacz
+[screen](/reference/screen) i [app](/reference/app). `await using` zamyka
+każdą sesję na końcu jej bloku, a host razem z przeglądarką na końcu pliku.
+Wymaga to Node.js 24 albo Buna. Na Node.js 22 wywołaj `close()` w bloku
+`finally`:
+
+```ts
+const shop = await launch(web(), { app: { url: 'https://shop.example.com' } });
+try {
+  const session = await shop.newSession();
+  await session.app.open('/products/A-1001');
+} finally {
+  await shop.close(); // closes the open session too
+}
+```
+
+| Zasada | Zachowanie |
+| --- | --- |
+| Własność | Do każdego wywołania `launch(web())` przekaż nową instancję silnika; ponowne użycie tej samej kończy się błędem. |
+| Sesje | Jedna aktywna sesja na host naraz. Zamknij ją przed wywołaniem `newSession()` albo uruchom kolejny host do pracy równoległej. |
+| Urządzenia | Każdy host `mobile()` zajmuje własną sesję urządzenia. Zobacz [Kilka hostów na urządzeniach](#several-hosts-on-devices). |
+| Limity czasu | Akcje, oczekiwania i odczyty mają domyślnie 30 s; `app.open()` i `app.restart()` mają domyślnie 120 s. Zmienisz to przez `launch({ timeout })` albo `session.setDefaultTimeout(ms)`. |
+| Anulowanie | Przekaż `AbortSignal` do `launch({ signal })` albo `newSession({ signal })`. |
+| Ctrl-C | Hosty zamykają się poprawnie po SIGINT, SIGTERM i SIGHUP, żeby przeglądarki i urządzenia nie zostawały uruchomione. Wyłączysz to przez `handleSignals: false`. |
+| Pliki | Zrzuty ekranu i pobrane pliki trafiają do folderu tymczasowego, który jest usuwany przy `close()`. Przekaż `artifactsDir`, żeby je zachować. |
+
+[Dokumentacja](/reference/core) wymienia wszystkie opcje.
+
+### Kilka hostów na urządzeniach
+
+Bez opcji `session` każdy host `mobile()` steruje swoim urządzeniem we
+własnej sesji agent-device, nazwanej od jego targetu i losowego tokenu
+(`e2e-ios-<token>-0`). Host nigdy nie przejmuje urządzenia, które trzyma
+inna sesja, niezależnie od tego, czy jest to inny host, czy worker
+`e2e run`.
+
+- Uruchom jedno wolne urządzenie na każdy host. W teście workery
+  przebiegu zajmują swoje urządzenia jako pierwsze: domyślnie lokalny
+  przebieg steruje tyloma uruchomionymi urządzeniami, ile ma workerów i
+  plików testowych. Zostaw jedno wolne za pomocą `--workers` albo wskaż
+  urządzenia przebiegu w opcji `device` targetu.
+- Bez opcji `device` dwa hosty otwierane w tej samej chwili mogą uznać to
+  samo uruchomione urządzenie za wolne. Ten, który przegra, przechodzi do
+  następnego wolnego urządzenia. Gdy żadne nie zostało, jego start kończy
+  się błędem. Target z `appPath` nadal może się zderzyć: zobacz
+  następny punkt.
+- Host trzyma swoje urządzenie od chwili, gdy otworzy się jego aplikacja.
+  Target, który podaje tylko `appPath`, nie otwiera aplikacji przy
+  uruchomieniu, więc drugi host uruchomiony, zanim pierwszy otworzy swoją
+  aplikację, może wybrać to samo urządzenie. Wywołaj `device.installApp()`,
+  a potem `app.open()` w sesji każdego hosta, zanim uruchomisz następny,
+  albo wskaż urządzenie każdego hosta w jego opcji `device`.
+- Program, który kończy się bez zamknięcia hosta, na którym otworzył
+  aplikację (`process.exit()`, zabicie procesu), zostawia jego urządzenie
+  zajęte. Tak samo dzieje się z hostem, którego sesji nie udało się zamknąć:
+  jego `close()` rzuca błąd z nazwą sesji. Kolejne hosty i `e2e run`
+  pomijają to urządzenie, dopóki nie zamkniesz sesji wskazanej w błędzie.
+  Zastąp `SESSION` tą nazwą:
+
+<CodeGroup>
+```bash npm
+npx agent-device close --session "SESSION"
+```
+
+```bash pnpm
+pnpm dlx agent-device close --session "SESSION"
+```
+
+```bash bun
+bunx agent-device close --session "SESSION"
+```
+</CodeGroup>
+
+
+## Sterowanie aplikacją na urządzeniu
+
+Przekaż `mobile()` i aplikację. Ten sam kod `screen` działa w przeglądarce
+i na urządzeniu.
+
+```ts
+import { launch } from '@e2e-dev/core';
+import { mobile } from '@e2e-dev/mobile/engine';
+
+await using shopApp = await launch(mobile({ platform: 'ios' }), {
+  app: { bundleId: 'com.example.shop', linkBase: 'https://shop.example.com' },
+});
+await using session = await shopApp.newSession();
+await session.app.open('/products/A-1001');
+```
+
+`app.linkBase` sprawia, że `app.open(path)` otwiera link w aplikacji: tutaj
+`https://shop.example.com/products/A-1001` jako universal link, a przy
+`linkBase: 'shopapp://'` link `shopapp://products/A-1001`. Bez tej opcji
+`app.open()` uruchamia aplikację i nie przyjmuje ścieżki. `linkBase` działa
+też w targecie w `e2e.config.ts`; zobacz
+[konfigurację](/reference/config#linkbase).
+
+Przy linku z własnym schematem symulator iOS może wyświetlić pytanie „Open
+in ...?”. Gdy się pojawi, tapnij jego przycisk `Open`:
+`session.screen.getByRole('button', 'Open')`.
+
+## Sterowanie aplikacją desktopową
+
+Przekaż `desktop()` i aplikację na Maca albo Windowsa: `appPath` dla
+zbudowanego bundle'a `.app` albo pliku `.exe` lub `bundleId` dla
+zainstalowanej aplikacji. Sesja zawiera fixture `desktop` obok `screen` i
+`app`.
+
+```ts title="sign-in.ts"
+import { launch } from '@e2e-dev/core';
+import { desktop } from '@e2e-dev/desktop/engine';
+
+await using myApp = await launch(desktop(), { app: { appPath: 'build/MyApp.app' } });
+await using session = await myApp.newSession();
+await session.app.open();
+await session.screen.getByRole('textbox', 'Username').fill('ada');
+await session.screen.getByRole('button', 'Sign in').tap();
+const windows = await session.desktop.windows();
+console.log(await Promise.all(windows.map((window) => window.title())));
+```
+
+<Note>
+Silnik desktopowy jest [eksperymentalny](/desktop) i działa na macOS 13 lub
+nowszym oraz Windows 10 lub nowszym (x64). Na macOS program, który
+uruchamia twój skrypt, potrzebuje uprawnień Dostępność i Nagrywanie ekranu:
+zobacz [Desktop](/desktop#set-up). Core nie potrzebuje pakietu `e2e`;
+używa go tylko sprawdzenie `e2e doctor` z tamtej strony.
+</Note>
+
+`app.open()` uruchamia aplikację w tle, chyba że przekażesz `headed: true`
+do `launch`. Aplikacja, która w tle nie otwiera okna, na przykład aplikacja
+oparta na dokumentach, potrzebuje `headed: true` albo
+`desktop({ physicalInput: true })`.
+[Fixture desktop](/desktop#the-desktop-fixture) opisuje okna i wpisywanie z
+klawiatury.
+
+## Zapisywanie stanu zalogowania
+
+`session.saveState()` zapisuje w pamięci ciasteczka i storage sesji
+przeglądarki, żeby po zamknięciu pierwszej sesji przekazać je do
+`newSession({ state })`. (Nie działa na urządzeniach mobilnych).
+
+```ts
+const state = await session.saveState();
+await session.close();
+await using next = await shop.newSession({ state });
+```
+
+Żeby zachować stan między uruchomieniami programu, zaszyfruj go
+32-bajtowym kluczem, który przechowujesz we własnym zakresie, na przykład
+w menedżerze sekretów. Nie ma eksportu do zwykłego tekstu.
+
+```ts
+import { randomBytes } from 'node:crypto';
+import { SessionState } from '@e2e-dev/core';
+
+const key = randomBytes(32);
+const bytes = await state.export({ key }); // write these to disk
+const restored = await SessionState.import(bytes, { key });
+```
+
+Zapisany stan da się przywrócić tylko na hoście z tym samym silnikiem, na
+tej samej platformie i z tą samą aplikacją (ustaw pasujące wartości
+`app.identity`, jeśli adresy takie jak `localhost` i `127.0.0.1` się
+różnią). Niepasujący host, zły
+klucz albo zmodyfikowane bajty sprawią, że przywrócenie się nie uda.
+
+## Przekazywanie sekretów
+
+Przekaż wartości sekretów do `launch`, a potem wpisuj je po nazwie.
+
+```ts
+await using shop = await launch(web(), {
+  app: { url: 'https://shop.example.com' },
+  secrets: { SHOP_PASSWORD: process.env.SHOP_PASSWORD! },
+});
+await session.screen.getByLabel('Password').fill(shop.secret('SHOP_PASSWORD'));
+```
+
+Wartości nigdy nie pojawiają się w błędach rzucanych przez sesję, w
+`screen.tree()` ani w tym, co czyta agent. Odczyt, o który prosi twój kod,
+na przykład `textContent()`, zwraca tekst strony bez zmian. Wyeksportowany
+stan zawiera wartości znane sesji, zaszyfrowane, więc host uruchomiony bez
+nich nadal je maskuje.
+
+Każda sesja w programie maskuje wartości każdego hosta, który jest w nim
+otwarty.
+
+Agent dostaje sekret przez swoje parametry, tylko po nazwie:
+`agent.act('Sign in with {password}', { params: { password: shop.secret('SHOP_PASSWORD') } })`.
+
+## Obsługa błędów
+
+Każde niepowodzenie to błąd z polem `code`. Sprawdzaj go za pomocą `isE2EError`, a
+nie `instanceof`.
+
+```ts
+import { isE2EError } from '@e2e-dev/core';
+
+try {
+  await session.screen.getByRole('button', 'Add to cart').tap();
+} catch (error) {
+  if (isE2EError(error) && error.code === 'LOCATOR_NOT_FOUND') console.log('not on sale');
+  else throw error;
+}
+```
+
+| Kod | Kiedy |
+| --- | --- |
+| `LOCATOR_NOT_FOUND` | Nic nie pasowało przed upływem limitu czasu. Oczekiwanie, któremu skończył się czas, też ma ten kod. |
+| `LOCATOR_AMBIGUOUS` | Locator dopasował więcej niż jeden węzeł. |
+| `ACTION_FAILED` | Akcja się nie zakończyła. Mogła jednak dotrzeć do aplikacji, więc nie powtarzaj płatności. |
+| `APP_UNREACHABLE` | Nic nie odpowiedziało pod URL-em aplikacji. |
+| `CANCELLED` | `signal` przerwał operację albo sesja jest zamknięta. |
+| `WORKER_PROTOCOL` | Druga sesja na hoście, drugi host na jednej instancji silnika albo zamknięty host. |
+
+Strona [Błędy](/reference/errors) wymienia wszystkie kody.
+
+## Przekaż sterowanie agentowi
+
+`createAgent` z `@e2e-dev/core/agent` tworzy agenta, który działa w jednej
+sesji. Jego `act`, `assert`, `waitFor` i `extract` działają tak samo jak w
+[teście](/reference/agent). Agent potrzebuje AI SDK, a przykład odczytuje
+typowany wynik za pomocą `zod`: zainstaluj `ai` i `zod` obok silnika.
+
+```ts title="checkout.ts"
+import { launch } from '@e2e-dev/core';
+import { createAgent } from '@e2e-dev/core/agent';
+import { web } from '@e2e-dev/web/engine';
+import { gateway } from 'ai';
+import { z } from 'zod';
+
+await using shop = await launch(web(), { app: { url: 'https://shop.example.com' } });
+await using session = await shop.newSession();
+await session.app.open('/products/A-1001');
+
+const agent = createAgent(session, {
+  model: gateway('anthropic/claude-sonnet-5-5'),
+  cache: { dir: '.shop-bot/cache' },
+});
+
+await agent.act('Add the item to the cart and apply the coupon with the largest discount', {
+  cacheKey: 'cart-best-coupon',
+});
+// A check after the step lets the cache keep its recording.
+await session.screen.getByRole('button', /pay now/i).waitFor();
+
+const order = await agent.extract('the order total', { schema: z.object({ total: z.number() }) });
+if (order.total <= 39_000) {
+  try {
+    await session.screen.getByRole('button', /pay now/i).tap();
+  } catch (error) {
+    // A failed tap may still have reached the server:
+    // check the order list, never retry the payment.
+    console.error('check /my/orders');
+    throw error;
+  }
+} else {
+  console.log(`the total, ${order.total}, is over the limit: the order stays unpaid`);
+}
+```
+
+`createAgent` przyjmuje te same opcje co [wpis `agents`](/reference/config#agents)
+(`model`, `judge`, `maxSteps`, `context`), a do tego `cache`. Jego typ
+`CreateAgentOptions` przyjmuje w `tools` tylko wartości `defineTool`, bo
+program nie uruchamia żadnych usług, a fabryki narzędzi działają tylko w
+konfiguracji. Nie ma domyślnego modelu, więc zawsze go podawaj. `agent.act`
+ma domyślnie limit czasu 120 s (zmienisz go dla pojedynczego wywołania
+opcją `timeout`).
+
+### Odtwarzanie nagranych kroków
+
+Przekaż `cache`, żeby nagrywać udane kroki `agent.act` i odtwarzać je w
+kolejnych uruchomieniach bez żadnego wywołania modelu. Każde wywołanie
+`act` musi wtedy podawać `cacheKey` albo `cache: false`. Kluczem wpisów są
+`cacheKey`, polecenie, parametry, aplikacja i to, ile razy sesja wykonała to
+wywołanie.
+
+Nagrania zapisują się, gdy sesja albo host się zamyka, pod warunkiem że po
+kroku przeszło sprawdzenie takie jak `locator.waitFor()`, `agent.assert()`
+albo `agent.waitFor()`. Nieudany krok agenta odrzuca niepotwierdzone
+nagrania, a błąd w twoim własnym kodzie z locatorami (np. `waitFor`, któremu
+skończył się czas) niczego nie odrzuca. Strona [Cache'owanie](/cache)
+opisuje, jak działają odtwarzanie i samonaprawianie.
+
+| Opcja | Domyślnie | Znaczenie |
+| --- | --- | --- |
+| `dir` | `.e2e/cache` | Katalog cache'u (względem `cwd` przekazanego do `launch`). |
+| `mode` | `read-write` | Ustaw `read-only`, żeby odtwarzać bez zapisywania. |
+| `strict` | `false` | Kończy się błędem przy nieaktualnych albo brakujących nagraniach, zamiast wywoływać model. Brakujące nagranie kończy się błędem od `@e2e-dev/core` 0.27.0; wcześniejsze wersje wykonują krok na żywo. |
+| `store` | - | Własny [`CacheStore`](/cache) zamiast plików lokalnych. |
+
+## Otwieranie hosta w teście
+
+Test może otworzyć drugą sesję dla innego użytkownika albo urządzenia. W
+tym przykładzie z przeglądarką [test przygotowujący](/authentication)
+zapisuje logowanie nadawcy jako `sender`. Odbiorca loguje się na osobnym
+hoście skierowanym na tę samą aplikację. Używaj kont testowych i rozmowy
+zarezerwowanej dla testu.
+
+```ts title="tests/chat.e2e.ts"
+import { randomUUID } from 'node:crypto';
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+test('delivers a message to the recipient', { session: 'sender' }, async ({ app, screen }) => {
+  const message = `Hello ${randomUUID()}`;
+  await using host = await launch(web(), {
+    app: { url: app.baseUrl },
+    secrets: { RECIPIENT_PASSWORD: process.env.RECIPIENT_PASSWORD ?? '' },
+  });
+  const recipient = await host.newSession();
+  await recipient.app.open('/login');
+  await recipient.screen.getByLabel('Email').fill('recipient@example.test');
+  await recipient.screen.getByLabel('Password').fill(host.secret('RECIPIENT_PASSWORD'));
+  await recipient.screen.getByRole('button', 'Sign in').tap();
+  await recipient.screen.getByRole('heading', 'Chat').waitFor();
+  await app.open('/chat');
+
+  await screen.getByLabel('Message').fill(message);
+  await screen.getByRole('button', 'Send').tap();
+
+  await expect(recipient.screen.getByText(message, { exact: true })).toBeVisible();
+});
+```
+
+Jeśli logowanie odbiorcy masz już zapisane przez `saveState()` w sesji
+core, przywróć je za pomocą [`newSession({ state })`](/reference/core#newsession)
+na hoście dla tej samej aplikacji, silnika i platformy. Nazwane sesje
+runnera z `session.save()` przywraca się przez opcję `session` runnera.
+
+Raport testu obejmuje sesję:
+
+| W raporcie | Zachowanie |
+| --- | --- |
+| Kroki | Każdy krok sesji, pod `launch-1`, `launch-2`, w kolejności, w jakiej test otwierał sesje. |
+| Użycie modelu | Liczone razem z użyciem testu. |
+| Zrzuty ekranu | Dołączone do próby testu i do kroku, który je zrobił, obok zrzutów ekranu samego testu (także gdy ustawiono `artifactsDir`). |
+| Wideo | Zachowywane obok wideo testu, gdy test je nagrywa, jako `video/launch-1.webm`. Sesja musi zostać otwarta w teście, a `app.startRecording()` w niej kończy się błędem, dopóki trwa nagrywanie. |
+| Sekrety | Host maskuje sekrety z konfiguracji, a raport maskuje sekrety hosta do końca testu. |
+| Host albo sesja otwarte przez test | Zamykane po zakończeniu testu, jeśli są nadal otwarte. Te otwarte przez fixture workera albo hook `beforeAll` zostają otwarte i nie nagrywają wideo. |
+| Wywołanie, które nadal trwa | Krok, `launch` albo `newSession`, który nadal trwa, gdy test się kończy, oznacza test jako nieudany z kodem `STEP_NOT_AWAITED`: sesja kroku zostaje zamknięta, a otwieranie anulowane. Wywołanie, które się nie powiodło i którego błąd test przechwycił, nie oznacza testu jako nieudanego. |
+
+## Co dalej
+
+<CardGroup cols={2}>
+  <Card title="Referencja @e2e-dev/core" href="/reference/core">
+    Wszystkie opcje `launch`, sesji, zapisanego stanu i `createAgent`.
+  </Card>
+  <Card title="screen" href="/reference/screen">
+    Wszystkie zapytania i akcje dostępne w sesji.
+  </Card>
+  <Card title="Agent" href="/reference/agent">
+    Co przyjmują i zwracają `act`, `assert`, `waitFor` i `extract`.
+  </Card>
+  <Card title="Modele" href="/models">
+    Wybierz i skonfiguruj model, który wywołuje agent.
+  </Card>
+</CardGroup>

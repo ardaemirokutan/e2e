@@ -1,20 +1,20 @@
 ---
 title: Wprowadzenie
-description: Testy z AI open source dla aplikacji webowych i mobilnych. Poświęcaj mniej czasu na testy, a więcej na budowanie.
+description: "e2e to framework open source z AI do testowania aplikacji webowych, iOS i Androida, w którym piszesz testy end-to-end z precyzyjnymi locatorami, z krokami agenta w języku naturalnym albo z jednym i drugim."
 ---
 
 import { VideoCard } from '../snippets/video-card.jsx';
 
 e2e to framework open source do testowania aplikacji webowych i mobilnych.
-Test może korzystać z precyzyjnych [locatorów](/core-concepts#locators)
-i [asercji](/reference/expect#locator-matchers), z [celów](/core-concepts#goals)
-opisanych językiem naturalnym, które realizuje agent, albo z obu podejść
-naraz.
+Pisz precyzyjne [locatory](/core-concepts#locators)
+i [asercje](/reference/expect#locator-matchers) albo opisuj w języku
+naturalnym [cele](/core-concepts#goals), które wykonuje agent AI. Możesz też
+łączyć jedno z drugim w tym samym teście.
 
 <VideoCard
   id="NEawZb6Hssw"
   title="Poznaj e2e w 2 minuty"
-  subtitle="Cele agenta połączone z asercjami na locatorach, jeden test na webie, iOS i Androidzie oraz konfiguracja projektu w minutę."
+  subtitle="Cele agenta połączone z asercjami na locatorach, jeden test w przeglądarce, na iOS i Androidzie oraz konfiguracja projektu w minutę."
 />
 
 ```ts title="tests/checkout.e2e.ts"
@@ -32,29 +32,45 @@ test('a member upgrades to Pro', async ({ app, agent, screen }) => {
 
 ## Dlaczego e2e
 
-- **Mniej czasu na testy.** Zamiast pisać skrypt z selektorami i oczekiwaniem
-  na elementy, opisujesz cel. Gdy zmienia się UI, agent się dostosowuje, więc poprawiasz
-  mniej testów.
-- **Tanie uruchomienia.** e2e nagrywa krok `agent.act`, gdy przejdzie
-  późniejsze sprawdzenie. Kolejne uruchomienie [odtwarza go](/cache) bez
-  wywoływania modelu, a jeśli aplikacja się zmieniła, oddaje sterowanie
-  agentowi. Przy wbudowanym agencie `assert`, `waitFor` i `extract` zawsze
-  wywołują model.
+- **Mniej pracy przy utrzymaniu testów.** Zamiast kruchych łańcuchów selektorów
+  i instrukcji czekania opisujesz cel użytkownika. Gdy UI się zmienia, agent się
+  dostosowuje, więc poprawiasz mniej testów.
+- **Szybkie i tanie ponowne uruchomienia.** Gdy krok `agent.act` przejdzie,
+  a późniejsze sprawdzenie potwierdzi wynik, e2e
+  [zapisuje nagrane akcje w cache'u](/cache). Kolejne przebiegi odtwarzają
+  je bez wywoływania modelu i przekazują sterowanie agentowi tylko wtedy, gdy
+  aplikacja się zmieni.
 
 ## Jak to działa
 
-- **Targety.** Każdy test uruchamia się raz na każdym targecie, na przykład
-  w Chromium albo na symulatorze iPhone'a. [Silnik webowy](/web) steruje
-  przeglądarkami przez Playwright. [Silnik mobilny](/mobile) steruje
-  symulatorami iOS i emulatorami Androida przez agent-device. Możesz też
-  [napisać własny](/writing-an-engine).
-- **Kroki agenta.** `agent.act` realizuje cel. `agent.assert`,
-  `agent.waitFor` i `agent.extract` oceniają ekran. Użyj własnej
+- **Targety.** Napisz test raz i uruchamiaj go w przeglądarkach Chromium,
+  Firefox i WebKit, na symulatorach iOS albo na emulatorach Androida.
+  [Silnik webowy](/web) steruje przeglądarkami przez Playwright,
+  [silnik mobilny](/mobile) steruje urządzeniami przez agent-device, a do
+  tego możesz [podłączyć własny silnik](/writing-an-engine).
+- **Kroki agenta.** `agent.act` realizuje cel, a `agent.assert`,
+  `agent.waitFor` i `agent.extract` sprawdzają ekran. Użyj własnej
   [subskrypcji](/subscriptions), [klucza API albo lokalnego modelu](/models).
-  Testy bez kroków agenta nie potrzebują modelu.
-- **Raporty.** Runner [maskuje zarejestrowane sekrety](/security) w danych
-  wejściowych modelu. Zapisuje kroki, błędy i artefakty w
-  [raporcie](/debugging), który przeczytasz ty albo twój agent kodujący.
+- **Raporty i bezpieczeństwo.** e2e [maskuje zarejestrowane sekrety](/security)
+  w danych wejściowych modelu i zapisuje kroki, zrzuty ekranu i trace'y
+  w [raporcie](/debugging), który przeczytasz ty albo twój agent kodujący.
+
+## Testy blokujące wydanie w CI
+
+Żeby testy mogły blokować wydanie, muszą dawać deterministyczne wyniki przy
+każdym commicie. e2e możesz uruchamiać w CI bez wywoływania modelu:
+
+- **Testy tylko na locatorach.** Pisz testy z locatorami i `expect()` (albo
+  zleć to swojemu [agentowi kodującemu](/coding-agents)). Nie potrzebują
+  modelu ani klucza API.
+- **Zacommitowane nagrania.** [Zacommituj cache odtwarzania](/cache#commit-the-replay-cache),
+  żeby CI odtwarzało nagrane kroki `agent.act` bez wywoływania modelu.
+  Dodaj flagę [`--strict-cache`](/cache#fail-on-a-stale-recording), a `agent.act`
+  nigdy nie wywoła modelu: krok bez nagrania albo z nagraniem niekompletnym
+  lub nieaktualnym kończy się błędem.
+- **Deterministyczne sprawdzenia.** `expect(locator)` działa lokalnie, bez
+  modelu. Przy wbudowanym agencie `agent.assert`, `agent.waitFor`
+  i `agent.extract` zawsze wywołują model.
 
 ## Pierwsze kroki
 

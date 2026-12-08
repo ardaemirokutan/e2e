@@ -1,0 +1,26 @@
+{
+  "tabs": {
+    "Documentation": "문서",
+    "Reference": "레퍼런스",
+    "Examples": "예제"
+  },
+  "groups": {
+    "Get started": "시작하기",
+    "Platforms": "플랫폼",
+    "Frameworks": "프레임워크",
+    "Features": "기능",
+    "Models and agents": "모델과 에이전트",
+    "Run in CI": "CI에서 실행",
+    "Integrations": "통합",
+    "Extend": "확장",
+    "Engines": "엔진",
+    "Guides": "가이드",
+    "Migrate": "마이그레이션",
+    "Test API": "테스트 API",
+    "Project": "프로젝트",
+    "Browsers and devices": "브라우저와 디바이스",
+    "Email": "이메일",
+    "Digital twins": "디지털 트윈",
+    "Ecosystem": "에코시스템"
+  }
+}

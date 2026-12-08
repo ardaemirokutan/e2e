@@ -1,0 +1,308 @@
+---
+title: 지속적 통합
+sidebarTitle: CI 설정
+description: "GitHub Actions, Vercel, GitLab CI/CD, Expo Workflows, Bitrise, Codemagic, Norrix, 또는 Node를 실행하는 어떤 CI 서비스에서든 e2e 테스트를 실행하고, 리포트와 샤딩을 사용합니다."
+"og:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+"twitter:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+keywords: [CI, continuous integration, pipeline, sharding]
+---
+
+e2e는 Node 24.8+ (Node 22에서는 22.22.3+)를 실행하는 어떤 CI 프로바이더에서도
+동작하고, 웹 테스트는 [Bun](/reference/cli#bun) 1.4.3+에서도 동작합니다. 일반적인
+잡은 의존성을 설치하고, 앱이나 디바이스를 시작한 뒤 `e2e run`을 실행하고
+`.e2e/`를 업로드합니다.
+
+## CI 서비스 고르기
+
+<CardGroup cols={2}>
+  <Card title="GitHub Actions" icon="/images/integrations/github-actions.svg" href="/ci/github-actions">
+    웹과 모바일 워크플로. 결과를 풀 리퀘스트 댓글로 올립니다.
+  </Card>
+  <Card title="Vercel Previews" icon="/images/integrations/vercel.svg" href="/ci/vercel-previews">
+    배포마다 테스트하고, 테스트가 통과할 때까지 프로덕션 릴리스를 막습니다.
+  </Card>
+  <Card title="GitLab CI/CD" icon="/images/integrations/gitlab.svg" href="/ci/gitlab">
+    웹과 모바일 잡. 머지 리퀘스트에 결과를 보여 줍니다.
+  </Card>
+  <Card title="Expo Workflows" icon="/images/integrations/expo.svg" href="/ci/eas-workflows">
+    Expo Build로 Expo 앱을 빌드한 뒤, 그 빌드에서 iOS와 Android 테스트를 실행합니다.
+  </Card>
+  <Card title="Bitrise" icon="/images/integrations/bitrise.svg" href="/ci/bitrise">
+    시뮬레이터와 에뮬레이터용 Bitrise 스텝이 있는 iOS와 Android 워크플로.
+  </Card>
+  <Card title="Codemagic" icon="/images/integrations/codemagic.svg" href="/ci/codemagic">
+    Mac mini와 Linux 인스턴스에서 도는 iOS와 Android 워크플로.
+  </Card>
+  <Card title="Norrix" icon="/images/integrations/norrix.png" href="/ci/norrix">
+    Norrix로 NativeScript 앱을 빌드한 뒤, Norrix 시뮬레이터나 에뮬레이터에서 스위트를 실행합니다.
+  </Card>
+</CardGroup>
+
+다른 CI 서비스라면 [GitHub Actions](/ci/github-actions) 워크플로를
+복사하세요. 호스팅 서비스에서 브라우저나 디바이스를 임대하려면
+[통합](/integrations)을 보세요.
+
+## 리포트 업로드
+
+테스트가 실패해도 잡 끝에서 항상 `.e2e/`를 업로드하세요:
+
+| 경로 | 내용 |
+| --- | --- |
+| `report.json` | 실행의 전체 JSON 리포트 |
+| `junit.xml` | JUnit XML (`--reporter list,junit`일 때). 필터된 테스트는 skipped로, 시작 실패도 포함 |
+| `results/` | 트레이스 페이지, 스크린샷, 화면 덤프, 영상 (`--video`일 때) |
+
+CI 프로바이더의 테스트 리포트 뷰를 `.e2e/junit.xml`에 연결하세요. GitLab에서는
+`junit.xml`이 실패 스크린샷을 인라인으로 자동 연결합니다. [`output`](/reference/config#output)
+옵션으로 `.e2e/` 위치를 옮길 수 있습니다.
+
+## 모델 자격 증명
+
+프로바이더가 기대하는 API 키를 전달하세요. 예: `AI_GATEWAY_API_KEY`
+([모델](/models) 참고). 로케이터만 쓰는 스위트는 모델 키가 필요 없습니다.
+
+<Warning>
+API 키가 있는 잡은 테스트 코드, 설정, 의존성에 키를 노출합니다. 신뢰하는
+브랜치에만 시크릿을 주세요. 신뢰하지 않는 풀 리퀘스트 코드는 시크릿과
+쓰기 토큰 없이 실행하세요. [보안](/security)을 보세요.
+</Warning>
+
+키는 CI 시크릿에 저장하고, 프로바이더가 지원하면 사용 한도를 설정하세요.
+GitHub Actions는 fork 풀 리퀘스트에 시크릿을 넘기지 않습니다.
+
+## CI가 바꾸는 것
+
+`CI` 환경 변수가 비어 있지 않고 `0`이나 `false`가 아니면 CI 모드가 켜집니다.
+로컬에서 CI 동작을 보려면 `CI=1 npx e2e run`을 실행하세요.
+
+기본값으로 e2e는 워커 하나, 실패한 테스트 한 번 재시도, 캐시는 읽기만 하고
+쓰지 않습니다. CI는 포커스된 테스트(`.only`)도 거부하고
+`command.reuseExisting`도 무시합니다. 자세한 내용은
+[CI 기본값](/reference/config#ci)을 보세요.
+
+워커와 재시도 기본값을 바꾸려면 플래그를 쓰세요:
+
+<CodeGroup>
+```bash npm
+npx e2e run --workers 4 --retries 0
+```
+
+```bash pnpm
+pnpm exec e2e run --workers 4 --retries 0
+```
+
+```bash bun
+bunx e2e run --workers 4 --retries 0
+```
+</CodeGroup>
+
+CI에서 [텔레메트리](/telemetry#in-ci)를 보내지 않으려면 잡의 `env`에
+`E2E_TELEMETRY_DISABLED: '1'`을 추가하세요.
+
+## 모바일 잡
+
+[호스팅 디바이스 서비스](/mobile#hosted-devices)가 없으면 플랫폼마다
+자체 머신, 빌드, 디바이스가 필요합니다:
+
+| | iOS | Android |
+| --- | --- | --- |
+| 머신 | Xcode와 시뮬레이터 런타임이 있는 macOS | KVM(중첩 가상화)이 있는 Linux |
+| 빌드 | 서명 없는 릴리스 시뮬레이터 `.app` | 릴리스 `.apk` |
+| 디바이스 | 부팅된 시뮬레이터 | 부팅된 에뮬레이터 |
+
+양쪽 플랫폼 모두 릴리스 빌드를 만드세요. React Native나 Expo 디버그 빌드는
+Metro에서 JavaScript를 불러오는데, 이 잡은 Metro를 시작하지 않아서 에러
+화면으로 열립니다. 예제는 저장소에 `ios/`와 `android/`가 있는 React Native
+프로젝트를 씁니다. 둘 다 없는 Expo 프로젝트라면 먼저
+`npx expo prebuild`를 실행하세요.
+
+빌드를 설치한 뒤 스위트를 실행하세요:
+
+<CodeGroup>
+```bash npm
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+npx e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+npx e2e run --target android --reporter list,junit
+```
+
+```bash pnpm
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+pnpm exec e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+pnpm exec e2e run --target android --reporter list,junit
+```
+
+```bash bun
+# iOS
+xcrun simctl install booted path/to/MyApp.app
+bunx e2e run --target ios --reporter list,junit
+
+# Android
+adb install -r path/to/app.apk
+bunx e2e run --target android --reporter list,junit
+```
+</CodeGroup>
+
+이 명령은 `ios`와 `android`라는 두 타깃을 가정합니다. 각각 앱의
+`bundleId`를 가진 `mobile()` 엔진입니다.
+[앱을 가리키기](/mobile#point-at-your-app)를 보세요. 스위트가 빌드를
+설치하게 하려면 `app.appPath`를 설정하고 `device.installApp()`를 호출하세요.
+
+서비스마다 이 규칙이 적용됩니다:
+
+- **플랫폼마다 잡 하나.** Mac에서 `--target ios`를, KVM이 있는 Linux에서
+  `--target android`를 실행하세요. 호스팅 Mac은 Apple Silicon이라 중첩
+  가상화를 못 해서 Android 에뮬레이터가 뜨지 않습니다.
+- **디바이스는 별도 스텝에서 부팅하세요.** 부팅된 디바이스가 없으면 엔진이
+  agent-device에 부팅을 요청하지만, 새 Linux 러너에는 에뮬레이터 이미지가
+  없습니다. 별도 스텝이면 부팅 실패와 테스트 실패도 구분됩니다.
+- **iOS 런타임을 고정하세요.** 이름(`iPhone 17`)으로 고른 시뮬레이터는
+  이미지의 기본 iOS로 돌고, 접근성 트리는 iOS 릴리스마다 달라집니다. 러너
+  이미지 업데이트만으로도 코드 변경 없이 로케이터 어설션이 실패할 수
+  있습니다. 예제는 지정한 런타임에 시뮬레이터를 만들고 UDID로 부팅합니다.
+  `iOS-26-5`를 이미지가 가진 런타임으로 바꾸세요
+  (`xcrun simctl list runtimes`).
+- **`~/.agent-device/apple-runner/derived`를 캐시하세요.** agent-device는
+  시뮬레이터를 처음 구동할 때 여기에 XCUITest 러너를 빌드합니다.
+  `~/.agent-device` 전체를 캐시하지 마세요. 나머지는 마지막 데몬 상태이고,
+  복원된 복사본이 다음 실행을 `Failed to communicate with daemon`으로 막을
+  수 있습니다.
+- **로컬 기록을 리플레이하세요.** 리플레이 캐시 키는 디바이스가 아니라
+  앱을 담으므로, 시뮬레이터에서 기록한 스텝이 CI 시뮬레이터에서도
+  리플레이됩니다. [리플레이 캐시 커밋](/cache#commit-the-replay-cache).
+
+## 풀 리퀘스트 게이트
+
+0이 아닌 종료는 실패한 에이전트 스텝을 포함해 잡을 실패시킵니다. 실패 시
+머지를 막으려면 e2e 잡을 필수 체크로 두세요. 리포트 파일의 실패 테스트
+수만 세면 실행 수준 오류를 놓칩니다. 종료 코드는
+[오류](/reference/errors#exit-codes)를 보세요.
+
+PR 체크를 빠르고 예측 가능하게 유지하려면:
+
+- 각 `agent.act`에 하나의 [목표](/core-concepts#goals)로 가는 스텝을 주고,
+  로케이터 어설션이나 `agent.assert`를 이으세요.
+- [리플레이 캐시 커밋](/cache#commit-the-replay-cache)으로 기록된
+  `agent.act` 스텝이 모델 호출 없이 리플레이되게 하세요. (캐시 미스,
+  에이전트에 넘기기, 에이전트 판정은 여전히 모델을 호출합니다.)
+- 불안정한 테스트를 지켜보세요. e2e는 재시도에서만 통과하는 테스트를
+  불안정한(flaky) 테스트로 표시합니다.
+- 깨진 배포에서 남은 테스트마다 모델 호출을 쓰지 않도록
+  `--max-failures <n>`으로 일찍 중단하세요.
+- `--max-duration <ms>`로 테스트 실행 시간을 제한하세요 (타이머는 앱
+  시작을 제외하고 테스트가 시작된 뒤부터 셉니다).
+
+## 영향받는 테스트만 실행
+
+풀 리퀘스트에서 `--changed-since`를 넘기면 [테스트 필터](/filters)가
+diff에 영향받을 가능성이 낮은 테스트를 건너뛰고, 위험이 큰 파일부터
+실행합니다. 플래그가 없으면(`main` 등) 전체 스위트가 돕니다.
+[디시전 필터 추가](/filters#add-the-decision-filter)를 보세요.
+
+## timings 기록 캐시
+
+워커가 여러 개일 때 `e2e run`은 `<output>/timings.json`(기본
+`.e2e/timings.json`)으로 가장 느린 테스트 파일부터 시작합니다. 새
+체크아웃에서도 이득을 유지하려면 이 파일을 CI 캐시에 저장하고
+복원하세요. 예시는
+[GitHub Actions](/ci/github-actions#cache-the-timings-history)를 보세요.
+
+- 참고용일 뿐입니다. 파일이 없거나 잘못되어도 테스트 결과에는 영향이
+  없습니다.
+- 부분 실행(`--grep`, `--last-failed`)은 전체를 돌리지 않은 파일의
+  timings를 덮어쓰지 않습니다.
+- 캐시 키는 브랜치로 잡고 `main`을 폴백으로 두세요 ([샤딩](#sharding)을
+  쓰면 샤드 인덱스도 넣으세요).
+- CI 기본값은 `workers: 1`입니다. 병렬로 돌리려면 `workers`를 설정하거나
+  `--workers`를 넘기세요.
+
+## 샤딩
+
+`--shard <index/total>`로 스위트를 병렬 CI 잡에 나눕니다. 모든 머신이
+스위트를 결정론적으로 자릅니다. 샤드에 테스트가 0개일 수 있으면(예: 매트릭스가
+스위트보다 넓은 경우) `--pass-with-no-tests`를 추가하세요. 자르기 세부
+사항은 [CLI 레퍼런스](/reference/cli#flags)를 보세요.
+
+GitHub Actions에서는 매트릭스가 샤드마다 잡을 하나 실행합니다:
+
+```yaml
+jobs:
+  e2e:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      # ...
+      - run: npx e2e run --shard ${{ matrix.shard }}/3 --pass-with-no-tests --output .e2e/shard-${{ matrix.shard }}
+```
+
+업로드하기 전에 샤드의 실패를 다시 돌리려면 그 샤드의 원래 `--output`으로
+`e2e run --last-failed`를 실행하세요. `--shard`는 빼서, 그 샤드에서 이미
+고른 실패만 재실행하게 하세요.
+
+매트릭스용 리포트 하나를 내려면 마지막 잡을 쓰세요:
+
+1. 각 샤드의 출력 디렉터리를 `if: always()`로 업로드하세요. `report.json`,
+   있으면 `report-with-reruns.json`, 그리고 `results/`를 포함하세요.
+2. 머지 잡에 `needs: e2e`와 `if: always()`를 주세요. 같은 리비전을
+   체크아웃하고, 프로젝트를 설치한 뒤, 이 워크플로 실행과 시도의
+   아티팩트를 `.e2e/shard-1`, `.e2e/shard-2`, `.e2e/shard-3`처럼 별도
+   디렉터리로 받으세요.
+3. 그 디렉터리에 [`e2e merge-reports`](/reference/cli#e2e-merge-reports)를
+   실행하세요. 비어 있는 샤드까지 모든 샤드가 있어야 합니다. 트레이스
+   링크가 유지되도록 머지된 디렉터리 전체를 `if: always()`로
+   업로드하세요.
+
+<CodeGroup>
+```bash npm
+npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash pnpm
+pnpm exec e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash bun
+bunx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+</CodeGroup>
+
+`github()` 같은 PR 퍼블리셔는 머지 잡에서만 설정하세요. 예를 들어 거기서
+별도 `--config`를 넘깁니다. 그 잡에 퍼블리셔 권한을 주세요. 머지 설정을
+하위 디렉터리에 두면, 리포트를 그 디렉터리 밖으로 두도록 절대
+`--output` 경로를 넘기세요. 전체 매트릭스 실패를 다시 돌리려면 머지된
+디렉터리를 받고, 그 경로로 `--last-failed --output`을 run 명령에
+넘기세요.
+
+## 실패 재실행
+
+`--last-failed`는 이전 실행에서 실패한 테스트만 다시 돌립니다
+(`.e2e/report.json`에서 읽음). 같은 CI 스텝에서 이어서 쓸 수 있습니다:
+
+```yaml
+      - run: npx e2e run || npx e2e run --last-failed
+```
+
+재실행은 원래 아티팩트를 유지하고, 자체 결과는 `rerun-<n>/` 아래에 저장하며,
+`report.json` 옆에 합친 `report-with-reruns.json`을 씁니다. 재시도를 별도
+CI 잡에서 돌리면 이전 잡의 `report.json`을 받으세요 (전체 이력이 필요하면
+`report-with-reruns.json`과 `results/`도).
+
+## 다음
+
+<CardGroup cols={2}>
+  <Card title="풀 리퀘스트 댓글" icon="code-pull-request" href="/github">
+    실행마다 댓글 하나. 재실행 시 그 자리에서 수정됩니다.
+  </Card>
+  <Card title="CLI 레퍼런스" icon="terminal" href="/reference/cli">
+    플래그, 리포터, 모든 종료 코드.
+  </Card>
+</CardGroup>

@@ -1,16 +1,16 @@
 ---
 title: Ciągła integracja
 sidebarTitle: Konfiguracja CI
-description: Uruchamiaj e2e w GitHub Actions, deploymentach na Vercelu, GitLab CI/CD, Expo Workflows, Bitrise, Codemagic, Norrix lub dowolnej usłudze CI, która uruchamia Node.
+description: "Uruchamiaj testy e2e w CI z raportami i shardingiem: w GitHub Actions, na Vercelu, w GitLab CI/CD, Expo Workflows, Bitrise, Codemagic, Norrix lub w dowolnej usłudze CI, która uruchamia Node."
 "og:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
 "twitter:image": "https://e2e.com/docs/images/og/ci.png?v=01be716140"
+keywords: [CI, continuous integration, pipeline, sharding]
 ---
 
-e2e działa w każdej usłudze CI, która potrafi uruchomić Node 24.8 lub
-nowszy (w linii Node 22: 22.22.3 lub nowszy) albo, w przypadku testów
-webowych, [Bun](/reference/cli#bun) 1.4.3 lub nowszy. Każdy job instaluje
-zależności, uruchamia aplikację lub urządzenie, wykonuje testy i przesyła
-`.e2e/`.
+e2e działa w każdej usłudze CI, która uruchamia Node 24.8+ (22.22.3+ w linii
+Node 22) albo, w przypadku testów webowych, [Bun](/reference/cli#bun) 1.4.3+.
+Typowy job instaluje zależności, uruchamia aplikację lub urządzenie, wykonuje
+`e2e run` i przesyła `.e2e/`.
 
 ## Wybierz usługę CI
 
@@ -39,54 +39,51 @@ zależności, uruchamia aplikację lub urządzenie, wykonuje testy i przesyła
 </CardGroup>
 
 W innej usłudze CI skopiuj workflow z [GitHub Actions](/ci/github-actions).
-Jeśli chcesz korzystać z przeglądarek lub urządzeń z usługi w chmurze,
-zobacz [Przeglądarki i urządzenia w chmurze](/integrations).
+Jeśli chcesz rezerwować przeglądarki lub urządzenia w usłudze w chmurze,
+zobacz [Integracje](/integrations).
 
 ## Prześlij raporty
 
-Na końcu każdego joba prześlij `.e2e/`, także gdy test nie przejdzie.
-Katalog zawiera:
+Zawsze przesyłaj `.e2e/` na końcu joba, nawet gdy testy nie przejdą:
 
 | Ścieżka | Zawartość |
 | --- | --- |
-| `report.json` | Raport z każdego uruchomienia, które dotarło do testów |
-| `junit.xml` | Z reporterem `junit` (`--reporter list,junit`): wyniki, testy pominięte przez [filtr testów](/filters) (oznaczone jako skipped) i błędy startu, np. `APP_UNREACHABLE` w zestawie `run` |
-| `results/` | Strony trace'a, zrzuty ekranu i zrzuty drzewa semantycznego ekranu z każdego testu. Z `--video` także wideo dla każdego targetu, którego silnik potrafi nagrywać |
+| `report.json` | Pełny raport JSON z przebiegu |
+| `junit.xml` | JUnit XML (z `--reporter list,junit`), w tym odfiltrowane testy oznaczone jako skipped i błędy startu |
+| `results/` | Strony trace'a, zrzuty ekranu, zrzuty drzewa semantycznego ekranu i nagrania wideo (z `--video`) |
 
-W integracji raportów testowych swojej usługi CI wskaż plik
-`.e2e/junit.xml`. W GitLabie `junit.xml` zawiera też link do zrzutu ekranu
-przy każdym błędzie, więc zrzut widać w raporcie testów.
-Opcja [`output`](/reference/config#output) zmienia lokalizację `.e2e/`.
+W widoku raportów testowych swojej usługi CI wskaż plik `.e2e/junit.xml`.
+W GitLabie `junit.xml` automatycznie linkuje zrzuty ekranu z błędów
+bezpośrednio w raporcie. Lokalizację `.e2e/` zmienisz opcją
+[`output`](/reference/config#output).
 
 ## Dane uwierzytelniające modelu
 
-Przekaż jobowi dane uwierzytelniające, których wymaga twój dostawca, np.
-`AI_GATEWAY_API_KEY` (zobacz [Modele](/models)). Testy, które nigdy nie
-używają `agent`, ich nie potrzebują.
+Przekaż klucz API, którego oczekuje twój dostawca, np. `AI_GATEWAY_API_KEY`
+(zobacz [Modele](/models)). Zestawy testów, które używają tylko locatorów,
+nie potrzebują żadnego klucza do modelu.
 
 <Warning>
-Każdy job, który ma klucz, przekazuje go uruchamianemu kodowi: testom,
-konfiguracji i zależnościom. Udostępniaj klucz tylko buildom z gałęzi,
-którym ufasz. Kod z niezaufanych pull requestów uruchamiaj bez sekretów i
-bez tokenów z prawem zapisu. Zobacz [Bezpieczeństwo](/security).
+Każdy job z kluczem API udostępnia go kodowi twoich testów, konfiguracji i
+zależnościom. Przekazuj sekrety tylko branchom, którym ufasz. Kod z
+niezaufanych pull requestów uruchamiaj bez sekretów i bez tokenów z prawem
+zapisu. Zobacz [Bezpieczeństwo](/security).
 </Warning>
 
-Trzymaj klucze w sekretach CI i ustaw limity wydatków tam, gdzie się da.
-GitHub nie przekazuje sekretów do pull requestów z forków.
+Trzymaj klucze w sekretach CI i ustaw limity wydatków, jeśli twój dostawca je
+obsługuje. GitHub Actions sam z siebie nie przekazuje sekretów do pull
+requestów z forków.
 
 ## Co zmienia się w CI
 
-Tryb CI jest włączony, gdy `CI` ma wartość inną niż pusty ciąg znaków, `0`
-lub `false`. Aby lokalnie uzyskać te same ustawienia domyślne, uruchom
-`CI=1 npx e2e run`:
+Tryb CI włącza się, gdy zmienna środowiskowa `CI` ma dowolną wartość inną
+niż pusta, `0` lub `false`. Aby lokalnie sprawdzić zachowanie w CI, uruchom
+`CI=1 npx e2e run`.
 
-| Ustawienie | Lokalnie | CI |
-| --- | --- | --- |
-| `retries` | `0` | `1` |
-| `workers` | połowa twoich rdzeni | `1` |
-| `cache`, gdy nie jest ustawione | `read-write` | `read-only` |
-| `.only` | dozwolone | odrzucane z błędem `ONLY_IN_CI` |
-| `command.reuseExisting` | respektowane | ignorowane, z komunikatem |
+Domyślnie e2e używa wtedy jednego workera, raz ponawia nieudane testy i
+odczytuje cache bez zapisywania. CI odrzuca też testy oznaczone `.only` i
+ignoruje `command.reuseExisting`. Szczegóły znajdziesz w
+[domyślnych ustawieniach CI](/reference/config#ci).
 
 Domyślną liczbę workerów i ponownych prób zmienisz flagami:
 
@@ -182,7 +179,7 @@ Te zasady obowiązują w każdej usłudze:
 - **Cache'uj `~/.agent-device/apple-runner/derived`.** agent-device buduje
   tam swój runner XCUITest, gdy pierwszy raz steruje symulatorem. Nie
   cache'uj całego `~/.agent-device`. Reszta to stan ostatniego daemona, a
-  przywrócona kopia może zatrzymać kolejne uruchomienie błędem
+  przywrócona kopia może zatrzymać kolejny przebieg błędem
   `Failed to communicate with daemon`.
 - **Odtwarzaj lokalne nagrania.** Klucz cache'u odtwarzania obejmuje
   aplikację, a nie urządzenie, więc krok nagrany na twoim symulatorze
@@ -191,78 +188,58 @@ Te zasady obowiązują w każdej usłudze:
 
 ## Blokuj pull requesty
 
-Każdy niezerowy kod wyjścia oznacza nieudany job, także gdy zawiedzie krok
-agenta. Aby blokować merge po nieudanym uruchomieniu, ustaw job e2e jako
-wymagany check. [Debugowanie uruchomienia](/debugging#read-the-failure)
-opisuje każdy kod wyjścia i podpowiada, czy ponowne uruchomienie joba coś
-da.
+Każdy niezerowy kod wyjścia oznacza nieudany job, także gdy zawiodą kroki
+agenta. Aby blokować merge po błędach, ustaw job e2e jako wymagany check. Nie
+polegaj wyłącznie na liczeniu nieudanych testów w pliku raportu, bo w ten
+sposób przeoczysz błędy całego przebiegu. Kody wyjścia znajdziesz w
+[dokumentacji błędów](/reference/errors#exit-codes).
 
-Aby checki były przewidywalne:
+Aby checki w pull requestach były szybkie i przewidywalne:
 
-- Daj każdemu `agent.act` jeden [atomowy cel](/core-concepts#goals). Potem
-  sprawdź jego wynik asercją locatora lub `agent.assert`.
-- [Zacommituj cache odtwarzania](/cache#commit-the-replay-cache). Odtworzone
-  `agent.act` nie wywołuje modelu. Przy wbudowanym agencie model jest
-  wywoływany przy cache missie, gdy agent przejmuje odtwarzanie (hand-off),
-  i przy każdej ocenie agenta (`agent.assert`, `agent.waitFor`,
-  `agent.extract`).
-- Pilnuj niestabilnych testów. Test, który przechodzi dopiero
-  przy ponownej próbie w CI, raport oznacza jako flaky.
-- Dodaj `--max-failures <n>`, aby zatrzymać uruchomienie po tylu nieudanych
-  testach. Dzięki temu zepsuty deploy nie zużyje wywołania modelu na każdy
-  pozostały krok. Job kończy się kodem 1.
-- Dodaj `--max-duration <ms>`, aby ograniczyć czas wykonywania testów. Czas
-  liczy się od startu testów, a nie od uruchamiania aplikacji. Job kończy
-  się kodem 1.
+- Przekazuj do każdego `agent.act` kroki prowadzące do jednego
+  [celu](/core-concepts#goals), a po nim dodaj asercję locatora lub
+  `agent.assert`.
+- [Zacommituj cache odtwarzania](/cache#commit-the-replay-cache), aby nagrane
+  kroki `agent.act` były odtwarzane bez żadnego wywołania modelu. (Cache miss,
+  przekazanie sterowania agentowi i oceny agenta nadal wywołują model.)
+- Pilnuj niestabilnych testów: e2e oznacza jako flaky każdy test, który
+  przechodzi dopiero przy ponownej próbie.
+- Użyj `--max-failures <n>`, aby przy zepsutym deployu wcześnie przerwać
+  przebieg, zamiast zużywać wywołania modelu na każdy pozostały test.
+- Użyj `--max-duration <ms>`, aby ograniczyć czas wykonywania testów (licznik
+  rusza dopiero ze startem testów, więc nie obejmuje uruchamiania aplikacji).
 
 ## Uruchamiaj tylko testy, których dotyczy zmiana
 
-W pull requeście przekaż `--changed-since`, aby [filtr testów](/filters)
-mógł pominąć testy, na które zmiana raczej nie wpływa. Jeśli filtr ocenia
-testy, jak robi to filtr decyzyjny, każdy target zaczyna od plików z
-testami, które najprawdopodobniej nie przejdą. Bez tej flagi, np. na
-`main`, uruchamia się cały zestaw testów. Zobacz
+W pull requestach przekaż `--changed-since`, aby [filtr testów](/filters)
+pominął testy, na które zmiana raczej nie wpływa, i najpierw uruchomił
+najbardziej ryzykowne pliki. Bez tej flagi (np. na `main`) uruchamia się cały
+zestaw testów. Zobacz
 [Dodaj filtr decyzyjny](/filters#add-the-decision-filter).
-
-Przy jednym workerze, domyślnym w CI, kolejność plików zależy tylko od
-przedziału prawdopodobieństwa, do którego należą, a przy remisie decyduje
-kolejność zbierania testów. e2e czyta
-[historię czasów wykonania](#cache-the-timings-history) tylko przy więcej
-niż jednym workerze. Zobacz
-[Najpierw najbardziej prawdopodobne](/filters#start-the-likeliest-first).
 
 ## Cache'uj historię czasów wykonania
 
-Przy więcej niż jednym workerze `e2e run` zaczyna od plików, dla których
-nie ma jeszcze zmierzonego czasu, a potem uruchamia pliki od najdłuższego,
-według `<output>/timings.json` (domyślnie `.e2e/timings.json`). To plik o
-rozmiarze kilku KB, który uruchomienie aktualizuje, jeśli wykonało w
-całości co najmniej jeden plik testów. Świeży checkout w CI go nie ma, więc
-przywróć go z cache'u CI przed uruchomieniem i zapisz po nim. Gotowy krok
-znajdziesz w przewodniku
+Przy wielu workerach `e2e run` korzysta z `<output>/timings.json`
+(domyślnie `.e2e/timings.json`), aby zaczynać od najwolniejszych plików
+testów. Zapisuj i przywracaj ten plik w cache'u CI, aby świeże kopie repozytorium
+zachowały to przyspieszenie. Przykład znajdziesz w przewodniku
 [GitHub Actions](/ci/github-actions#cache-the-timings-history).
 
-- Plik jest tylko wskazówką. Brakujący, uszkodzony lub nieprawidłowy plik
-  oznacza brak historii, a uruchomienie korzysta wtedy z poprzedniego
-  `report.json`. Przywrócony plik może zmienić kolejność plików, ale nigdy
-  wynik.
-- Uruchomienie mierzy czas pliku tylko wtedy, gdy wykonało go w całości.
-  Uruchomienie z `--grep` lub `--last-failed` zostawia bez zmian wpis pliku,
-  który wykonało tylko częściowo.
-- CI domyślnie używa jednego workera. Aby skorzystać z historii, ustaw
-  [`workers`](/reference/config#workers) lub przekaż `--workers`.
-- Ustaw klucz cache'u według gałęzi, z `main` jako fallbackiem, aby nowy
-  pull request startował z historią z `main`. Przy
-  [shardingu](#sharding) dodaj do klucza indeks sharda.
-- `--timings <file>` odczytuje i zapisuje historię pod inną ścieżką.
+- Plik jest tylko wskazówką: brakujący lub nieprawidłowy plik nigdy nie
+  wpływa na wyniki testów.
+- Częściowe przebiegi (`--grep`, `--last-failed`) nie nadpisują czasów
+  plików, których nie wykonały w całości.
+- Ustaw klucz cache'u według brancha, z `main` jako fallbackiem (i dodaj do
+  niego indeks sharda, jeśli używasz [shardingu](#sharding)).
+- Pamiętaj, że CI domyślnie używa `workers: 1`. Aby uruchamiać testy
+  równolegle, ustaw `workers` lub przekaż `--workers`.
 
 ## Sharding
 
-`--shard <index/total>` uruchamia jedną część zestawu testów. Każdy job
-uruchamia to samo polecenie z własnym indeksem, a każda maszyna dzieli
-zestaw testów w ten sam sposób. Shard bez testów kończy się błędem
-`NO_TESTS`. Jeśli macierz może mieć więcej shardów niż testów, dodaj
-`--pass-with-no-tests`. Zasady podziału znajdziesz w
+Przekaż `--shard <index/total>`, aby podzielić zestaw testów między
+równoległe joby CI. Każda maszyna dzieli zestaw testów deterministycznie.
+Jeśli shard może nie dostać żadnego testu (np. gdy macierz jest szersza niż
+zestaw testów), dodaj `--pass-with-no-tests`. Szczegóły podziału znajdziesz w
 [dokumentacji CLI](/reference/cli#flags).
 
 W GitHub Actions macierz uruchamia osobny job dla każdego sharda:
@@ -276,35 +253,69 @@ jobs:
         shard: [1, 2, 3]
     steps:
       # ...
-      - run: npx e2e run --shard ${{ matrix.shard }}/3 --reporter list,junit
+      - run: npx e2e run --shard ${{ matrix.shard }}/3 --pass-with-no-tests --output .e2e/shard-${{ matrix.shard }}
 ```
 
-Prześlij `report.json` i `junit.xml` każdego sharda pod nazwą zawierającą
-indeks sharda. e2e nie potrafi jeszcze scalać raportów z shardów.
+Aby przed przesłaniem wyników ponownie uruchomić nieudane testy sharda,
+uruchom `e2e run --last-failed` z oryginalnym `--output` tego sharda. Pomiń
+`--shard`, aby ponowne uruchomienie objęło nieudane testy już wybrane z tego
+sharda.
+
+Użyj końcowego joba, aby opublikować jeden raport dla całej macierzy:
+
+1. Prześlij katalog wyjściowy każdego sharda z `if: always()`. Dołącz
+   `report.json`, `report-with-reruns.json`, jeśli istnieje, oraz `results/`.
+2. W jobie scalającym ustaw `needs: e2e` i `if: always()`. Zrób checkout tej
+   samej rewizji, zainstaluj projekt i pobierz artefakty z bieżącego
+   przebiegu workflowu i bieżącej próby do osobnych katalogów, np.
+   `.e2e/shard-1`, `.e2e/shard-2` i `.e2e/shard-3`.
+3. Uruchom [`e2e merge-reports`](/reference/cli#e2e-merge-reports) na tych
+   katalogach. Muszą być obecne wszystkie shardy, także puste. Prześlij cały
+   scalony katalog z `if: always()`, aby linki do trace'ów działały.
+
+<CodeGroup>
+```bash npm
+npx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash pnpm
+pnpm exec e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+
+```bash bun
+bunx e2e merge-reports .e2e/shard-* --output .e2e/merged --reporter junit,markdown
+```
+</CodeGroup>
+
+Publishery wyników w pull requestach, takie jak `github()`, konfiguruj tylko w
+jobie scalającym, np. przekazując tam osobny `--config`. Nadaj temu jobowi
+uprawnienia, których wymaga publisher. Jeśli trzymasz konfigurację scalania w
+podkatalogu, przekaż bezwzględną ścieżkę w `--output`, aby raport trafił poza
+ten katalog. Aby ponownie uruchomić nieudane testy z całej macierzy, pobierz
+scalony katalog i dodaj do polecenia uruchamiającego testy
+`--last-failed --output` ze ścieżką do tego katalogu.
 
 ## Ponowne uruchamianie nieudanych testów
 
-`--last-failed` uruchamia tylko testy, które nie przeszły w poprzednim
-uruchomieniu. Listę bierze z `report.json` w katalogu wyjściowym. Użyj tej
-flagi w tym samym kroku co pierwsze uruchomienie:
+`--last-failed` uruchamia ponownie tylko testy, które nie przeszły w
+poprzednim przebiegu (listę bierze z `.e2e/report.json`). Możesz dołączyć
+ponowne uruchomienie w tym samym kroku CI:
 
 ```yaml
       - run: npx e2e run || npx e2e run --last-failed
 ```
 
-Ponowne uruchomienie zachowuje artefakty pierwszego i zapisuje własne w
-`rerun-<n>/` w katalogu każdego testu, więc jeden upload obejmuje
-artefakty z obu. [Dokumentacja CLI](/reference/cli#flags) wyjaśnia, kiedy
-test uznaje się za nieprzechodzący.
-
-Osobny job nie ma raportu na swoim runnerze. Najpierw pobierz raport do
-katalogu wyjściowego albo uruchom ponownie nieudany job.
+Ponowne uruchomienie zachowuje oryginalne artefakty, zapisuje własne w
+`rerun-<n>/` i tworzy obok `report.json` łączny raport
+`report-with-reruns.json`. Jeśli ponawiasz testy w osobnym jobie CI, pobierz
+`report.json` z poprzedniego joba (oraz `report-with-reruns.json` i
+`results/`, jeśli chcesz mieć pełną historię).
 
 ## Co dalej
 
 <CardGroup cols={2}>
   <Card title="Komentarze w pull requestach" icon="code-pull-request" href="/github">
-    Jeden komentarz na uruchomienie, edytowany przy ponownym uruchomieniu.
+    Jeden komentarz na przebieg, edytowany przy ponownym uruchomieniu.
   </Card>
   <Card title="Referencja CLI" icon="terminal" href="/reference/cli">
     Flagi, reportery i każdy kod wyjścia.
