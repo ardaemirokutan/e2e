@@ -600,6 +600,22 @@ const MENU_SCAN: Duration = Duration::from_millis(1000);
 /// What the scan leaves of a press's budget for the window and focus checks and the key itself.
 const SEND_RESERVE: Duration = Duration::from_millis(500);
 
+/// How long each read that confirms a refusal may take: a few, after the scan, within `SEND_RESERVE`.
+const RECHECK_SECONDS: f32 = 0.1;
+
+/// Whether a shortcut whose menu `item` the scan read as disabled is still refused, read again just before the refusal:
+/// the app may have come to the front, or enabled the item, while the scan read the rest of the menu bar. Only an app
+/// that reads as in the background, with the item read as disabled, is refused; a read that fails sends the key.
+fn still_refused(pid: i32, item: &Element) -> bool {
+    let read = |element: &Element, name: &str| {
+        element.set_timeout(RECHECK_SECONDS);
+        let value = element.attribute(name).ok().and_then(|value| value.boolean());
+        element.set_timeout(0.0);
+        value
+    };
+    read(&Element::application(pid), "AXFrontmost") == Some(false) && read(item, "AXEnabled") == Some(false)
+}
+
 /// When the menu scan of a press that started at `now` ends: after `MENU_SCAN`, and `SEND_RESERVE` before the press's
 /// `deadline`, so a scan that uses all its time still leaves the key time to go out. With less than that left, the scan
 /// reads nothing and the key is sent.
@@ -619,8 +635,7 @@ fn background_shortcut(pid: i32, combo: &input::Combo, deadline: Instant) -> Out
     let Some(item) = menus::find(pid, character, modifiers, menu_scan_end(Instant::now(), deadline)).filter(|item| !item.enabled) else {
         return Ok(());
     };
-    // The app may have come to the front while the scan ran, enabling the item: the key is sent unless it is still behind.
-    if !matches!(frontmost(pid), Ok(false)) {
+    if !still_refused(pid, &item.element) {
         return Ok(());
     }
     Err(Failure::refused(

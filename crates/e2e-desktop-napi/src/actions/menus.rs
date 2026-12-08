@@ -15,11 +15,12 @@ const DEPTH: usize = 3;
 const MENUS: usize = 32;
 const ITEMS: usize = 200;
 
-/// A menu item found for a shortcut: its titles from the menu bar down, and whether it is enabled.
-#[derive(Debug, PartialEq)]
+/// A menu item found for a shortcut: its titles from the menu bar down, whether it was enabled when read, and its
+/// element, to read that again.
 pub(super) struct MenuItem {
     pub path: Vec<String>,
     pub enabled: bool,
+    pub element: Element,
 }
 
 /// One item's key equivalent as accessibility reads it: its character and modifier bits.
@@ -131,7 +132,8 @@ impl Search {
             };
             path.push(title);
             if matches(&equivalent, self.character, self.modifiers) {
-                let found = MenuItem { path: path.clone(), enabled: values[3].as_ref().and_then(Value::boolean) != Some(false) };
+                let enabled = values[3].as_ref().and_then(Value::boolean) != Some(false);
+                let found = MenuItem { path: path.clone(), enabled, element: item.clone() };
                 if found.enabled {
                     return Walk::Enabled(found);
                 }
