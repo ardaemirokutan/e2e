@@ -142,6 +142,10 @@ rodando, então `app.open()` falha e nomeia essa cópia: encerre-a primeiro.
 Todo teste termina com o app encerrado. No macOS, nenhuma janela que o app
 salvou no último encerramento volta.
 
+No macOS, uma sessão de `e2e mcp` pode trabalhar, em vez disso, na cópia que você já
+tem aberta, com [`desktop({ attach: true })`](/reference/desktop#attach). Fechar a
+sessão deixa essa cópia aberta. Execuções de testes recusam a opção.
+
 ```ts title="tests/sign-in.e2e.ts"
 import { test } from '@e2e-dev/desktop';
 import { credentials, expect } from 'e2e';
@@ -170,37 +174,41 @@ como os elementos são mapeados para papéis.
 
 ## A fixture desktop
 
-`desktop` é o que um teste pede ao próprio desktop: listar janelas e alternar
-entre elas com `windows()`, `waitForWindow()` e `window()`, enviar teclas com
-`keyboard.press()` e `keyboard.type()` e finalizar o app com `closeApp()`. A
-[referência da engine desktop](/reference/desktop#the-desktop-fixture) lista
+`desktop` é o que um teste pede ao próprio desktop: enviar teclas com
+`keyboard.press()` e `keyboard.type()` e finalizar o app com `closeApp()`.
+Os métodos de janela dessa fixture estão obsoletos: as janelas são telas do
+[`context`](/reference/context).
+A [referência da engine desktop](/reference/desktop#the-desktop-fixture) lista
 cada membro com seus parâmetros, padrões e erros.
 
 ## Trabalhe com várias janelas
 
-`screen` lê a janela ativa. Até que um teste escolha uma, essa é a janela em
-foco do app, então um diálogo que recebe o foco é lido sem um passo próprio.
-`desktop.waitForWindow()` roda o passo que abre uma janela e torna essa janela
-ativa. Depois ela continua ativa, seja qual for a janela em foco, até fechar.
-Depois disso, `screen` volta a ler a janela em foco.
+Disponível a partir do `e2e` 0.27.0 com o `@e2e-dev/desktop` 0.2.0: releases
+anteriores leem a janela ativa por meio de `screen`.
+
+Cada janela é uma tela do [`context`](/reference/context) do teste.
+`screen` é a primeira janela do app durante o teste inteiro, com as sheets e
+os menus abertos dela. `context.waitForScreen()` roda o passo que abre outra
+janela e a retorna como uma tela própria:
 
 ```ts
-const settings = await desktop.waitForWindow(() =>
+const settings = await context.waitForScreen(() =>
   screen.getByRole('button', 'Settings…').tap(),
 );
-await expect(screen.getByRole('checkbox', 'Launch at login')).toBeVisible();
-
-const main = await desktop.window({ title: 'My App' });
-await main.activate();
+await expect(settings.getByRole('checkbox', 'Launch at login')).toBeVisible();
 await settings.close();
 ```
 
-Uma janela tem `title()`, `isActive()`, `isClosed()`, `activate()` e
-`close()`. Cada um consulta o sistema operacional, então use `await` em todos. `title`
-aceita uma string exata ou um `RegExp`. Use `desktop.window()` para uma janela
-que o app abre sozinho. Veja
-[Janelas e a janela ativa](/reference/desktop#windows-and-the-active-window)
-para saber qual janela `screen` lê quando um teste não escolheu nenhuma.
+Uma tela tem tudo o que `screen` tem, e também `title()`, `isClosed()`,
+`activate()` e `close()`. Leituras e toques chegam a ela onde quer que esteja.
+`settings.keyboard` traz a janela para a frente antes, já que o sistema
+operacional envia as teclas para a janela da frente. Para uma janela que já
+está aberta, como um diálogo que o app mostrou sozinho, escolha a janela em
+`context.screens({ title })`.
+
+Já a fixture `desktop` e o agente agem sobre uma única janela ativa: a que um
+teste tornou ativa com `activate()`, ou então a janela em foco do app. Veja
+[Janelas e a janela ativa](/reference/desktop#windows-and-the-active-window).
 
 ## O que muda em relação à web
 
@@ -210,8 +218,8 @@ para saber qual janela `screen` lê quando um teste não escolheu nenhuma.
 | Entrada física | `doubleTap`, `hover` e toques por coordenadas exigem `desktop({ physicalInput: true })`, que traz o app para a frente e usa o ponteiro e o teclado reais. Veja [Entrada física](/reference/desktop#physical-input) |
 | Teclas | `press` e a digitação chegam só ao controle em foco na key window do app. Atalhos que encerram, bloqueiam ou fazem logout, como `ControlOrMeta+q` no macOS e `Alt+F4` no Windows, são bloqueados: em vez disso, `desktop.closeApp()` finaliza o app. `ControlOrMeta` é Command no macOS e Control no Windows, e alguns atalhos precisam de `physicalInput`. Veja [Teclas](/reference/desktop#keys) |
 | Seleção | `selectOption` encontra a opção pelo rótulo, não pelo índice. Para combo boxes editáveis, use `fill()` em vez disso. Veja [Seleção](/reference/desktop#select) |
-| Janelas | `screen` lê a [janela ativa](#work-with-several-windows), com as sheets e os menus abertos dessa janela. Janelas minimizadas e linhas roladas para fora da lista são lidas como ocultas, então `getByRole` as ignora. Veja [Visibilidade](/reference/desktop#visibility) |
-| Leitura | Se a tela estiver bloqueada ou se a janela for profunda ou grande demais para ser lida inteira, os localizadores continuam tentando até o tempo limite em vez de retornar falsos negativos. Veja [Ler uma janela](/reference/desktop#reading-a-window) |
+| Janelas | `screen` lê a [primeira janela](#work-with-several-windows) do app, com as sheets e os menus abertos dessa janela. Janelas minimizadas e linhas roladas para fora da lista são lidas como ocultas, então `getByRole` as ignora. Veja [Visibilidade](/reference/desktop#visibility) |
+| Leitura | Uma leitura que encontra a tela bloqueada falha na hora. Se a janela for profunda ou grande demais para ser lida inteira, os localizadores continuam tentando até o tempo limite em vez de retornar falsos negativos. Veja [Ler uma janela](/reference/desktop#reading-a-window) |
 | Barra de menus | A barra de menus do app ainda não é legível; acione os itens de menu com um atalho de teclado (`press`). |
 | Conteúdo web | Janelas de navegador, apps Electron e web views não são suportados. Use `@e2e-dev/web` para apps web e [`@e2e-dev/electron`](/electron) para apps Electron. |
 | Workers | Limitado a um worker por alvo desktop. Se você rodar dois alvos desktop com `physicalInput: true`, defina `workers: 1` para que eles não disputem o cursor e o teclado. |

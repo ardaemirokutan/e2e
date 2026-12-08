@@ -4,8 +4,8 @@ description: "Referência da API de @e2e-dev/electron, a engine experimental par
 ---
 
 `@e2e-dev/electron` é a engine para apps Electron. Ela inicia o app, lê a
-árvore de acessibilidade de cada janela e controla o app com entrada
-confiável. Ela fornece a fixture `electron`.
+página de cada janela do jeito que a engine web lê uma, e controla o
+app com entrada confiável. Ela fornece a fixture `electron`.
 `agent`, `app`, `screen` e `expect` funcionam como em qualquer outro lugar;
 esta página trata do que é específico de um alvo Electron.
 
@@ -26,18 +26,19 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Importe `test` do pacote para ter `electron` tipado:
+Importe `test` do pacote para ter `electron`, `context` e `screen`
+tipados:
 
 ```ts title="tests/settings.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/electron';
 
-test('opens settings in its own window', async ({ app, electron, screen }) => {
+test('opens settings in its own window', async ({ app, context, screen }) => {
   await app.open();
-  const settings = await electron.waitForWindow(() =>
+  const settings = await context.waitForScreen(() =>
     screen.getByRole('button', 'Open settings').tap(),
   );
-  await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
+  await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
   await settings.close();
 });
 ```
@@ -185,11 +186,11 @@ export default {
   Chromium, como `--lang=en-US`.
 - `app.open()` inicia o app e espera uma janela carregar. Qualquer janela
   conta, então uma tela de abertura pode fechar primeiro. Depois, `screen` lê
-  a janela que carregou.
+  a janela que carregou e continua nessa janela durante todo o teste.
 - Todo teste começa com um diretório de dados do usuário próprio e vazio, e
   termina com o app encerrado. `app.restart()` reinicia o app com os mesmos
   dados, e `app.clearState()` reinicia o app sem dados.
-- `app.back()` vai para a entrada anterior do histórico da janela ativa e
+- `app.back()` vai para a entrada anterior do histórico da primeira janela e
   retorna assim que a janela a mostra. Uma navegação que o app ou um dos
   frames dele inicie nesse meio-tempo pode interromper essa espera antes da
   hora. Ele falha com `NOT_ACTIONABLE` quando não há entrada, e com
@@ -250,10 +251,11 @@ Nenhuma das duas camadas pode definir `ELECTRON_RUN_AS_NODE` nem
 
 | Membro do contrato | No Electron |
 | --- | --- |
-| `observe` | A árvore de acessibilidade da janela ativa. Nada é observado em uma janela que mostra uma página `file:` fora do diretório do app; veja [Segurança](#security). |
+| `observe` | A página de uma janela, com os papéis e nomes que `web()` lê: a primeira janela para `screen`, a ativa para o agente. Nada é observado em uma janela que mostra uma página `file:` fora do diretório do app; veja [Segurança](#security). |
 | `perform` | `tap`, `doubleTap`, `multiTap`, `secondaryTap`, `longPress`, `fill`, `clear`, `press`, `check`, `uncheck`, `focus`, `blur`, `hover`, `scrollIntoView`, `selectOption`, `setInputFiles` com caminhos ou arquivos em memória, `dragTo` e `swipe`, com `modifiers` nos toques. `scrollTo` é `UNSUPPORTED_CAPABILITY`. `press` aceita as teclas nomeadas e os caracteres de um teclado americano; qualquer outro caractere é `UNSUPPORTED_CAPABILITY`. |
 | `performAt` | `tap`, `doubleTap`, `secondaryTap`, `longPress`, `hover`, `dragTo`, `swipe` e `swipeTo` em um ponto da janela. |
-| `keyboard` | `type` e `press` no que estiver com o foco na janela ativa. |
+| `keyboard` | `type` e `press` no que estiver com o foco em uma janela: [`screen.keyboard`](/reference/screen#keyboard) na janela dessa tela, o agente na janela ativa. |
+| `screens` | Cada janela é uma [tela do `context` do teste](/reference/context): `context.screens()` e `context.waitForScreen()`, e em cada tela `title`, `url`, `locator`, `evaluate`, `isClosed`, `activate` e `close`. Sem `newScreen`: só o app abre uma janela. `context.create()` inicia um segundo processo do app com um diretório de dados do usuário próprio. |
 | `locate` | Toda consulta de `screen`, e seletores CSS por [`electron.locator`](#locator). |
 | `readStyle`, `viewportIntersection` | Declarados: valores CSS computados de um nó, e [`toBeInViewport`](/reference/expect#tobeinviewport). |
 | `validateApp` | Veja [O app em teste](#the-app-under-test). |
@@ -419,6 +421,8 @@ await electron.evaluate(({ dialog }, filePath) => {
 windows(): readonly ElectronWindow[];
 ```
 
+Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`context.screens()`](/reference/context#screens). Será removido não antes de 7 de junho de 2027.
+
 ```ts
 const [main] = electron.windows();
 await main.activate();
@@ -442,6 +446,8 @@ await main.activate();
 activeWindow(): ElectronWindow;
 ```
 
+Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`isActive()`](/reference/context#screen-isactive) em uma tela. Será removido não antes de 7 de junho de 2027.
+
 ```ts
 const window = electron.activeWindow();
 ```
@@ -456,6 +462,8 @@ const window = electron.activeWindow();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
 
+Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen) e depois `activate()` na tela quando `electron` ou o agente precisar agir sobre ela. Será removido não antes de 7 de junho de 2027.
+
 ```ts
 const settings = await electron.waitForWindow(() =>
   screen.getByRole('button', 'Open settings').tap(),
@@ -463,6 +471,9 @@ const settings = await electron.waitForWindow(() =>
 ```
 
 - Pega a primeira janela que não estava aberta antes de o gatilho rodar.
+- `screen` continua na primeira janela: leia a nova janela por
+  [`context.waitForScreen()`](/reference/context#waitforscreen) ou
+  `context.screens()`.
 - A espera inclui o tempo do próprio gatilho. Um gatilho que lança um erro
   falha com o próprio erro.
 
@@ -476,6 +487,8 @@ const settings = await electron.waitForWindow(() =>
 ```ts
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<ElectronWindow>;
 ```
+
+Obsoleto a partir do `@e2e-dev/electron` 0.2.0: use [`context.waitForScreen({ title, url })`](/reference/context#waitforscreen). Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const main = await electron.window({ title: 'My App' });
@@ -582,9 +595,10 @@ locator(selector: string): Locator;
 await electron.locator('.toolbar [data-action="export"]').tap();
 ```
 
-- O seletor busca correspondências na janela que `screen` lê: no documento
-  dessa janela e em cada shadow root aberto, uma raiz por vez. Ele nunca
-  entra em um frame.
+- O seletor busca correspondências na janela ativa: no documento dessa
+  janela e em cada shadow root, uma raiz por vez: um aberto, ou um fechado
+  que um script anexou. Ele nunca entra em um frame. Para outra janela, use o
+  [`locator`](/reference/context#screen-locator) da tela dela.
 - Use esse método para um elemento que nenhum papel, rótulo, texto ou test id
   nomeia.
 
@@ -734,10 +748,20 @@ await expect(electron).not.toHaveTitle('Sign in');
 #### Janelas e a janela ativa
 
 As janelas funcionam como [abas em um teste de navegador](/reference/web#tabs).
-`screen`, `expect` e o agente agem sobre uma única janela ativa, começando
-pela janela que carregou quando o app foi iniciado. Uma janela que o app abre
-não se torna ativa sozinha: [`waitForWindow`](#waitforwindow) ou `activate()`
-torna essa janela ativa.
+A fixture `electron`, `expect(electron)` e o agente agem sobre uma única
+janela ativa, começando pela janela que carregou quando o app foi iniciado.
+Uma janela que o app abre não se torna ativa sozinha: `activate()` na tela
+dessa janela a torna ativa.
+
+A partir do `@e2e-dev/electron` 0.2.0 com o `e2e` 0.27.0, `screen` não segue
+a janela ativa; nas releases anteriores, segue. Ela continua na primeira
+janela, e cada uma das outras janelas é uma tela do [`context`](/reference/context) do
+teste, obtida com `context.waitForScreen()` ou `context.screens()`.
+
+O handle de janela abaixo, `ElectronWindow`, está obsoleto a partir do
+`@e2e-dev/electron` 0.2.0: a [tela](/reference/context#which-screen-a-call-goes-to)
+de uma janela tem todos os métodos dele, com `isActive()` e `isClosed()`
+assíncronos ali. Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const window = electron.activeWindow();
@@ -774,6 +798,11 @@ await window.reload();
 - Os métodos assíncronos são passos registrados chamados `window.<method>`,
   limitados por `actionTimeout`.
 - [`ElectronWindow`](#types) traz a declaração.
+- A tela de uma janela, obtida com `context.screens()`, também tem esses
+  métodos e aceita as consultas de `screen`. Os métodos `title`, `url`,
+  `evaluate` e `reload` dela falham com `ACTION_FAILED` depois que a janela
+  fechou, e em `screen` enquanto o app não tem nenhuma janela aberta ou não
+  está rodando.
 
 | Lança | Quando |
 | --- | --- |
@@ -788,8 +817,8 @@ Estes comportamentos valem em um alvo Electron e diferem dos de um alvo web.
 
 | Área | No Electron |
 | --- | --- |
-| Encontrar elementos | Um elemento dentro de uma subárvore `inert`, como a página atrás de um modal, não tem papel nem rótulo: `getByRole` e `getByLabel` não encontram esse elemento. `getByText`, `getByTestId` e [`electron.locator()`](#locator) encontram, e uma ação nesse elemento, como `tap()` ou `fill()`, falha com `it is inert`. |
-| `aria-owns` | Um elemento que `aria-owns` nomeia é lido sob o elemento dono, então os resultados de consultas, `.or()` e `first()` ordenam esse elemento ali, não na ordem do documento. |
+| Encontrar elementos | Toda consulta encontra um elemento dentro de uma subárvore `inert`, como a página atrás de um modal. Uma ação nesse elemento, como `tap()` ou `fill()`, falha com `it is inert`. |
+| Janelas grandes | Um localizador falha em uma janela com mais de 50.000 elementos. |
 | Workers paralelos | Cada teste recebe o próprio diretório de dados do usuário, então os testes rodam em paralelo. Se o seu app redefine esse diretório com `app.setPath('userData', ...)`, defina `workers: 1`. |
 | Área de transferência | O app usa a área de transferência do seu sistema operacional, então o que um teste copia substitui o que você copiou. Defina `workers: 1` para testes de área de transferência. |
 | Tema e idioma | `prefers-color-scheme` segue `nativeTheme` e o sistema operacional. Os textos da UI do Chromium seguem o idioma do sistema operacional; adicione `--lang=en-US` a `app.launchArguments` para fixar o inglês. |
@@ -818,11 +847,16 @@ Estes comportamentos valem em um alvo Electron e diferem dos de um alvo web.
   pintados de preto nas capturas de tela, inclusive abaixo da borda da janela
   em uma captura `fullPage`. Se um campo de senha fica dentro de
   um shadow root fechado, onde as máscaras não chegam, as capturas de tela
-  dessa janela são retidas com `POLICY_DENIED`.
+  dessa janela são retidas com `POLICY_DENIED`. Um script da página que
+  substitui uma função nativa que o leitor chama, como
+  `Element.prototype.matches`, pode esconder um campo de senha do e2e, que
+  então lê o valor dele como o de um campo comum. Veja
+  [onde a ocultação termina](/reference/security#where-redaction-stops).
 - **Fronteira de arquivos locais:** se uma janela navega para um caminho
   `file:` fora do diretório do seu app, o agente não recebe nenhuma
-  observação, e as capturas de tela e os quadros de vídeo dessa janela são
-  recusados. O diretório do app é o que o processo principal informa; senão,
+  observação, as capturas de tela e os quadros de vídeo dessa janela são
+  recusados, e `context.screens()` lista essa janela com um título vazio. O
+  diretório do app é o que o processo principal informa; senão,
   `app.appPath`; senão, o diretório ou o arquivo `.asar` da primeira página
   local que o app mostrou. Quando `app.appPath` indica um script principal, o
   diretório do app é o pacote desse script dentro do projeto. Quando nenhum
@@ -837,12 +871,13 @@ Estes comportamentos valem em um alvo Electron e diferem dos de um alvo web.
 ## Tipos
 
 `ElectronEngine`, `ElectronOptions`, `Electron`, `ElectronFixtures`,
-`ElectronWindow`, `ElectronKeyboard`, `ElectronMouse`, `ElectronExpectation`,
-`ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog` e
+`ElectronWindow`, `ElectronContext`, `ElectronScreen`, `ElectronKeyboard`,
+`ElectronMouse`, `ElectronExpectation`, `ElectronLaunchOptions`, `ElectronMainModule`, `WindowMatcher`, `Dialog` e
 `DialogHandler` são exportados de `@e2e-dev/electron`. As exportações de
 runtime são `electron`, que também é a exportação padrão, e `test`,
 `describe`, `beforeEach`, `afterEach`, `beforeAll` e `afterAll`, tipados com a
-fixture `electron`.
+fixture `electron` e com `context` e `screen` como
+[`ElectronContext` e `ElectronScreen`](/reference/context#types).
 
 `@e2e-dev/electron/engine` exporta `electron` e os tipos sem `test`, para um
 programa que controla um app Electron com

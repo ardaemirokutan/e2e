@@ -292,9 +292,11 @@ em um teste de preparação](/authentication#reuse-authenticated-sessions).
 <Note>
 Um contexto persistente não aceita `headers`, `basicAuth`, `userAgent`,
 `locale`, `timezoneId`, `deviceScaleFactor` (veja [Opções](#options)),
-`app.clearState`, nem
-a captura e a restauração do estado da sessão. `app.clearState` falha com
-`UNSUPPORTED_CAPABILITY`. `app.restart` continua disponível.
+`app.clearState`,
+[`context.create()`](/reference/context#create), nem
+a captura e a restauração do estado da sessão. `app.clearState` e
+`context.create()` falham com `UNSUPPORTED_CAPABILITY`. `app.restart` continua
+disponível.
 </Note>
 
 #### `headers`
@@ -494,9 +496,11 @@ que roda na página. Para navegação, interações e verificações, use
 
 - O que lê ou age sobre uma página age na aba ativa: `goto`, `reload`,
   `back`, `forward`, `url`, `title`, `waitForURL`, `locator`, `frameLocator`,
-  `evaluate`, `waitForResponse`, `waitForRequest`, `waitForDownload`,
-  `keyboard`, `mouse`, os matchers de `expect(browser)` e toda consulta de
-  `screen`.
+  `evaluate`, `keyboard`, `mouse` e os matchers de `expect(browser)`.
+- `waitForResponse`, `waitForRequest` e `waitForDownload` escutam todas as
+  abas do navegador.
+- `screen` e `app` não seguem a aba ativa. Eles ficam na primeira aba, e cada uma
+  das outras abas é uma [tela própria](#tabs).
 - O que pertence ao navegador cobre todas as abas: `cookies`, `setCookies`,
   `clearCookies`, `route`, `unroute`, `unrouteAll`, `onDialog`,
   `addInitScript` e [`clock`](#clock).
@@ -948,8 +952,9 @@ await browser.unrouteAll();
 
 #### `waitForResponse`
 
-Espera na aba ativa uma resposta que corresponda a um padrão de [`route`](#route)
-ou a um predicado.
+Espera, em qualquer aba do navegador, uma resposta que corresponda a um
+padrão de [`route`](#route) ou a um predicado. Escuta só requisições da
+página, não as que um service worker faz por conta própria.
 
 ```ts
 const [created] = await Promise.all([
@@ -1019,9 +1024,10 @@ export interface PageResponse extends WebResponse {
 
 #### `waitForRequest`
 
-Espera na aba ativa uma requisição que corresponda a um padrão de
-[`route`](#route) ou a um predicado. A espera resolve quando a página envia a
-requisição, antes de qualquer resposta chegar.
+Espera uma requisição de qualquer aba do navegador que corresponda a
+um padrão de [`route`](#route) ou a um predicado. A espera resolve quando a
+página envia a requisição, antes de qualquer resposta chegar. Escuta só
+requisições da página, não as que um service worker faz por conta própria.
 
 ```ts
 const [order] = await Promise.all([
@@ -1228,33 +1234,65 @@ export type DialogHandler = 'accept' | 'dismiss' | ((dialog: Dialog) => void | P
 
 #### Abas
 
-Uma aba que o app abre, por um link `target="_blank"` ou por `window.open`, abre
-em segundo plano. A aba ativa continua onde estava, e `screen`, `expect` e os
-métodos de página do `browser` continuam agindo sobre ela. Quando a aba ativa
-fecha, a aba que a abriu volta a ficar ativa ou, quando essa aba de origem
-também já fechou, a aba aberta que ficou ativa mais recentemente.
+Disponível a partir do `@e2e-dev/web` 0.18.0 com o `e2e` 0.27.0: nas releases
+anteriores, `screen` segue a aba ativa.
+
+Cada aba é uma tela do [`context`](/reference/context) do teste. `screen` é a
+primeira aba durante o teste inteiro, e
+[`context.waitForScreen()`](/reference/context#waitforscreen) retorna uma aba
+que o app abre, por um link `target="_blank"` ou por `window.open`, como uma
+tela que você controla diretamente:
+
+```ts
+const popup = await context.waitForScreen(() =>
+  screen.getByRole('button', 'Open verification tab').tap(),
+);
+const code = await popup.getByText(/^TAB-/).textContent();
+await popup.close();
+await screen.getByRole('textbox', 'Verification code').fill(code ?? '');
+```
+
+Uma tela tem toda a [API de `screen`](/reference/screen) e `title()`,
+`url()`, `goto()`, `locator()`, `evaluate()`, `isClosed()`, `activate()` e
+`close()`. Toda chamada, menos `activate()`, roda em segundo plano e deixa a
+aba ativa como está, a não ser que feche essa aba.
+[`context.screens()`](/reference/context#screens) lista as abas abertas, e
+[`context.newScreen()`](/reference/context#newscreen) abre uma em branco.
+
+Já os métodos de página do `browser`, `expect(browser)` e o agente agem sobre
+a aba ativa. Uma aba que o app abre fica em segundo plano, e a aba ativa
+continua onde estava. Quando a aba ativa fecha, a aba que a abriu volta a ficar
+ativa ou, quando essa aba de origem também já fechou, a aba aberta que ficou
+ativa mais recentemente.
+
+Os métodos de aba do `browser` e `BrowserTab` estão obsoletos a partir do
+`@e2e-dev/web` 0.18.0: use [`context.screens()`](/reference/context#screens),
+[`context.waitForScreen()`](/reference/context#waitforscreen) e
+[`context.newScreen()`](/reference/context#newscreen), e `activate()` em uma
+tela para torná-la a aba ativa. Serão removidos não antes de 7 de junho de
+2027. Eles mudam a aba ativa:
 
 ```ts
 const popup = await browser.waitForPopup(() =>
   screen.getByRole('button', 'Open verification tab').tap(),
 );
-const code = await screen.getByText(/^TAB-/).textContent();
+await expect(browser).toHaveTitle('Verification'); // the popup is active
 await popup.close(); // the opener is active again
-if (code === null) throw new Error('Verification code not found in the popup');
-await screen.getByRole('textbox', 'Verification code').fill(code);
 ```
 
 - `waitForPopup(trigger)` roda o gatilho e resolve com a aba que ele abre,
-  assim que essa aba fica ativa. Pega a primeira aba que o app abre depois que
-  a espera começa, que pode ser uma aba aberta por uma ação anterior cuja página
-  só carregou agora.
+  assim que essa aba fica ativa. `screen` continua lendo a primeira aba: pegue
+  o popup de `context.waitForScreen()` para lê-lo. Pega a primeira aba que o
+  app abre depois que a espera começa, que pode ser uma aba aberta por uma
+  ação anterior cuja página só carregou agora.
 - `tabs()` retorna as abas abertas na ordem em que abriram, com o mesmo
   `BrowserTab` para uma aba durante toda a tentativa. Uma aba entra na lista
   quando carrega a primeira página, então duas abas que uma ação abre aparecem
   na ordem em que carregam as páginas. Uma aba que nunca recebe uma página
   nunca aparece: um link `target="_blank"` para um download, para um endereço
   `mailto:` ou para uma resposta sem conteúdo.
-- `tab.activate()` torna uma aba ativa sem fechar as outras.
+- `tab.activate()` torna uma aba ativa sem fechar as outras. Não move
+  `screen`.
   `tab.close()` fecha a aba e, quando ela estava ativa, espera até a próxima
   ficar ativa.
 - `newTab()` abre uma aba em branco no mesmo contexto do navegador, com os
@@ -1891,12 +1929,13 @@ fixtures: `WebEngine`, `WebOptions`, `WebMedia`, `WebScreencastOptions`,
 `PlaywrightLiveSurface`, `Browser`, `FrameScreen`, `BrowserExpectation`,
 `BrowserClock`, `ClockTime`, `ClockTicks`, `WebRoute`, `RouteFulfillResponse`,
 `RouteContinueOverrides`, `RouteMatcher`, `WebRequest`, `WebResponse`,
-`PageResponse`, `Cookie`, `CookieFields`, `CookieFilter`, `Dialog` e
-`DialogHandler`.
+`PageResponse`, `Cookie`, `CookieFields`, `CookieFilter`, `Dialog`,
+`DialogHandler`, `WebContext` e `WebScreen`.
 
 As exportações de runtime são `web`, [`surfaceOf`](#surfaceof) e `test`,
 `describe`, `beforeEach`, `afterEach`, `beforeAll` e `afterAll`, tipados com a
-fixture `browser`.
+fixture `browser` e com `context` e `screen` como
+[`WebContext` e `WebScreen`](/reference/context#types).
 
 ### `WebOptions`
 

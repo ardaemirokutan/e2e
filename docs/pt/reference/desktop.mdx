@@ -34,18 +34,19 @@ export default {
 } satisfies E2EConfig;
 ```
 
-Importe `test` do pacote para ter `desktop` tipado:
+Importe `test` do pacote para ter `desktop`, `context` e `screen`
+tipados:
 
 ```ts title="tests/settings.e2e.ts"
 import { expect } from 'e2e';
 import { test } from '@e2e-dev/desktop';
 
-test('opens settings in its own window', async ({ app, desktop, screen }) => {
+test('opens settings in its own window', async ({ app, context, screen }) => {
   await app.open();
-  const settings = await desktop.waitForWindow(() =>
+  const settings = await context.waitForScreen(() =>
     screen.getByRole('button', 'Settings…').tap(),
   );
-  await expect(screen.getByRole('checkbox', 'Launch at login')).toBeVisible();
+  await expect(settings.getByRole('checkbox', 'Launch at login')).toBeVisible();
   await settings.close();
 });
 ```
@@ -67,6 +68,7 @@ desktop({ physicalInput: true, maxDepth: 32 });
 | [`physicalInput`](#physicalinput) | `boolean` | `false` |
 | [`settle`](#settle) | `number \| false` | `150` |
 | [`maxDepth`](#maxdepth) | `number` | `24` |
+| [`attach`](#attach) | `boolean` | `false` |
 
 Todo valor opcional também aceita `undefined`, então um valor de `process.env`
 não definido não precisa de spread condicional. Converta antes um valor
@@ -80,6 +82,9 @@ definido: uma string no lugar de um booleano ou de um número é
 | `INVALID_CONFIG` | `physicalInput` não é booleano. |
 | `INVALID_CONFIG` | `settle` não é um número inteiro não negativo de milissegundos nem `false`. |
 | `INVALID_CONFIG` | `maxDepth` não é um número inteiro de 1 a 50. |
+| `INVALID_CONFIG` | `attach` não é booleano. |
+| `INVALID_CONFIG` | `attach` é `true` em uma execução de testes: só uma sessão de `e2e mcp` que não roda nenhum teste aceita a opção. Falha quando o worker inicia. |
+| `INVALID_CONFIG` | `attach` é `true` no Windows, que ainda não consegue se conectar a um app. Falha quando o worker inicia. |
 
 #### `snapshot`
 
@@ -105,9 +110,10 @@ readonly physicalInput?: boolean | undefined;
 desktop({ physicalInput: true }); // default: false
 ```
 
-Ativa o ponteiro e o teclado reais. `app.open()` traz o app para a frente, as
-teclas e a digitação passam pelo teclado real, e a engine também oferece
-`doubleTap`, `hover` e toques em um ponto. [Entrada](#input) lista o que cada
+Ativa o ponteiro e o teclado reais. `app.open()` traz para a frente o app que
+ele inicia (uma cópia à qual ele [se conecta](#attach) fica onde está), as teclas e
+a digitação passam pelo teclado real, e a engine também oferece `doubleTap`,
+`hover` e toques em um ponto. [Entrada](#input) lista o que cada
 modo envia e o que recusa.
 
 #### `settle`
@@ -137,6 +143,52 @@ desktop({ maxDepth: 40 }); // default: 24
 Quantos níveis da árvore de acessibilidade uma leitura percorre. Aumente o
 valor para um app mais aninhado.
 [Ler uma janela](#reading-a-window) traz os outros limites de uma leitura.
+
+#### `attach`
+
+Disponível a partir do `@e2e-dev/desktop` 0.2.0 com o `e2e` 0.27.0.
+
+```ts
+readonly attach?: boolean | undefined;
+```
+
+```json title="open_session"
+{
+  "engine": { "package": "@e2e-dev/desktop", "options": { "attach": true } },
+  "app": { "bundleId": "com.apple.Notes" }
+}
+```
+
+Para uma sessão de `e2e mcp`, só no macOS. `app.open()` se conecta à cópia do
+app que você já tem aberta, com seus documentos e contas autenticadas, em vez de
+iniciar uma nova.
+
+- A cópia fica como está. Ela não vem para a frente, e nenhum argumento de
+  inicialização ou variável de ambiente chega a ela.
+- Fechar a sessão deixa a cópia rodando. `desktop.closeApp()` se recusa a
+  encerrá-la, e a limpeza de nenhuma execução posterior a finaliza.
+- Quando nenhuma cópia está rodando, `app.open()` inicia uma como faria sem
+  `attach`, e a sessão encerra essa cópia quando fecha.
+- Uma cópia sem nenhuma janela aberta abre em uma tela vazia.
+- Quando várias cópias estão rodando, a sessão se conecta à que está na
+  frente, e falha com `INVALID_STATE` quando nenhuma está.
+- Para um alvo com `appPath`, só conta uma cópia iniciada a partir desse
+  bundle. Para um alvo com `bundleId`, conta qualquer cópia com esse bundle id.
+- Uma cópia que outra execução ou sessão do e2e iniciou nunca conta: essa
+  execução a encerra no fim.
+- Uma execução de testes (`e2e run`, `openHost`, `open_session {test}`) recusa
+  a opção: um teste começa de uma cópia que a engine iniciou, então nenhum
+  teste lê nem altera a sua cópia e os dados dela.
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_STATE` | `app.open()`: várias cópias estão rodando e nenhuma está na frente, ou uma cópia está rodando e o alvo declara `launchArguments`, que uma cópia em execução não pode receber. |
+| `ENGINE_FAILURE` | `app.open()`: a tela está bloqueada, a cópia se encerrou enquanto a sessão esperava a janela dela, ou a cópia teve 10 s para mostrar uma janela que a acessibilidade consegue ler e não mostrou. |
+| `UNSUPPORTED_CAPABILITY` | `desktop.closeApp()` em uma cópia à qual a sessão se conectou. |
+
+O modelo lê o que a cópia conectada mostra, como suas mensagens e seus
+documentos, como em qualquer tela que o agente observa. Veja
+[Segurança](/reference/security#attached-desktop-apps).
 
 #### O app em teste
 
@@ -184,9 +236,11 @@ export default {
   app do zero. O app fica em segundo plano, a menos que a execução seja
   `--headed` ou que [`physicalInput`](#physicalinput) esteja ativado.
 - Uma cópia que você mesmo abriu fica como está, e a engine nunca a lê nem a
-  controla. Um app que roda uma cópia por vez entrega a inicialização a uma
-  cópia que já está rodando, então `app.open()` falha e nomeia essa cópia:
-  encerre-a primeiro.
+  controla, exceto em uma sessão de `e2e mcp` com [`attach`](#attach). Um app
+  que roda uma cópia por vez entrega a inicialização a uma cópia que já está
+  rodando, então `app.open()` falha e nomeia essa cópia: encerre-a primeiro,
+  ou se conecte a ela a partir de uma sessão de `e2e mcp` cujo alvo não tem
+  `launchArguments`.
 - Todo teste termina com o app encerrado, e com ele os processos que o app
   iniciou e que ainda rodam, como uma ferramenta auxiliar. Um app que ele
   abriu pelo LaunchServices (`NSWorkspace`, `open`) no macOS, ou por meio de
@@ -241,10 +295,11 @@ argumento de inicialização.
 
 | Membro do contrato | Em um alvo desktop |
 | --- | --- |
-| `observe` | A árvore de acessibilidade da janela ativa, com sheets e menus de contexto ou pop-up abertos. Veja [Ler uma janela](#reading-a-window). |
+| `observe` | A árvore de acessibilidade de uma janela, com sheets e menus de contexto ou pop-up abertos: a primeira janela para `screen`, a ativa para o agente. Veja [Ler uma janela](#reading-a-window). |
 | `perform` | `tap`, `secondaryTap`, `fill`, `clear`, `check`, `uncheck`, `focus`, `scrollIntoView`, `selectOption`, `swipe` e `press`. Com [`physicalInput`](#physicalinput), também `doubleTap` e `hover`. `blur`, `longPress`, `dragTo`, `setInputFiles` e `modifiers` em toques não são declarados. |
 | `performAt` | Só com `physicalInput`: `tap`, `doubleTap`, `secondaryTap` e `hover` em um ponto. |
-| `keyboard` | `type` e `press` no que estiver em foco. Veja [Teclas](#keys). |
+| `keyboard` | `type` e `press` no que estiver em foco. [`screen.keyboard`](/reference/screen#keyboard) torna a janela dessa tela a key window do app primeiro. Veja [Teclas](#keys). |
+| `screens` | Cada janela é uma [tela do `context` do teste](/reference/context): `context.screens()` e `context.waitForScreen()`, e em cada tela `title`, `isClosed`, `isActive`, `activate` e `close`. Sem `newScreen` e sem `context.create()`: a engine roda um app por teste. |
 | `locate` | Toda consulta de `screen`, exceto `getByPlaceholder`. |
 | `validateApp` | Veja [O app em teste](#the-app-under-test). |
 | `session` | Só `restart`. Sem `open`: `app.open()` é atendido com `restart`, uma nova inicialização. |
@@ -302,12 +357,14 @@ expect(desktop.platform).toBe('macos'); // 'windows' on Windows
 windows(): Promise<readonly DesktopWindow[]>;
 ```
 
+Obsoleto a partir do `@e2e-dev/desktop` 0.2.0: use [`context.screens()`](/reference/context#screens). Será removido não antes de 7 de junho de 2027.
+
 ```ts
 const windows = await desktop.windows();
 ```
 
-- Lista as janelas da cópia do app que a engine iniciou, e nenhuma enquanto
-  esse app não está rodando.
+- Lista as janelas da cópia do app que a engine iniciou ou à qual
+  [se conectou](#attach), e nenhuma enquanto esse app não está rodando.
 - A mesma janela é o mesmo objeto enquanto continuar aberta.
 - Enquanto uma janela é gravada ou compartilhada, o macOS 27 coloca um botão
   de compartilhamento de janela, e uma pequena janela própria, na barra de
@@ -321,6 +378,8 @@ const windows = await desktop.windows();
 waitForWindow(trigger: () => Promise<void>, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
 
+Obsoleto a partir do `@e2e-dev/desktop` 0.2.0: use [`context.waitForScreen()`](/reference/context#waitforscreen) e depois `activate()` na tela quando `desktop.keyboard` ou o agente precisar agir sobre ela. Será removido não antes de 7 de junho de 2027.
+
 ```ts
 const settings = await desktop.waitForWindow(() =>
   screen.getByRole('button', 'Settings…').tap(),
@@ -330,6 +389,9 @@ const settings = await desktop.waitForWindow(() =>
 - Pega a primeira janela que não estava aberta antes de o gatilho rodar. Um
   diálogo que o macOS coloca sobre o app não conta.
 - A janela continua ativa, seja qual for a janela em foco, até fechar.
+  `screen` continua na primeira janela: leia a nova por meio de
+  [`context.waitForScreen()`](/reference/context#waitforscreen) ou de
+  `context.screens()`.
 - A espera inclui o tempo do próprio gatilho. Um gatilho que lança um erro
   falha com esse mesmo erro.
 
@@ -343,6 +405,8 @@ const settings = await desktop.waitForWindow(() =>
 ```ts
 window(which: WindowMatcher, options?: { readonly timeout?: number }): Promise<DesktopWindow>;
 ```
+
+Obsoleto a partir do `@e2e-dev/desktop` 0.2.0: use [`context.waitForScreen({ title })`](/reference/context#waitforscreen). Será removido não antes de 7 de junho de 2027.
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -406,19 +470,34 @@ Quando a engine não consegue listar os processos do app, `closeApp()` lança
 handlers de encerramento do app não rodam: ele não salva o estado nem pergunta
 sobre alterações não salvas como faria ao Encerrar. Para testar o que o app
 faz em Encerrar, acione Encerrar pelos próprios controles do app; a engine
-recusa `ControlOrMeta+q`.
+recusa `ControlOrMeta+q`. Em uma cópia à qual uma sessão de `e2e mcp`
+[se conectou](#attach), `closeApp()` lança `UNSUPPORTED_CAPABILITY` e a cópia
+continua rodando.
 
 #### Janelas e a janela ativa
 
-`screen`, `expect` e o agente agem sobre uma única janela ativa:
+Disponível a partir do `@e2e-dev/desktop` 0.2.0 com o `e2e` 0.27.0: em
+releases anteriores, `screen` lê a janela ativa.
+
+`screen` lê a primeira janela do app durante o teste inteiro: a que uma
+inicialização mostrou. Cada uma das outras janelas é uma tela do
+[`context`](/reference/context) do teste, e `context.screens()` lista as telas
+começando pela primeira.
+
+A fixture `desktop` e o agente agem sobre uma única janela ativa:
 
 1. A janela que um teste tornou ativa, com `waitForWindow` ou `activate()`,
    até ela fechar ou o app ser encerrado.
-2. Caso contrário, a janela em foco do app, então um diálogo que recebe o foco
-   é lido sem um passo próprio. Uma janela com uma sheet aberta conta como em
-   foco.
+2. Caso contrário, a janela em foco do app, então o agente lê um diálogo que
+   recebe o foco sem um passo próprio. Uma janela com uma sheet aberta conta
+   como em foco.
 3. Caso contrário, a janela principal do app.
 4. Caso contrário, a primeira janela visível.
+
+O handle de janela abaixo, `DesktopWindow`, está obsoleto a partir do
+`@e2e-dev/desktop` 0.2.0: a [tela](/reference/context#which-screen-a-call-goes-to)
+de uma janela tem todos os métodos dele. Será removido não antes de 7 de junho
+de 2027.
 
 ```ts
 const main = await desktop.window({ title: 'My App' });
@@ -440,7 +519,7 @@ expect(await main.isActive()).toBe(true);
   comando Fechar da janela), então falha em uma janela que continua aberta
   para perguntar sobre alterações não salvas. Fechar uma janela que já fechou
   não faz nada.
-- Quando a janela ativa fecha, `screen` volta a ler a janela em foco.
+- Quando a janela ativa fecha, a janela em foco volta a ser a ativa.
 - O diálogo da Siri que o macOS 27 pode colocar sobre um app só é lido quando
   um teste o torna ativo.
 - Janelas em outro Espaço do macOS continuam legíveis. No Windows, uma janela
@@ -564,8 +643,9 @@ key window não recebe nenhuma.
 
 ## Ler uma janela
 
-Uma leitura é um snapshot da janela ativa. Sheets e menus de contexto ou pop-up
-abertos são incluídos, então `getByRole('menuitem', 'Copy')` encontra os itens
+Uma leitura é um snapshot de uma janela: a primeira para `screen`, a própria
+janela para outra tela, a ativa para o agente. Sheets e menus de contexto ou
+pop-up abertos são incluídos, então `getByRole('menuitem', 'Copy')` encontra os itens
 de um menu. Os botões da janela (Fechar, Minimizar, Zoom) ficam de fora.
 
 - Só um app sem janelas abertas é lido como vazio. Uma janela que não pode ser
@@ -576,10 +656,12 @@ de um menu. Os botões da janela (Fechar, Minimizar, Zoom) ficam de fora.
   pode passar em um app que não está rodando.
 - Uma leitura desce [`maxDepth`](#maxdepth) níveis e aceita no máximo 8.000
   elementos.
-- Se a tela estiver bloqueada, se a árvore da janela for mais profunda que
-  `maxDepth` ou se a janela tiver mais de 8.000 elementos, os localizadores
-  continuam tentando até o tempo limite em vez de retornar falsos negativos, e
-  capturas de tela dessa janela são recusadas.
+- Uma leitura que encontra a tela bloqueada falha na hora com
+  `ENGINE_FAILURE`, nunca com uma tela vazia. Desbloqueie a tela e rode de novo.
+- Se a árvore da janela for mais profunda que `maxDepth` ou se a janela tiver
+  mais de 8.000 elementos, os localizadores continuam tentando até o tempo
+  limite em vez de retornar falsos negativos, e capturas de tela dessa janela
+  são recusadas.
 - A barra de menus do app ainda não é legível. Acione um item de menu com um
   atalho de teclado (`press`).
 - Janelas de navegador, apps Electron e web views não são suportados. Use
@@ -668,10 +750,11 @@ falham com uma mensagem que diz isso.
 ## Tipos
 
 `DesktopEngine`, `DesktopOptions`, `DesktopPlatform`, `Desktop`,
-`DesktopFixtures`, `DesktopWindow` e `WindowMatcher` são exportados de
-`@e2e-dev/desktop`. As exportações de runtime são `desktop`, que também é a
-exportação padrão, e `test`, `describe`, `beforeEach`, `afterEach`,
-`beforeAll` e `afterAll`, tipados com a fixture `desktop`.
+`DesktopFixtures`, `DesktopContext`, `DesktopWindow` e `WindowMatcher` são
+exportados de `@e2e-dev/desktop`. As exportações de runtime são `desktop`, que
+também é a exportação padrão, e `test`, `describe`, `beforeEach`, `afterEach`,
+`beforeAll` e `afterAll`, tipados com a fixture `desktop` e com `context` e
+`screen` como [`WindowContext` e `WindowScreen`](/reference/context#types).
 
 `@e2e-dev/desktop/engine` exporta `desktop` e os tipos sem `test`, para um
 programa que controla um app desktop com [`@e2e-dev/core`](/reference/core).

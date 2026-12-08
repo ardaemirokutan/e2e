@@ -368,11 +368,13 @@ Veja [Cache](/cache) para entender como o replay e a autocorreção funcionam.
 
 ## Abra um host dentro de um teste
 
-Um teste pode abrir uma segunda sessão para outro usuário ou dispositivo.
-Neste exemplo de navegador, um [teste de preparação](/authentication) salva o
-login do remetente como `sender`. O destinatário faz login em um host separado
-apontado para o mesmo app. Use contas de teste e uma conversa reservada para o
-teste.
+Um teste pode abrir uma segunda sessão para outro usuário ou dispositivo. Para
+um segundo usuário no próprio alvo web, bidi ou Electron do teste,
+[`context.create()`](/authentication#two-users-in-one-test) é mais curto, e na
+web e no bidi ele restaura uma sessão salva pelo nome. Neste exemplo de
+navegador, um [teste de preparação](/authentication) salva o login do
+remetente como `sender`. O destinatário faz login em um host separado apontado
+para o mesmo app. Use contas de teste e uma conversa reservada para o teste.
 
 ```ts title="tests/chat.e2e.ts"
 import { randomUUID } from 'node:crypto';

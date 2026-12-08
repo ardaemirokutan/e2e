@@ -291,6 +291,28 @@ limite, orçamentos, artefatos e factories de localizadores e de asserções, co
 `expectable(target, factory)` para `expect(fixture)`. Veja
 [Fixtures contribuídas em `e2e/engine`](/reference/engine#contributed-fixtures).
 
+## Abas, janelas e um segundo usuário
+
+Disponível a partir do `e2e` 0.27.0.
+
+Uma engine com abas ou janelas declara `screens`, com `list`, `activate`,
+`close` e, opcionalmente, `open`. Um teste então alcança cada uma delas por
+[`context.screens()`](/reference/context), e a `screen` do teste continua na
+primeira. Cada chamada nomeia a tela dela em `OperationContext.screen`: um id
+que o seu `list` retornou, ou `FIRST_SCREEN`. Nunca dê a uma tela o id `first`,
+que é o que `FIRST_SCREEN` é. Leia ou aja nessa tela sem torná-la ativa. Sem
+`screen`, a chamada vai para a tela ativa, como fazem as chamadas do agente.
+
+Mais dois membros opcionais se apoiam nisso:
+
+- `members: { context?, screen? }` adiciona métodos ao `context` e a cada
+  tela, como `url()` em uma aba do navegador, em vez de uma nova fixture.
+- `sibling()` retorna um handle novo com as mesmas opções, o que permite que
+  `context.create()` abra um segundo usuário isolado.
+
+Os três são aditivos, e `spiVersion` continua `1`. Veja
+[Telas em `e2e/engine`](/reference/engine#screens).
+
 ## Publique um pacote de ferramentas
 
 Para operações da plataforma que faltam no conjunto de ações, publique

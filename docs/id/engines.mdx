@@ -1,0 +1,52 @@
+---
+title: Engine
+description: "Tambahkan platform UI ke e2e, seperti aplikasi desktop atau TV, dengan memilih cara membangun engine, dalam TypeScript atau bahasa lain melalui protokol engine."
+---
+
+Engine mengendalikan antarmuka pengguna, seperti browser, simulator, atau TV,
+untuk `screen`, `app`, dan agent. `@e2e-dev/web`, `@e2e-dev/mobile`,
+`@e2e-dev/desktop`, dan `@e2e-dev/electron` adalah engine, dan Anda dapat
+menulis engine untuk platform lain. Runner mengendalikan setiap engine melalui
+[protokol engine](/reference/engine-protocol): pesan JSON-RPC, satu pesan untuk
+setiap anggota engine.
+
+```mermaid
+flowchart LR
+  R[e2e runner] -- engine protocol --> T{transport}
+  T -- in process --> A[defineEngine: web, mobile, yours]
+  T -- child process --> B[serveEngine, or a server in any language]
+  T -- socket --> C[a server on another machine or device]
+```
+
+## Pilih cara menulisnya
+
+| Anda ingin | Tulis | Mulai dari |
+| --- | --- | --- |
+| Engine dalam TypeScript | `defineEngine`, diatur pada target | [Menulis engine](/writing-an-engine) |
+| Engine TypeScript dalam prosesnya sendiri | `defineEngine`, dijalankan dengan `serveEngine` | [Menjalankan engine TypeScript sebagai server](/reference/engine-protocol#serve-a-typescript-engine) |
+| Engine dalam bahasa lain, atau di perangkat | Server yang menjawab pesan protokol | [Menulis server dalam bahasa lain](/reference/engine-protocol#write-a-server-in-another-language) |
+
+Engine dari `defineEngine` berjalan di proses runner. Setiap panggilan tetap
+melewati protokol, sehingga engine yang lulus rangkaian tesnya tidak
+memerlukan apa pun yang tidak dapat diterima server di tempat lain.
+
+## Cari tipe atau pesan
+
+Setiap jalur mengimplementasikan satu kontrak, dan dua halaman memuat seluruh
+isinya:
+
+| Anda perlu | Halaman |
+| --- | --- |
+| Anggota, hook, capability, tipe, atau kode error dari kontrak | [`e2e/engine`](/reference/engine) |
+| Params dan hasil sebuah pesan, transport, atau `connectEngine` dan `serveEngine` | [Protokol engine](/reference/engine-protocol) |
+
+## Berikutnya
+
+<CardGroup cols={2}>
+  <Card title="Menulis engine" icon="code" href="/writing-an-engine">
+    Bangun engine dengan `defineEngine`, langkah demi langkah.
+  </Card>
+  <Card title="Server engine" icon="network-wired" href="/reference/engine-protocol#engine-servers">
+    Jalankan engine di proses, mesin, atau bahasa lain.
+  </Card>
+</CardGroup>

@@ -95,7 +95,8 @@ test('signs in', async ({ app, screen, browser }) => {
 | `.getAttribute('value')`, `.getAttribute('checked')` | `.inputValue()`, `.isChecked()`. O `.getAttribute()` do e2e lê o atributo do DOM, não a propriedade |
 | `wait.until(visibilityOf(...))`, `textToBe(...)`, `urlContains(...)` | `expect(locator).toBeVisible()`, `.toHaveText(...)`, `expect(browser).toHaveURL(/.../)` |
 | `switchTo().frame()`, `switchTo().alert().accept()` | `browser.frameLocator('#frame')`, `browser.onDialog('accept')` antes da ação |
-| `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | `tab.activate()`, `browser.tabs()`, `browser.newTab()`; `browser.waitForPopup(() => trigger)` para uma aba que o app abre, veja [Abas](/reference/web#tabs) |
+| `switchTo().window(handle)`, `getWindowHandles()`, `switchTo().newWindow()` | Não há troca de aba: cada aba é uma tela que você controla diretamente. `context.screens()`, `context.newScreen()` e `context.waitForScreen(() => trigger)` para uma aba que o app abre, veja [Abas](/reference/web#tabs) |
+| Dois drivers em um teste, `multiremote` do WebdriverIO | `await context.create({ name: 'reviewer', session: 'reviewer' })` com `sessions: ['reviewer']` no teste, veja [Dois usuários em um teste](/authentication#two-users-in-one-test) |
 | `getCapabilities().getBrowserName()`, `getBrowserVersion()`, `browser.capabilities` do WebdriverIO | [`browser.name`](/reference/web#name-version), que é `chromium`, `firefox` ou `webkit` e nunca uma marca, e `browser.version` |
 | `getCapabilities().getPlatformName()` | `process.platform` para um navegador na máquina do runner; para um navegador hospedado, `browser.evaluate(() => navigator.platform)` |
 | `executeScript(script, args)` | `browser.evaluate(fn, arg)`, só JSON na entrada e na saída |
@@ -122,7 +123,6 @@ que o e2e deixa de fora de propósito.
 | Selenium | Use hoje |
 | --- | --- |
 | `new RemoteWebDriver(gridUrl)`, Firefox ou Safari em nós remotos | `web({ connect })` para um endpoint CDP. Rode alvos `firefox` e `webkit` localmente |
-| Dois drivers em um teste, `multiremote` do WebdriverIO | Controle o segundo usuário pela API do app |
 | `getPageSource()`, `getLocalStorage()`, `getSessionStorage()` | `browser.evaluate`, como `() => localStorage.getItem('k')` |
 | Bindings para Java, Python, C# ou Ruby | Os testes são em TypeScript ou JavaScript |
 

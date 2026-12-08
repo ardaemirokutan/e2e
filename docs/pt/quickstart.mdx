@@ -66,11 +66,10 @@ precisam do Xcode com um runtime de simulador iOS, ou do Android SDK com um emul
   ```
   </CodeGroup>
 
-  Escolha **Web (Playwright)** ou **Mobile (iOS/Android)** e depois uma
-  assinatura, um provedor de modelo ou **Skip for now** para testes sem IA. O
-  assistente escreve uma configuração e um teste de exemplo, adiciona
-  dependências e se oferece para configurar seu agente de código. Ele mantém
-  os arquivos existentes.
+  Escolha **Web** ou **Mobile** e depois uma assinatura, um provedor de
+  modelo ou **Skip for now** para testes sem IA. O assistente escreve uma
+  configuração e um teste de exemplo, adiciona dependências e se oferece para
+  configurar seu agente de código. Ele mantém os arquivos existentes.
 
   <Tabs>
     <Tab title="Web">
@@ -190,10 +189,11 @@ test('Settings opens', async ({ app, screen }) => {
 
   <ModelProvider show="env" />
 
-  O assistente escreve a configuração para o Vercel AI Gateway, o OpenRouter e
-  endpoints compatíveis com a OpenAI. Para outro provedor, substitua a
-  importação do modelo e o valor de `model` em `e2e.config.ts`, e use `agent`
-  como `agents.default`:
+  O assistente escreve a configuração para o Vercel AI Gateway, o OpenRouter,
+  endpoints compatíveis com a OpenAI e, a partir do `e2e` 0.27.0, para o
+  [Claude Code e o Codex](/subscriptions#use-your-coding-agent). Para outro
+  provedor, substitua a importação do modelo e o valor de `model` em
+  `e2e.config.ts`, e use `agent` como `agents.default`:
 
   <ModelProvider show="model" />
 

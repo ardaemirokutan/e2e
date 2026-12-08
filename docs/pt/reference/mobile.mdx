@@ -36,7 +36,7 @@ test('General opens in dark mode', async ({ app, device, screen }) => {
 
 - Importe `test` de `@e2e-dev/mobile` para ter `device` tipado. Declare
   `platforms: ['ios', 'android']` em uma suíte que também roda na web.
-- Escolha **Mobile (iOS/Android)** no `e2e init` para adicionar o pacote com
+- Escolha **Mobile** no `e2e init` para adicionar o pacote com
   um exemplo do app Settings. O iOS precisa do Xcode e de um simulador; o
   Android precisa do Android SDK e de um emulador.
 - O pacote inclui uma versão compatível do `agent-device`; não é preciso
@@ -125,7 +125,8 @@ mobile({ platform: 'ios', device: ['iPhone 17', 'iPhone 17 Pro'] });
 
 - Um nome escolhe um simulador ou emulador pelo nome, pelo UDID do simulador
   ou pelo serial do emulador (`emulator-5554`), ou um aparelho conectado pelo
-  nome.
+  nome ou pelo id com que `agent-device devices --platform <platform>` o
+  lista: o UDID no iOS, o serial do adb no Android.
 - Uma lista é um pool: a engine declara um worker por entrada e o slot de
   worker `n` controla a `n`-ésima entrada, então `workers` igual ou acima do
   tamanho do pool roda os arquivos do alvo em todos os dispositivos ao mesmo
@@ -1095,6 +1096,8 @@ await device.dismissKeyboard();
   pressionável, ainda pode ser atingido.
 - Quando o método falha, a mensagem cita as alternativas: o controle Done ou
   de fechar do próprio app, ou pressionar Enter no campo.
+- [`screen.keyboard.dismiss()`](/reference/screen#screen-keyboard-dismiss)
+  faz o mesmo.
 
 | Lança | Quando |
 | --- | --- |
@@ -1565,7 +1568,8 @@ export interface DeviceSelection {
 `PermissionState`, `DeviceClientConfig`, `DeviceConnection`, `DeviceDaemon`,
 `DeviceProvider`, `DeviceLease`, `DeviceReleaseContext`, `DeviceRequest`,
 `Device`, `DeviceSession`, `DeviceSessionClient`, `DeviceSelection`, `DeviceOrientation`, `BiometricSensor`, `ForegroundApp`,
-`FoldPose`, `InstallAppOptions`, `InstalledApp` e `OpenAppOptions` são exportados de
+`FoldPose`, `InstallAppOptions`, `InstalledApp`, `OpenAppOptions`, `MobileContext`,
+`MobileScreen` e `MobileKeyboard` são exportados de
 `@e2e-dev/mobile`. As exportações de tempo de execução são `mobile` e `test`,
 `describe`, `beforeEach`, `afterEach`, `beforeAll` e `afterAll`, tipados com a
 fixture `device`. Um dispositivo mantém o estado entre testes, então `device`,

@@ -317,6 +317,8 @@ Espera por uma contagem exata de correspondências.
 await expect(screen.getByTestId('todo')).toHaveCount(3);
 ```
 
+Uma contagem que não é um inteiro não negativo é `INVALID_ARGUMENT`.
+
 #### `toHaveAccessibleName`
 
 Espera por um nome acessível.
@@ -360,6 +362,8 @@ ao lado do arquivo de teste, em toda engine que captura pixels. O guia
 
 Espera que a tela, ou a única correspondência de um localizador, fique igual
 à sua captura de tela armazenada: `name`, ou uma nomeada a partir do teste.
+Em um contexto criado por [`context.create()`](/reference/context), o nome padrão
+traz o título do teste e o nome do contexto.
 
 ```ts
 await expect(screen).toHaveScreenshot('home.png');
@@ -607,6 +611,8 @@ qualquer coisa semelhante a um array.
 expect(items).toHaveLength(3);
 ```
 
+Um `expected` que não é um inteiro não negativo é `INVALID_ARGUMENT`.
+
 #### `toHaveProperty`
 
 Exige que a propriedade em `path` exista; com `expected`, que ela seja igual a
@@ -679,6 +685,9 @@ expect(count).toBeGreaterThan(1);
 expect(count).toBeLessThanOrEqual(10);
 ```
 
+Um limite que não é número nem bigint é `INVALID_ARGUMENT`, também na forma
+negada.
+
 #### `toBeCloseTo`
 
 Exige um número dentro de `10 ** -digits / 2` de `expected`.
@@ -688,7 +697,8 @@ expect(totals.lineTotal).toBeCloseTo(60); // digits default: 2
 ```
 
 `toBeCloseTo(60)` aceita 59,996 e rejeita 59,99. Valores infinitos só passam
-quando são o mesmo infinito.
+quando são o mesmo infinito. Um `expected` que não é número é
+`INVALID_ARGUMENT`.
 
 #### `toBeInstanceOf`
 

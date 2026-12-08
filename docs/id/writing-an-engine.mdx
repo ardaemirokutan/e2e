@@ -1,0 +1,364 @@
+---
+title: Menulis engine
+description: "Implementasikan kontrak e2e/engine dengan defineEngine untuk menghubungkan panggilan screen, app, dan agent ke platform UI lain, seperti aplikasi desktop atau TV."
+"og:image": "https://e2e.com/docs/images/og/writing-an-engine.png?v=093c02efc1"
+"twitter:image": "https://e2e.com/docs/images/og/writing-an-engine.png?v=093c02efc1"
+---
+
+Engine menghubungkan panggilan `screen`, `app`, dan agent ke platform UI
+melalui kontrak `e2e/engine`. Tulis engine untuk menguji aplikasi desktop, TV,
+atau platform lain. `@e2e-dev/web` dan `@e2e-dev/mobile` memakai API publik
+`defineEngine` yang sama dan merupakan contoh lengkap.
+
+Halaman ini membangun satu engine dalam TypeScript, yang dijalankan di proses
+runner. Untuk menjalankannya di proses atau bahasa lain, lihat
+[Server engine](/reference/engine-protocol#engine-servers).
+[Engine](/engines) membandingkan kedua jalur tersebut.
+
+Engine hanya mengendalikan antarmuka pengguna. Untuk kotak masuk, database,
+atau API tes, tulis fixture dengan
+[`test.extend`](/reference/test#your-own-fixtures).
+
+## Batas tanggung jawab
+
+Runner mengelola tes dan kebijakan. Engine mengamati dan mengendalikan UI.
+
+| Pemilik | Tanggung jawab |
+| --- | --- |
+| runner | Pengumpulan tes, target, percobaan ulang, hook, sesi. Polling query dan assertion, pemeriksaan satu kecocokan yang ketat, perekaman langkah, batas waktu. Perencanaan agent, prompt, anggaran, ledger. Otorisasi tool, resolusi secret, redaksi berlapis |
+| engine | Satu query langsung, satu pembacaan node. Kelayakan aksi dan pengiriman input untuk satu node. Mekanisme proses, halaman, dan perangkat. Penyamaran sumber untuk observasi yang aman |
+
+`locate` langsung mengembalikan kecocokan saat ini, atau array kosong. Jangan
+mengulang query atau menolak beberapa kecocokan.
+
+## Bentuk sebuah engine
+
+Kembalikan handle dari `defineEngine`. Fungsi ini memvalidasi manifest dan
+menghitung capability engine saat konfigurasi dimuat.
+
+<Note>
+Impor tipe dan helper hanya dari `@e2e-dev/core/engine`; tidak ada subpath
+internal. Deklarasikan `@e2e-dev/core` sebagai peer dependency, agar engine,
+runner, dan program [@e2e-dev/core](/core) memakai satu set kelas error yang
+sama. `e2e/engine` mengekspor ulang modul yang sama, sehingga engine yang
+mengimpornya dan memakai `e2e` sebagai peer tetap berjalan di bawah runner.
+</Note>
+
+Kerangka ini mengasumsikan adaptor `createClient` untuk platform Anda. Node-nya
+harus mengikuti [aturan pohon semantik](#nodes-and-refs).
+
+```ts title="src/index.ts" expandable
+import { ConfigurationError, defineEngine, resolveExpression, type EngineHandle } from '@e2e-dev/core/engine';
+
+export function hyperdrive(options: { device: string }): EngineHandle {
+  const client = createClient(options);
+  let bundleId = '';
+  return defineEngine({
+    name: 'hyperdrive',
+    version: '1.0.0',
+    spiVersion: 1,
+    platform: 'ios',
+    validateApp(app, { targetName }) {
+      if (app.bundleId === undefined) {
+        throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" needs app.bundleId`);
+      }
+    },
+    async init(info) {
+      bundleId = info.app.bundleId!;
+      await client.boot();
+    },
+    async dispose(context) { await client.shutdown({ signal: context.signal }); },
+    async observe() {
+      const screen = await client.snapshot();
+      return {
+        location: screen.title,
+        // One root with a stable id: `perform(root, swipe)` is the viewport swipe.
+        root: { ref: { id: 'root', revision: '' }, role: 'window', children: screen.nodes },
+        viewport: screen.viewport,
+      };
+    },
+    async locate(expression) {
+      const screen = await client.snapshot();
+      return resolveExpression(expression, screen.nodes);
+    },
+    actions: ['tap', 'fill', 'swipe'],
+    async perform(ref, action) {
+      switch (action.kind) {
+        case 'tap': return client.tap(ref.id);
+        case 'fill': return client.type(ref.id, action.value);
+        case 'swipe': return client.scroll(ref.id === 'root' ? undefined : ref.id, action.direction);
+      }
+    },
+    session: {
+      async back() { await client.back(); },
+      async restart() { await client.relaunch(bundleId); },
+    },
+  });
+}
+```
+
+```ts title="e2e.config.ts"
+targets: [{ name: 'phone', engine: hyperdrive({ device: 'iPhone 16' }), app: { bundleId: 'com.example.app' } }],
+```
+
+- `version` wajib ada. Laporan mencantumkannya, dan sesi yang tersimpan hanya
+  dipulihkan pada versi yang menyimpannya. Cache replay tidak memakainya sebagai
+  kunci.
+- `locate` menjawab query `screen`. `resolveExpression` yang diekspor
+  menerapkan aturan query standar pada pohon semantik.
+- Aplikasi yang diuji adalah `app` milik target, bukan opsi engine.
+  `validateApp` memeriksanya saat konfigurasi dimuat. `prepare` dan `init`
+  menerimanya sebagai `info.app`.
+
+## Capability
+
+Metode opsional yang Anda implementasikan menentukan capability engine.
+Pemanggilan ke capability yang tidak ada gagal dengan
+`UNSUPPORTED_CAPABILITY`. Mulailah dengan ini:
+
+| Anggota | Membuka |
+| --- | --- |
+| `observe(context, options?)` | Observasi agent dan cache replay |
+| `perform(ref, action, context)` + `actions` | Aksi node dari jenis yang dideklarasikan, termasuk pengguliran viewport lewat `swipe` |
+| `locate(expression, context)` | `screen`, `Locator`, dan `expect(locator)` |
+| `validateApp(app, info)` | Pemeriksaan `app` milik target saat konfigurasi dimuat. Lempar `INVALID_CONFIG` dengan menyebut `info.targetName` untuk field yang dibutuhkan platform atau tidak dapat dikendalikannya. Lihat [`validateApp`](/reference/engine#validateapp) |
+| `session.{open?,back?,resize?,switchTab?,closeTab?,restart?,reset?}` | `app.open()`, `app.back()`, `app.restart()`, `app.clearState()`, serta verb agent `navigate`, `back`, `resize_viewport`, `switch_tab`, dan `close_tab` |
+
+Aksi pointer, keyboard, state tersimpan, artefak, dan fixture kontribusi juga
+merupakan capability opsional. `actions`, `location`, `pointer`, dan
+`keyboard` memerlukan `observe`. Agent hanya mendapat tool yang dibuka oleh
+jenis yang Anda deklarasikan;
+[Capability di `e2e/engine`](/reference/engine#capabilities) mencantumkan
+setiap anggota dan jenis mana yang membuka tool mana.
+
+Aksi agent dan aksi locator sama-sama sampai ke `perform` sebagai
+`LocatorAction`. Jika satu node tidak dapat melakukan aksi yang
+dideklarasikan, lempar `UNSUPPORTED_CAPABILITY`.
+
+`session.open` menerima URL yang sudah diselesaikan runner. Setelah `restart`
+atau `reset`, runner membuka kembali alamat yang dikonfigurasi lewat `open`.
+Jika engine Anda tidak punya `open`, luncurkan ulang aplikasi di hook
+tersebut.
+
+## Siklus hidup
+
+| Hook | Kapan | Gunakan untuk |
+| --- | --- | --- |
+| `prepare` | Sekali per target, di proses runner, pada eksekusi yang memiliki tes untuk dijalankan | Memasang runtime. `env` yang dikembalikannya sampai ke setiap worker |
+| `init` | Sekali per worker, sebelum percobaan pertamanya | Menyalakan perangkat. Harus bisa berjalan juga pada engine yang sudah di-dispose |
+| `startAttempt` | Sebelum setiap percobaan | Membuat UI untuk tes |
+| `settleAttempt` | Setelah isi tes, dan lagi setelah teardown | Melempar error dari callback tes yang tidak ditunggu langkah mana pun, seperti handler dialog |
+| `endAttempt` | Setelah setiap percobaan, juga setelah awal yang gagal | Membersihkan UI tes. Buat idempoten |
+| `dispose` | Saat worker berhenti, setelah `init` dipanggil, meskipun gagal | Melepas sumber daya worker |
+| `finish` | Sekali per target, setelah worker terakhir selesai, kapan pun `prepare` berjalan | Melepas apa yang diperoleh `prepare` |
+
+Gunakan `info.env` untuk proses yang Anda mulai dan `info.log` untuk
+melaporkan progres. [Siklus hidup di `e2e/engine`](/reference/engine#lifecycle)
+memuat argumen dan anggaran setiap hook.
+
+## Node dan ref
+
+`observe` mengembalikan pohon `SemanticNode`, dan `locate` mengembalikan node
+yang cocok. Beri setiap node id yang tetap unik selama UI hidup. Runner
+menetapkan revisi dan memeriksa apakah node sudah usang.
+
+- Jaga id root tetap stabil di semua observasi. `scroll` milik agent dan
+  `screen.swipe()` memanggil `perform(root, { kind: 'swipe' })`. Swipe pada
+  node lain menggulir di dalam node itu.
+- Saat `perform` menerima `{ id, revision }`, cari id tersebut. Lempar
+  `NODE_STALE` jika node sudah tidak ada.
+- Saat sebuah kecocokan meninggalkan UI ketika `locate` membacanya, lempar
+  `NODE_STALE` yang dapat dicoba ulang. Jangan pernah mengembalikan node yang
+  dibaca dari sesuatu yang sudah hilang: elemen yang dihapus tidak punya
+  ukuran, sehingga `toBeHidden` akan lolos padahal penggantinya tampil di
+  layar. Runner menyelesaikannya lagi dalam batas waktu pemanggil.
+- Batasi ukuran snapshot jika platform dapat mengembalikan pohon tanpa batas,
+  dan atur `truncated` saat batas itu memotong node.
+- Gunakan nama aksesibel dari platform untuk node.
+- Letakkan pengenal tes di `testId`: atribut dokumen, accessibility
+  identifier iOS, resource id Android, atau id otomasi desktop. Query
+  `testId` hanya mencocokkan field itu.
+
+`location` opsional pada observasi, seperti URL atau judul layar, dikirim ke
+model dan laporan, serta menjadi jangkar entri cache replay.
+
+## Keyboard
+
+Implementasikan `keyboard` untuk mengetik ke dalam kontrol setelah agent
+memfokuskannya. `keyboard.type` harus melewati jalur keyboard platform, agar
+aplikasi menerima event tombol yang dihasilkan ketikan manusia: `keydown`,
+`keypress`, `input`, dan `keyup` untuk setiap karakter di browser, keyboard
+perangkat di perangkat. Mengatur nilai tanpa ketikan tidak memenuhi syarat.
+
+- Lempar `NOT_ACTIONABLE` jika tidak ada kontrol yang dapat diedit yang
+  memegang fokus.
+- Hilangkan `dismiss` pada platform tanpa keyboard di layar.
+- `locator.pressSequentially` memakai hook yang sama setelah aksi `focus`.
+
+Untuk `press`, baca tombol seperti `Enter` atau `ControlOrMeta+a` dengan
+`parseKey` yang diekspor. Runner menolak penulisan yang tidak valid dengan
+`INVALID_ARGUMENT`. Petakan tombol yang valid ke platform Anda, dan lempar
+`UNSUPPORTED_CAPABILITY` untuk tombol yang tidak dapat dikirimnya. Lihat
+[tata bahasa tombol](/reference/engine#keys).
+
+## Permukaan khusus visual
+
+Untuk UI tanpa pohon semantik, kembalikan `root` tanpa anak, beserta
+`pixels`, dari `observe`. Implementasikan `performAt` dan deklarasikan
+jenisnya di `pointerActions`.
+
+Agent bertindak lewat tool seperti `tap_at`, dan runner meneruskan titik itu
+ke `performAt` ketika tidak ada node terdaftar di titik tersebut. Aksi
+koordinat hanya diputar ulang pada ukuran viewport yang direkam.
+
+## Menangani secret
+
+Pengisian secret sampai ke engine sebagai aksi `fill` dengan
+`sensitive: true`, tanpa flag capability terpisah. Untuk `type_secret` milik
+agent, runner sudah memeriksa kredensial, observasi, dan field-nya.
+`fill(secret)` dalam tes melewati [pemeriksaan](/reference/security#secret-fills)
+ini. Tangani pengisian itu dengan aman, atau lempar
+`UNSUPPORTED_CAPABILITY`. Screenshot setelahnya tetap dikirim ke model, dengan
+[field aman disamarkan](/reference/security#screenshots-after-a-secret-fill).
+
+Opsi engine juga dapat menerima secret, misalnya kata sandi yang dikirim
+engine ke aplikasi:
+
+1. Terima `string | Secret`. Bedakan keduanya dengan `isSecret` dari
+   `@e2e-dev/core/engine`.
+2. Daftarkan setiap handle di `secrets` milik engine. Pemuatan konfigurasi
+   menolak nama yang tidak dimiliki secret mana pun.
+3. Baca nilainya di `startAttempt` dengan `context.resolveSecret(secret)`.
+
+Runner menyamarkan nilai itu sejak diselesaikan. Ketika aplikasi melihat nilai
+tersebut dalam bentuk lain, seperti header yang dienkode, kembalikan bentuk itu
+dari `resolveSecret(secret, { derived })` agar disamarkan dengan nama yang sama.
+Ini hanya melindungi teks: sesi yang engine-nya menyelesaikan secret tetap
+menyimpan screenshot-nya.
+
+## State adalah kredensial
+
+Snapshot `state` dapat memuat cookie dan token. Runner mengenkripsinya per
+eksekusi, mengikatnya pada eksekusi, target, engine, dan aplikasi, lalu
+menghapusnya setelah eksekusi selesai. Jangan menyimpan, meng-cache, atau
+mencatat snapshot, dan jangan memasukkannya ke error. `restore` harus
+mengganti seluruh state aplikasi yang tersimpan, bukan menggabungkannya.
+
+## Error
+
+Lempar [`EngineError`](/reference/engine#engineerror) dengan salah satu
+kodenya.
+
+- Hanya `NODE_STALE` dan `FRAME_NOT_FOUND` yang dapat dicoba ulang.
+- Gunakan `ACTION_MAY_HAVE_COMMITTED` ketika aksi mungkin sudah berlaku,
+  sehingga runner tidak mengulanginya.
+- `INVALID_STATE` menjadi `APP_NOT_OPEN`, dan `UNSUPPORTED_CAPABILITY` adalah
+  error konfigurasi.
+- Error yang tidak dikenal menjadi kegagalan infrastruktur.
+
+## Fixture kontribusi
+
+Engine dapat menyumbangkan fixture seperti `browser` atau `device`. Bagi tes,
+fixture ini adalah [fixture bawaan](/reference/test#fixtures). Bungkus
+metodenya dengan `context.fixture` untuk merekam setiap panggilan sebagai
+langkah `<fixture>.<method>`, lengkap dengan artefak dan kegagalannya sendiri.
+Fixture berjalan di proses runner, di samping tes. Server engine
+mendapatkannya dari `connectEngine`; lihat
+[Biarkan pekerjaan host di klien](/reference/engine-protocol#keep-host-work-on-the-client).
+
+```ts
+fixtures: {
+  device: (context) => context.fixture('device', {
+    async setNetwork(state: 'online' | 'offline') { await client.network(state); },
+    async home() { await client.home(); },
+  }, {
+    setNetwork: { kind: 'resource', label: (state) => state },
+    home: { kind: 'resource' },
+  }),
+},
+```
+
+```ts title="tests/fixtures.ts"
+import { test as base } from 'e2e';
+import type { Device } from 'e2e-engine-hyperdrive';
+
+export const test = base.extend<{ device: Device }>();
+```
+
+Konteks fixture juga menyediakan pemeriksaan kebijakan URL, batas waktu,
+anggaran, artefak, serta pabrik locator dan assertion, seperti
+`expectable(target, factory)` untuk `expect(fixture)`. Lihat
+[Fixture kontribusi di `e2e/engine`](/reference/engine#contributed-fixtures).
+
+## Tab, jendela, dan pengguna kedua
+
+Tersedia mulai `e2e` 0.27.0.
+
+Engine dengan tab atau jendela mendeklarasikan `screens`, dengan `list`,
+`activate`, `close`, dan opsional `open`. Tes kemudian menjangkau masing-masing
+lewat [`context.screens()`](/reference/context), sementara `screen`-nya tetap
+pada yang pertama. Setiap panggilan menyebut layarnya di
+`OperationContext.screen`: id yang dikembalikan `list` Anda, atau
+`FIRST_SCREEN`. Jangan pernah memberi layar id `first`, karena itu adalah
+nilai `FIRST_SCREEN`. Baca atau bertindaklah pada layar itu tanpa
+menjadikannya aktif. Tanpa `screen`, panggilan menuju layar yang aktif,
+seperti panggilan agent.
+
+Dua anggota opsional lain dibangun di atasnya:
+
+- `members: { context?, screen? }` menambahkan metode ke `context` dan ke
+  setiap layar, seperti `url()` pada tab browser, sebagai pengganti fixture
+  baru.
+- `sibling()` mengembalikan handle baru dengan opsi yang sama, yang
+  memungkinkan `context.create()` membuka pengguna kedua yang terisolasi.
+
+Ketiganya bersifat tambahan, dan `spiVersion` tetap `1`. Lihat
+[Layar di `e2e/engine`](/reference/engine#screens).
+
+## Kirim paket tool
+
+Untuk operasi platform yang tidak ada di set aksi, kirim
+[tool proyek](/tools) yang dibuat dengan `defineTool`, dengan `platforms`
+diatur agar masing-masing hanya tampil pada target yang kompatibel, seperti
+yang dilakukan `@e2e-dev/mobile/tools`.
+
+## Membukanya dengan nama
+
+Ekspor pabrik engine sebagai ekspor default paket. Dengan begitu, coding agent
+dapat membuka [sesi MCP](/reference/mcp#without-a-config) pada engine di
+direktori tanpa konfigurasi:
+
+```ts title="src/index.ts"
+export default function kiosk(options?: KioskOptions) {
+  return defineEngine({ /* ... */ });
+}
+```
+
+```txt
+open_session {engine: {package: "kiosk-engine", options: {lane: 2}}}
+```
+
+Pabrik menerima `options`, atau `undefined` ketika agent hanya memberi nama
+paket. Kembalikan engine baru pada setiap panggilan, agar setiap sesi
+mendapat engine miliknya sendiri.
+
+## Memverifikasinya
+
+Jalankan file tes terhadap engine Anda. Periksa urutan siklus hidup,
+observasi, aksi, error, dan capability yang tidak didukung.
+[`engine-contract.test.ts`](https://github.com/e2e-inc/e2e/blob/main/packages/e2e/tests/integration/engine-contract.test.ts)
+memuat contoh pemeriksaan ini.
+
+## Berikutnya
+
+<CardGroup cols={2}>
+  <Card title="e2e/engine" icon="book" href="/reference/engine">
+    Setiap tipe, hook, dan kode error dari kontrak.
+  </Card>
+  <Card title="Referensi engine mobile" icon="mobile-screen" href="/reference/mobile">
+    Engine perangkat lengkap untuk dibaca berdampingan.
+  </Card>
+  <Card title="Server engine" icon="network-wired" href="/reference/engine-protocol#engine-servers">
+    Jalankan engine di proses, mesin, atau bahasa lain.
+  </Card>
+</CardGroup>

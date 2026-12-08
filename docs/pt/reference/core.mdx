@@ -170,6 +170,7 @@ lança um `AggregateError` com as falhas.
 | --- | --- |
 | `screen` | [`Screen`](/reference/screen) |
 | `app` | [`App`](/reference/app) |
+| [`context`](#context) | `SessionContext` |
 | `platform` | `string` |
 | `browser` | [`Browser`](/reference/web), com `web()` |
 | `device` | [`Device`](/reference/mobile), com `mobile()` |
@@ -185,6 +186,27 @@ rodando falha com `CANCELLED`, assim como toda operação depois de `close`.
   Aguarde toda chamada. Uma chamada não aguardada é rejeitada sem
   tratamento quando a sessão dela fecha, e o Node.js encerra o programa nesse ponto.
 </Note>
+
+#### `context`
+
+Disponível a partir do `@e2e-dev/core` 0.27.0.
+
+A sessão como um [`context`](/reference/context): seu `name`, `target`, `app`
+e `screen` e, em uma engine com abas ou janelas, `screens()` e
+`waitForScreen()`. `session.screen` continua na primeira aba ou janela.
+
+```ts
+const receipt = await session.context.waitForScreen(() => session.screen.getByRole('link', 'Receipt').tap());
+```
+
+O tipo do contexto da sessão, `SessionContext`, não tem `agent`, `create()` nem
+`close()`:
+
+| Em vez de | Use |
+| --- | --- |
+| `context.agent` | [`createAgent(session)`](#createagent) de `@e2e-dev/core/agent` |
+| `context.create()` | [`newSession()`](#newsession) em um segundo host de `launch()` |
+| `context.close()` | `session.close()` |
 
 #### `saveState`
 

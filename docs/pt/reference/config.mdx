@@ -1341,7 +1341,7 @@ use os [modelos `e2e/oauth/*`](/subscriptions).
 | Gateway | Construtor | Pacote | Lê |
 | --- | --- | --- | --- |
 | [Vercel AI Gateway](https://vercel.com/docs/ai-gateway) | `gateway('openai/gpt-6-luna-fast')` | `ai` | `AI_GATEWAY_API_KEY` ou, sem ela, um token OIDC da Vercel |
-| [OpenRouter](https://openrouter.ai/models) | `openrouter('openai/gpt-6-luna-fast')` | `@openrouter/ai-sdk-provider` | `OPENROUTER_API_KEY` |
+| [OpenRouter](https://openrouter.ai/models) | `openrouter('openai/gpt-6-luna')` | `@openrouter/ai-sdk-provider` | `OPENROUTER_API_KEY` |
 | Qualquer endpoint compatível com a OpenAI | `createOpenAICompatible({ name, baseURL, apiKey? }).chatModel('llama3.2')` | `@ai-sdk/openai-compatible` | `apiKey`, quando o endpoint precisa de uma |
 | Um provedor diretamente | `openai('gpt-6-luna')`, `anthropic(...)`, ... | `@ai-sdk/openai`, `@ai-sdk/anthropic`, ... | a variável do próprio provedor |
 
@@ -2298,6 +2298,7 @@ interface TestFilterCandidate {
   readonly titlePath: readonly string[];
   readonly tags: readonly string[];
   readonly setupFile?: string;
+  readonly setupFiles?: readonly string[];
 }
 
 interface TestFilterContext {
@@ -2330,6 +2331,7 @@ interface TestFilterResult {
 | `TestFilterCandidate.titlePath` | Os títulos dos describes, depois o título do teste. |
 | `TestFilterCandidate.tags` | As tags da cadeia de describes, depois as do próprio teste. |
 | `TestFilterCandidate.setupFile` | Caminho, relativo ao projeto, do arquivo do teste de preparação que salva a sessão do teste. Ausente quando não há um. |
+| `TestFilterCandidate.setupFiles` | Caminhos, relativos ao projeto, dos arquivos dos testes de preparação que salvam a `session` do teste e cada uma das suas [`sessions`](/reference/test#sessions). Ausente quando não há nenhum. Disponível a partir do `e2e` 0.27.0. |
 | `TestFilterContext.projectRoot` | Raiz absoluta do projeto, escrita como no disco, assim como `changes.root`. |
 | `TestFilterContext.configFile` | O arquivo de configuração que a execução carregou, relativo a `changes.root`, assim como `changes.files`. `undefined` para um objeto de configuração ou um arquivo fora do repositório. |
 | `TestFilterContext.signal` | É abortado quando a execução é interrompida, ou com um `TimeoutError` depois de 5 minutos. |

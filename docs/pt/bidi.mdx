@@ -117,7 +117,8 @@ os membros abaixo.
 | Página | `locator`, `frameLocator`, `evaluate` |
 | Entrada | `keyboard.press`, `down`, `up`, `type`; `mouse.move`, `wheel`, `down`, `up` |
 | Cookies | `cookies`, `setCookies`, `clearCookies` |
-| Abas e diálogos | `tabs`, `newTab`, `waitForPopup`, `onDialog` |
+| Diálogos | `onDialog` |
+| Telas | Cada aba é uma tela do [`context`](/reference/context) do teste, como na engine web: `context.screens()`, `waitForScreen()`, `newScreen()` e `context.create()` para um segundo usuário |
 | Viewport | `setViewport` |
 | Matchers | `expect(browser).toHaveURL`, `toHaveTitle`, `toHaveClass` |
 

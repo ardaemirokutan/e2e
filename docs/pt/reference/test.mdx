@@ -754,11 +754,11 @@ e não tem worker para encerrar: um event loop bloqueado trava essa execução.
 | [`video`](#video) | `RecordingMode` | o da execução |
 | [`serial`](#serial) | `boolean` | - |
 | [`parallel`](#parallel) | `boolean` | - |
-| [`sessions`](#sessions) | `readonly string[]` | obrigatório |
+| [`sessions`](#sessions) | `readonly string[]` | - |
 
-`test` aceita todas as opções, exceto `serial`, `parallel` e `sessions`.
-`describe` aceita todas as opções, exceto `sessions`. `test.setup` exige
-`sessions` e não aceita `session`, `only`, `skip` nem `fail`.
+`test` aceita todas as opções, exceto `serial` e `parallel`. `describe`
+aceita todas as opções. `test.setup` exige `sessions`, onde lista as sessões
+que salva, e não aceita `session`, `only`, `skip` nem `fail`.
 
 Ordem de resolução: teste, grupo mais próximo, grupos externos, configuração,
 padrão embutido. Dentro de um [grupo serial](#serial), valem `retries`, `trace` e
@@ -966,7 +966,7 @@ describe('checkout', { serial: true }, () => {
 
 | Lança | Quando |
 | --- | --- |
-| `COLLECTION_ERROR` | Um membro define `retries`, `trace`, `video`, `session`, `platforms`, `targets`, `skip`, `only` ou um `serial` aninhado. |
+| `COLLECTION_ERROR` | Um membro define `retries`, `trace`, `video`, `session`, `sessions`, `platforms`, `targets`, `skip`, `only` ou um `serial` aninhado. |
 | `COLLECTION_ERROR` | Um `describe` dentro do grupo define `targets`. |
 | `COLLECTION_ERROR` | Um membro é registrado por `test.skip(title, fn)`, `test.todo(title)`, `test.skipIf`, `test.runIf` ou `test.fixme(title, fn)`. |
 
@@ -1018,18 +1018,40 @@ describe('reports', { parallel: true }, () => {
 
 #### `sessions`
 
-Só em `test.setup`. Os nomes das sessões que o teste de preparação precisa salvar.
+Um nome, duas opções: em `test`, a opção lista as sessões das quais um teste
+inicia contextos, e em `test.setup`, as que uma preparação salva.
+
+`sessions` em `test` e `describe` está disponível a partir do `e2e` 0.27.0:
+versões anteriores só a aceitam em `test.setup`.
+
+Em `test` e `describe`: as sessões salvas das quais o teste inicia mais
+contextos, com [`context.create({ name, session })`](/reference/context#create).
+Os testes de preparação delas rodam primeiro, como o de [`session`](#session).
+A lista mais interna prevalece.
+
+```ts
+test('reviews a draft', { session: 'author', sessions: ['reviewer'] }, async ({ context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+});
+```
+
+Em `test.setup`: os nomes das sessões que o teste de preparação precisa
+salvar. A opção é obrigatória e não pode ser vazia.
 
 ```ts
 test.setup('authenticate', { sessions: ['member', 'admin'] }, async ({ session }) => {});
 ```
 
-Um array estático e não vazio de nomes únicos. Cada nome corresponde a
+Um array estático de nomes únicos. Cada nome corresponde a
 `/^[A-Za-z0-9_.-]{1,128}$/`. Veja [`test.setup`](#test-setup).
+
+| Lança | Quando |
+| --- | --- |
+| `COLLECTION_ERROR` | Um valor que não é uma lista de nomes de sessão, um nome repetido ou um nome que nenhum teste de preparação salva. |
 
 ### Fixtures
 
-As fixtures embutidas são as fixtures que um `test` tem sem `test.extend`: seis
+As fixtures embutidas são as fixtures que um `test` tem sem `test.extend`: sete
 em toda engine e as que a engine do alvo fornece. Cada uma tem um escopo em
 cada engine.
 
@@ -1038,6 +1060,7 @@ cada engine.
 | [`agent`](/reference/agent) | `Agent` | teste | teste |
 | [`app`](/reference/app) | `App` | teste | worker |
 | [`screen`](/reference/screen) | `Screen` | teste | worker |
+| [`context`](/reference/context) | `Context` | teste | teste |
 | `platform` | `string` | worker | worker |
 | [`request`](/reference/request) | `APIRequest` | teste | teste |
 | [`services`](#services) | `Record<string, unknown>` | worker | worker |
@@ -1467,6 +1490,7 @@ export interface TestOptions {
   platforms?: readonly string[];
   targets?: readonly string[];
   session?: string;
+  sessions?: readonly string[];
   agentContext?: string;
   agent?: string | readonly string[];
   trace?: RecordingMode;
@@ -1482,7 +1506,7 @@ export interface DescribeConfigureOptions {
   parallel?: boolean;
 }
 
-export interface SetupOptions extends Omit<TestOptions, 'session' | 'only' | 'skip' | 'fail' | 'agent'> {
+export interface SetupOptions extends Omit<TestOptions, 'session' | 'sessions' | 'only' | 'skip' | 'fail' | 'agent'> {
   sessions: readonly string[];
   agent?: string;
 }
@@ -1495,6 +1519,7 @@ export interface TestFixtures {
   readonly agent: Agent;
   readonly app: App;
   readonly screen: Screen;
+  readonly context: Context;
   readonly platform: string;
   readonly request: APIRequest;
   readonly services: Readonly<Record<string, unknown>>;
@@ -1518,7 +1543,8 @@ export type SuiteFixtures = WorkerFixtures;
 | --- | --- |
 | `agent` | Passos do agente. Adquirir o agente embutido sem um modelo configurado é `MODEL_UNAVAILABLE`. |
 | `app` | Ciclo de vida do app: abrir, reiniciar, limpar o estado, voltar, captura de tela, gravação. |
-| `screen` | Consultas semânticas e as ações nas correspondências de cada consulta. |
+| `screen` | Consultas semânticas e as ações nas correspondências de cada consulta, na primeira tela do contexto do teste durante todo o teste. |
+| `context` | O [contexto](/reference/context) do próprio teste: o `app`, a `screen` e o `agent` desse contexto e, em uma engine com abas ou janelas, as outras telas dele. |
 | `platform` | O rótulo da plataforma do alvo: `web`, `ios`, `android` ou uma string própria de uma engine. |
 | `request` | Chamadas HTTP, cada uma delas um passo. Um caminho é resolvido em relação à URL do app. |
 | `services` | Veja [`services`](#services). As sessões de um mesmo host de `openHost` compartilham a mesma cópia. |

@@ -1,0 +1,490 @@
+---
+title: Protokol engine
+description: "Referensi protokol engine e2e, pesan JSON-RPC yang dipakai runner untuk mengendalikan engine di proses lain, di mesin lain, atau dalam bahasa lain."
+---
+
+Protokol engine adalah [kontrak engine](/reference/engine) dalam bentuk pesan
+JSON-RPC. Runner mengendalikan setiap engine melaluinya. [Server
+engine](#engine-servers) menjawabnya di luar proses runner: di proses anak, di
+mesin lain, atau di perangkat, ditulis dalam bahasa apa pun.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { connectEngine, spawnTransport } from 'e2e/engine';
+
+export default {
+  targets: [
+    {
+      name: 'kiosk',
+      engine: connectEngine({
+        manifest: {
+          name: 'kiosk',
+          version: '1.0.0',
+          spiVersion: 1,
+          platform: 'kiosk',
+          methods: ['engine/observe', 'engine/perform'],
+          actions: ['tap'],
+        },
+        transport: spawnTransport({ command: './kiosk-engine' }),
+        resolveLocators: true,
+      }),
+    },
+  ],
+} satisfies E2EConfig;
+```
+
+## Referensi
+
+| Fungsi | Mengembalikan |
+| --- | --- |
+| [`connectEngine`](#connectengine) | `EngineHandle` |
+| [`serveEngine`](#serveengine) | `Promise<void>` |
+| [`describeEngine`](#describeengine) | `EngineManifest` |
+| [`spawnTransport`](#spawntransport) | `EngineTransport` |
+| [`socketTransport`](#sockettransport) | `EngineTransport` |
+| [`loopbackTransport`](#loopbacktransport) | `EngineTransport` |
+
+### `connectEngine`
+
+Mengubah server engine menjadi handle engine, nilai yang diterima `engine`
+milik target.
+
+```ts
+export function connectEngine(options: ConnectEngineOptions): EngineHandle;
+
+export interface ConnectEngineOptions {
+  readonly manifest: EngineManifest;
+  readonly transport: EngineTransport;
+  readonly initializationOptions?: JsonValue;
+  readonly secrets?: readonly Secret[];
+  readonly fixtures?: Engine['fixtures'];
+  readonly members?: Engine['members'];
+  readonly sibling?: Engine['sibling'];
+  readonly validateApp?: Engine['validateApp'];
+  readonly resolveLocators?: boolean;
+  readonly session?: EngineSession;
+}
+```
+
+Manifest menyatakan apa yang dijawab server. Runner membacanya saat konfigurasi
+dimuat, sebelum server apa pun berjalan. Server dengan manifest yang berbeda
+gagal pada koneksi pertamanya, dan error menyebut setiap field yang berbeda.
+
+Di runner, satu koneksi per target hidup dari `prepare` sampai `finish`, dan
+hanya dibuka ketika server menjawab `lifecycle/prepare` atau
+`lifecycle/finish`. Di setiap worker, satu koneksi hidup dari `init` sampai
+`dispose`. `e2e doctor` membuka satu koneksi `doctor` per target khusus untuk
+`lifecycle/doctor` dan menutupnya sesudahnya. Transport boleh memulai server
+untuknya, seperti yang dilakukan `spawnTransport`, tetapi tidak boleh
+menyediakan mesin, meminjam perangkat, atau memasang aplikasi. Pada sinyal
+doctor, server diberi 5 detik untuk menjawab sebelum koneksi ditutup.
+Pemanggilan operasi di luar `init`..`dispose` gagal dengan `INVALID_STATE`.
+Worker yang tidak pernah menjalankan `init` tidak memiliki koneksi, sehingga
+server tidak menerima `lifecycle/dispose` untuknya.
+Apakah dua koneksi berbagi state adalah pilihan server: server yang di-spawn
+mendapat satu proses per koneksi, dan server loopback atau socket dapat
+melayani semuanya dari satu engine.
+
+Dengan `resolveLocators`, untuk server tanpa `engine/locate`, setiap `locate`
+mengamati dan menyelesaikan ekspresi dengan
+[`resolveExpression`](/reference/engine#resolveexpression), sehingga server
+hanya perlu menghasilkan pohon.
+`fixtures`, `validateApp`, `secrets`, dan `session` berjalan di klien; lihat
+[Biarkan pekerjaan host di klien](#keep-host-work-on-the-client).
+
+<Warning>
+`lifecycle/prepare`, `lifecycle/init`, `lifecycle/finish`, dan
+`lifecycle/doctor` membawa environment eksekusi, termasuk kunci model dan nilai
+`E2E_SECRET_*`, dan `attempt/resolveSecret` menjawab dengan teks biasa.
+Sambungkan hanya ke server yang Anda percayai, melalui kanal yang Anda
+percayai: `socketTransport` tidak mengenkripsi.
+</Warning>
+
+| Melempar | Ketika |
+| --- | --- |
+| `INVALID_CONFIG` | Manifest salah bentuk: metode yang tidak dikenal, metode yang tercantum dua kali, atau anggota yang ditolak `defineEngine`, seperti `platform` yang hilang, `keyboard/type` tanpa `keyboard/press`, `engine/perform` tanpa `actions`, atau `engine/perform` tanpa `engine/observe`. |
+| `ENGINE_FAILURE` | Manifest server berbeda, atau koneksi menutup di tengah panggilan. Pesan memuat diagnostik transport, seperti baris stderr terakhir server. |
+
+### `serveEngine`
+
+Melayani engine yang dibuat dengan `defineEngine` melalui satu koneksi, sampai
+klien mengirim `exit` atau stream menutup.
+
+```ts
+export function serveEngine(
+  engine: EngineHandle | ((initializationOptions: unknown) => EngineHandle | Promise<EngineHandle>),
+  streams?: MessageStreams, // default: process.stdin and process.stdout
+): Promise<void>;
+```
+
+Bentuk pabrik menerima `initializationOptions` yang dikirim klien. Lihat
+[Menjalankan engine TypeScript sebagai server](#serve-a-typescript-engine)
+untuk server dan konfigurasinya, serta apa yang harus dijauhkan dari stdout.
+
+### `describeEngine`
+
+Mengembalikan manifest yang diumumkan `serveEngine` untuk sebuah handle engine:
+anggota statisnya, metode yang dijawab anggota yang dideklarasikan, serta
+`lifecycle/startAttempt` dan `lifecycle/endAttempt`, yang selalu dijawab
+`serveEngine`. Gunakan untuk mendeklarasikan manifest engine TypeScript yang
+dilayani di tempat lain.
+
+```ts
+export function describeEngine(engine: EngineHandle): EngineManifest;
+```
+
+### `spawnTransport`
+
+Memulai server sebagai proses anak untuk setiap koneksi dan berkomunikasi
+melalui stdin dan stdout-nya.
+
+```ts
+export function spawnTransport(options: {
+  readonly command: string;
+  readonly args?: readonly string[];
+  readonly env?: Readonly<Record<string, string>>;
+  readonly cwd?: string; // default: the project root
+}): EngineTransport;
+```
+
+`env` ditambahkan ke environment worker.
+Menutup koneksi mengakhiri stdin, mengirim `SIGTERM`, dan mengirim `SIGKILL`
+ketika anggaran pembersihan habis.
+Ketika stdout server berakhir, koneksi menutup. Error menyebut kode keluar atau
+sinyal dan baris stderr terakhir.
+
+### `socketTransport`
+
+Terhubung ke server yang sudah mendengarkan di port TCP, di mesin ini atau
+mesin lain. Menutup koneksi mengakhiri socket; server tetap berjalan.
+
+```ts
+export function socketTransport(options: { readonly host: string; readonly port: number }): EngineTransport;
+```
+
+### `loopbackTransport`
+
+Melayani engine di proses ini melalui stream di memori. Setiap panggilan tetap
+melewati protokol, diserialisasi seperti pada transport lain.
+
+```ts
+export function loopbackTransport(engine: EngineHandle): EngineTransport;
+```
+
+## Server engine
+
+Server engine adalah apa pun yang menjawab [pesan](#messages) di bawah.
+[`connectEngine`](#connectengine) mengubahnya menjadi handle engine.
+
+### Biarkan pekerjaan host di klien
+
+Beberapa anggota memegang fungsi, atau memerlukan mesin tempat runner berada.
+Berikan ke `connectEngine`; semuanya berjalan di proses runner:
+
+| Opsi | Berjalan di klien |
+| --- | --- |
+| `fixtures` | Pabrik fixture, seperti fixture `device`. Fixture ini menjangkau server melalui anggota engine. |
+| `members` | Apa yang ditambahkan engine ke `context` dan setiap `screen`. Lihat [Anggota context dan screen](/reference/engine#context-and-screen-members). |
+| `sibling` | Koneksi baru dari engine yang sama untuk `context.create()`. Lihat [`sibling`](/reference/engine#sibling). |
+| `validateApp` | Pemeriksaan aplikasi saat konfigurasi dimuat. |
+| `secrets` | Handle `secrets.get()` yang dapat diselesaikan server. |
+| `session` | Hook sesi yang menggantikan milik server, seperti meluncurkan ulang aplikasi dengan `simctl`. |
+
+```ts
+const engine = connectEngine({
+  manifest,
+  transport,
+  session: { restart: (operation) => relaunch(operation) },
+  fixtures: {
+    device: (context) => context.fixture('device', { back: () => engine.session!.back!(context.operation()) }, { back: { kind: 'resource' } }),
+  },
+});
+```
+
+### Menjalankan engine TypeScript sebagai server
+
+[`serveEngine`](#serveengine) menjawab protokol dengan engine `defineEngine`.
+Jalankan sebagai perintah `spawnTransport`, dan deklarasikan manifest-nya
+dengan [`describeEngine`](#describeengine).
+
+```ts title="server.ts"
+import { serveEngine } from 'e2e/engine';
+import { kiosk } from './src/index.ts';
+
+await serveEngine((options) => kiosk(options as { host: string }));
+```
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { connectEngine, describeEngine, spawnTransport } from 'e2e/engine';
+import { kiosk } from './src/index.ts';
+
+export default {
+  targets: [
+    {
+      name: 'kiosk',
+      engine: connectEngine({
+        manifest: describeEngine(kiosk({ host: 'localhost' })),
+        transport: spawnTransport({ command: 'node', args: ['server.ts'] }),
+        initializationOptions: { host: 'localhost' },
+      }),
+    },
+  ],
+} satisfies E2EConfig;
+```
+
+Biarkan log server sendiri di stderr, karena stdout membawa protokol.
+Pastikan proses anak yang di-spawn server tidak mewarisi stdout, atau
+permintaan akan menggantung menunggu proses itu keluar. Ketika server keluar
+tanpa diduga saat permintaan berlangsung, error
+[menyebut kode keluar atau sinyal dan baris stderr terakhir](#spawntransport).
+
+### Menulis server dalam bahasa lain
+
+Server membaca dan menulis [protokol dasar](#messages) dan menjawab:
+
+1. [`initialize`](#lifecycle), dengan `{ protocolVersion: 1, manifest }`.
+   Tolak versi protokol lain.
+2. Setiap [metode](#engine-methods) yang dicantumkan [manifest](#manifest)-nya,
+   seperti `engine/observe`.
+3. `shutdown`, lalu notifikasi `exit`, setelah itu server berhenti.
+
+Abaikan notifikasi yang tidak Anda kenal. Laporkan kegagalan sebagai
+[error](#errors) yang dapat diklasifikasikan runner seperti engine lokal.
+
+### Menulis transport
+
+Tulis transport ketika server memerlukan persiapan terlebih dahulu, seperti
+aplikasi yang dipasang di perangkat dan port yang diteruskan ke sana. `open`
+menerima aplikasi milik target, karena server di tempat lain tidak dapat
+membaca file proyek. Koneksi `doctor`, yang dibuka `e2e doctor`, hanya
+memeriksa: lewati pemasangan di sana. [Tipe](#types) memuat antarmukanya.
+
+```ts
+import type { EngineTransport } from 'e2e/engine';
+
+export function deviceTransport(serial: string): EngineTransport {
+  return {
+    label: `device ${serial}`,
+    async open(context) {
+      if (context.role !== 'doctor' && context.app?.appPath !== undefined) {
+        await install(serial, context.app.appPath);
+      }
+      const socket = await forward(serial, context.signal);
+      return { input: socket, output: socket, close: async () => void socket.destroy() };
+    },
+  };
+}
+```
+
+## Pesan
+
+Protokol dasarnya adalah
+[milik Language Server Protocol](https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#baseProtocol):
+pesan JSON-RPC 2.0 dalam UTF-8, masing-masing didahului header
+`Content-Length` dan satu baris kosong. Kedua sisi boleh mengirim permintaan
+dan notifikasi.
+
+### Siklus hidup
+
+Koneksi dibuka dan ditutup seperti koneksi LSP.
+
+| Pesan | Arah | Params | Hasil |
+| --- | --- | --- | --- |
+| `initialize` | permintaan, klien ke server | `{ protocolVersion: 1, clientInfo, role, initializationOptions? }` | `{ protocolVersion: 1, manifest }` |
+| `initialized` | notifikasi, klien ke server | `{}` | - |
+| `shutdown` | permintaan, klien ke server | - | `null` |
+| `exit` | notifikasi, klien ke server | - | - |
+
+Setiap sisi menolak `protocolVersion` selain `1`. Setelah `shutdown`, sinyal
+dibiarkan apa adanya. Ketika koneksi menutup tanpa `shutdown`, setiap sinyal
+yang dipegangnya dibatalkan.
+
+### Manifest
+
+JSON Schema-nya disertakan dalam paket `e2e` sebagai
+`schema/engine-manifest-v1.schema.json`.
+
+```ts
+export interface EngineManifest {
+  readonly name: string;
+  readonly version: string;
+  readonly spiVersion: 1;
+  readonly platform: string;
+  readonly workers?: number;
+  readonly methods: readonly EngineMethod[];
+  readonly actions?: readonly LocatorActionKind[];
+  readonly pointerActions?: readonly PointerActionKind[];
+  readonly tapModifiers?: boolean;
+  readonly selectsDevice?: boolean;
+  readonly grantsAllPermissions?: boolean;
+  readonly launchArgumentValues?: boolean;
+  readonly fileApps?: boolean;
+  readonly fullPageScreenshots?: boolean;
+  readonly isolation?: 'worker';
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `methods` | Metode engine yang dijawab server. Metode yang dihilangkan berarti capability yang tidak dimiliki engine. |
+| `actions` | Wajib bersama `engine/perform`. |
+| `pointerActions` | Wajib bersama `engine/performAt`. |
+| `selectsDevice` | Memerlukan `lifecycle/prepare`. |
+| `isolation` | Dihilangkan untuk `'attempt'`. |
+
+Anggota lain bermakna sama seperti pada
+[`Engine`](/reference/engine#capabilities).
+
+### Metode engine
+
+Setiap metode adalah satu anggota engine, permintaan dari klien ke server.
+Params-nya adalah argumen anggota itu menurut nama, dengan setiap
+`OperationContext` sebagai `operation`. `ENGINE_METHODS` mencantumkannya.
+
+| Metode | Params | Hasil |
+| --- | --- | --- |
+| `engine/observe` | `{ operation, options? }` | `EngineSnapshot` |
+| `engine/readStyle` | `{ ref, properties, operation }` | `ComputedStyleValues` |
+| `engine/viewportIntersection` | `{ ref, operation }` | `ViewportIntersection`; hilangkan `ratio`, jangan pernah `null`, ketika platform tidak dapat mengukurnya |
+| `engine/locate` | `{ expression, operation }` | `SemanticNode[]` |
+| `engine/perform` | `{ ref, action, operation }` | `null` |
+| `engine/performAt` | `{ point, action, operation }` | `null` |
+| `keyboard/type` | `{ text, options: { replace }, operation }` | `null` |
+| `keyboard/press` | `{ key, operation }` | `null` |
+| `keyboard/dismiss` | `{ operation }` | `null` |
+| `screens/list` | `{ operation }` | `EngineScreen[]` |
+| `screens/activate`, `screens/close` | `{ id, operation }` | `null` |
+| `screens/open` | `{ operation }` | `EngineScreen` |
+| `state/capture` | `{ operation }` | `EngineState` |
+| `state/restore` | `{ state, operation }` | `null` |
+| `artifacts/screenshot` | `{ label?, operation, options? }` | `{ path }` atau `{ data, mediaType }` |
+| `artifacts/startVideo` | `{ operation }` | `null` |
+| `artifacts/stopVideo` | `{ operation }` | `VideoSegment[]` |
+| `session/open` | `{ url, operation }` | `null` |
+| `session/openLink` | `{ url, operation }` | `null` |
+| `session/back`, `session/restart`, `session/reset` | `{ operation }` | `null` |
+| `session/resize` | `{ size: { width, height }, operation }` | `null` |
+| `session/switchTab` | `{ index, operation }` | `null` |
+| `session/closeTab` | `{ index, operation }` | `null` |
+| `lifecycle/prepare` | `EnginePrepareInfo` tanpa `log` | `EnginePrepareResult` atau `null` |
+| `lifecycle/finish` | `EngineFinishInfo` tanpa `log` | `null` |
+| `lifecycle/doctor` | `EngineDoctorInfo` tanpa `log` | `EngineDoctorCheck[]` |
+| `lifecycle/init` | `EngineInitInfo` tanpa `log` | `null` |
+| `lifecycle/startAttempt` | `{ attemptId, artifactsDir, signal, screens }` | `null` |
+| `lifecycle/settleAttempt`, `lifecycle/endAttempt` | `{ signal, timeoutMs }` | `null` |
+| `lifecycle/dispose` | `{ signal, timeoutMs, reuseSignal? }` | `null` |
+
+`artifacts/screenshot` mengembalikan `{ data, mediaType: 'image/png' }`,
+gambar dalam base64, ketika server tidak dapat menulis ke direktori artefak
+percobaan, seperti server di perangkat. Klien menuliskannya di bawah
+`screenshots/`. Byte yang tiba setelah `lifecycle/endAttempt` dikirim untuk
+percobaan yang memintanya, atau setelah percobaan itu berakhir, dibuang, dan
+panggilan gagal dengan `INVALID_STATE`.
+Piksel observasi melintas dengan cara yang sama: `pixels.data` adalah base64.
+Buffer payload file juga melintas sebagai base64 di `engine/perform`; engine
+menerimanya sebagai byte `Uint8Array`.
+
+`path` yang dikembalikan server, dari `artifacts/screenshot` atau dalam segmen
+dari `artifacts/stopVideo`, harus menunjuk file di bawah direktori artefak
+percobaan yang memintanya. Yang absolut, naik di atas direktori itu
+dengan `..`, atau keluar lewat tautan simbolik membuat panggilan gagal dengan
+`ENGINE_FAILURE`, begitu pula jawaban `stopVideo` yang bukan daftar file
+`{ path, startedAt }` dan tautan `{ url, mediaType, startedAt }`. Path yang
+dikembalikan tanpa percobaan yang dimulai gagal dengan `INVALID_STATE`.
+
+`screens` di `lifecycle/startAttempt` menyatakan apakah percobaan menyimpan
+trace, yaitu saat server boleh mengirim `attempt/screen`.
+
+### Server ke klien
+
+Apa yang dipanggil engine kembali ke harness melintas sebagai pesan dari server
+ke klien. Setiap pesan `attempt/*` membawa `attemptId` miliknya; klien
+membuang pesan untuk percobaan yang sudah berakhir.
+
+| Pesan | Jenis | Params |
+| --- | --- | --- |
+| `engine/log` | notifikasi | `{ line }`, dari `prepare`, `init`, atau `finish` |
+| `attempt/appLog` | notifikasi | `{ attemptId, entry }` |
+| `attempt/navigation` | notifikasi | `{ attemptId, line }` |
+| `attempt/environment` | notifikasi | `{ attemptId, facts }` |
+| `attempt/screen` | notifikasi | `{ attemptId, snapshot }` |
+| `attempt/resolveSecret` | permintaan | `{ attemptId, name, derivation? }`, hasil `{ value }` |
+
+Dengan `derivation`, klien bertanya balik dengan `attempt/deriveSecret`
+`{ derivation, plaintext }` sebelum menjawab. Server mengembalikan
+`{ values }`, bentuk-bentuk yang diturunkan engine dari nilai itu, seperti
+header basic-auth, dan klien menyamarkannya dengan nama secret tersebut.
+
+### Sinyal
+
+`AbortSignal` melintas sebagai `{ id, aborted?, reason? }`. Klien membuat satu
+id per sinyal dan mengirim `$/abort` dengan `{ id, reason? }` saat
+membatalkannya. Sinyal yang sudah dibatalkan saat dikirim membawa
+`aborted: true`. `reason` adalah alasan pembatalan sebagai objek error
+JSON-RPC, dienkode seperti [error](#errors) metode yang gagal, ketika harness
+membatalkan dengan errornya sendiri, seperti batas waktu tes. Server
+membatalkan sinyalnya dengan error itu, sehingga engine yang melempar ulang
+`signal.reason` memunculkan apa yang akan muncul di dalam proses. Tanpa
+`reason`, sinyal dibatalkan dengan `AbortError` milik platform. Server
+melupakan id begitu sinyalnya dibatalkan, dan melupakan setiap id yang pertama
+kali terlihat selama percobaan begitu `lifecycle/endAttempt` selesai. Id yang
+dikirim lagi setelah itu adalah sinyal baru.
+
+### Error
+
+Metode engine yang gagal menjawab dengan kode error JSON-RPC `-32000` dan error
+e2e di `data`, sehingga harness mengklasifikasikan kegagalan jarak jauh persis
+seperti kegagalan lokal:
+
+| `data` | Engine melempar |
+| --- | --- |
+| `{ type: 'engine', code, retryable }` | [`EngineError`](/reference/engine#engineerror). Hanya `NODE_STALE` dan `FRAME_NOT_FOUND` yang boleh dapat dicoba ulang. |
+| `{ type: 'e2e', category, code, retryable, details? }` | Error runner, seperti `TestError` atau `ConfigurationError`. |
+
+Kode error lain hanya membawa pesannya. Harness memperlakukannya sebagai
+kegagalan infrastruktur, seperti `Error` biasa dari engine lokal. `data` setiap
+error juga boleh membawa `stack`, `errno` (kode error Node seperti
+`ECONNREFUSED`), dan `cause`, objek error dengan bentuk yang sama.
+
+## Tipe
+
+Transport membuka stream byte untuk satu koneksi. Lihat
+[Menulis transport](#write-a-transport).
+
+```ts
+export interface EngineTransport {
+  readonly label: string;
+  open(context: TransportContext): Promise<TransportConnection>;
+}
+
+export interface TransportContext {
+  readonly role: 'run' | 'worker' | 'doctor';
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly cwd: string;
+  readonly signal: AbortSignal;
+  readonly app?: EngineAppInfo;
+}
+
+export interface TransportConnection {
+  readonly input: Readable;
+  readonly output: Writable;
+  close(timeoutMs: number): Promise<void>;
+  diagnostics?(): string;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `label` | Menamai transport dalam pesan error: perintahnya, atau alamatnya. |
+| `cwd` | Root proyek. |
+| `app` | Aplikasi milik target, dari `prepare`, `init`, atau `doctor`. |
+| `close` | Melepas proses atau socket, dalam `timeoutMs`. |
+| `diagnostics` | Menjelaskan apa yang salah, untuk pesan error. |
+
+## Terkait
+
+[Engine](/engines) membandingkan cara-cara membangunnya.
+[`e2e/engine`](/reference/engine) adalah kontrak yang dibawa setiap pesan.
+[Menulis engine](/writing-an-engine) menuntun pembuatan engine dengan
+`defineEngine`.

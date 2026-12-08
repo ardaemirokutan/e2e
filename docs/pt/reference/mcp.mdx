@@ -413,8 +413,8 @@ Test line: await screen.getByRole("button", "Sign in").tap();
 Sem linha: `type` ou `press` sem alvo, `press` com `times` acima de 1,
 `scroll`, `scroll_to` até um texto, `dismiss_keyboard`, `resize_viewport`
 (defina o tamanho com a fixture embutida da engine, `browser.setViewport` na
-web), `switch_tab` e `close_tab` (`browser.tabs()[tab - 1].activate()` e
-`.close()` na web), um `type` ou `type_at` que o nó recebeu pelo teclado,
+web), `switch_tab` e `close_tab` (`activate()` e `close()` em uma tela de
+`context.screens()`), um `type` ou `type_at` que o nó recebeu pelo teclado,
 `hover_at` e `drag_at` em pontos soltos (nenhuma chamada de `screen` os
 repete), `type_at` e `press_at` em um ponto onde nada está listado, e uma
 [ferramenta de ponto](#point-tools) chamada antes da primeira captura de

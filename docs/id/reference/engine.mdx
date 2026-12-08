@@ -1,0 +1,2514 @@
+---
+title: e2e/engine
+description: "Referensi API e2e/engine, kontrak untuk membangun engine, dengan defineEngine, observasi, aksi, hook siklus hidup, dan fixture."
+"og:image": "https://e2e.com/docs/images/og/reference/engine.png?v=d82cf186db"
+"twitter:image": "https://e2e.com/docs/images/og/reference/engine.png?v=d82cf186db"
+---
+
+`e2e/engine` adalah kontrak yang diimplementasikan engine untuk mengendalikan
+antarmuka pengguna, seperti browser atau simulator.
+[`defineEngine`](#defineengine) mengubah sebuah implementasi menjadi handle
+untuk `targets` di konfigurasi. Runner mengendalikannya melalui
+[protokol engine](/reference/engine-protocol), di prosesnya sendiri; lihat
+[Engine](/engines). Gunakan fixture `test.extend` untuk sumber daya di luar UI,
+seperti API atau database. `@e2e-dev/core/engine` adalah modul yang sama:
+engine yang dipublikasikan mengimpornya dari sana dan memakai `@e2e-dev/core`
+sebagai peer, sehingga berjalan di bawah runner maupun
+[@e2e-dev/core](/core).
+
+Sketsa ini mengasumsikan adaptor `connect` untuk platform:
+
+```ts title="src/index.ts"
+import { defineEngine, resolveExpression, type EngineHandle } from 'e2e/engine';
+import { connect } from './client.ts';
+
+export interface KioskEngine extends EngineHandle {}
+
+export function kiosk(options: { host: string }): KioskEngine {
+  const client = connect(options.host);
+  return defineEngine({
+    name: 'kiosk',
+    version: '1.0.0',
+    spiVersion: 1,
+    platform: 'kiosk',
+    async observe() {
+      const screen = await client.snapshot();
+      return {
+        root: { ref: { id: 'root', revision: '' }, role: 'window', children: screen.nodes },
+        viewport: screen.viewport,
+      };
+    },
+    async locate(expression) {
+      const screen = await client.snapshot();
+      return resolveExpression(expression, screen.nodes);
+    },
+    actions: ['tap'],
+    async perform(ref) {
+      await client.tap(ref.id);
+    },
+  });
+}
+```
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { kiosk } from './src/index.ts';
+
+export default {
+  targets: [{ name: 'kiosk', engine: kiosk({ host: 'kiosk.local' }) }],
+} satisfies E2EConfig;
+```
+
+## Referensi
+
+### defineEngine
+
+Memvalidasi spesifikasi engine, membekukannya, menghitung
+[capability](#capabilities)-nya, dan mengembalikan handle bermerek.
+`isEngineHandle` membedakan handle seperti itu dari nilai lain.
+
+```ts
+import { defineEngine, isEngineHandle, type EngineHandle } from 'e2e/engine';
+
+export function defineEngine<
+  Fixtures extends object = {},
+  Platform extends string = string,
+  Isolation extends EngineIsolation = EngineIsolation,
+>(spec: Engine & { readonly platform: Platform; readonly isolation?: Isolation }): EngineHandle<Fixtures, Platform, Isolation>;
+export function isEngineHandle(value: unknown): value is EngineHandle;
+
+export interface EngineHandle<
+  Fixtures extends object = {},
+  Platform extends string = string,
+  Isolation extends EngineIsolation = EngineIsolation,
+> extends Engine {
+  readonly capabilities: ReadonlySet<EngineCapability>;
+  readonly platform: Platform;
+  readonly isolation?: Isolation;
+}
+```
+
+Setiap fungsi pada handle terikat pada spesifikasi asalnya, sehingga instance
+kelas sama validnya dengan object literal sebagai isi.
+
+`Fixtures` menentukan tipe apa yang disumbangkan
+[`fixtures`](#contributed-fixtures) engine, seperti `{ browser: Browser }`.
+Compiler mewajibkan pabrik di `fixtures` untuk setiap fixture yang disebut,
+yang mengembalikan fixture itu; `screen`, `app`, dan `platform` tidak
+memerlukannya, karena setiap sesi memilikinya. Tidak ada yang memeriksanya saat
+dijalankan. Dengan ini, `launch` dari [`@e2e-dev/core`](/core) memberi tipe
+pada fixture sesi tanpa argumen yang ditulis tangan: kembalikan
+`defineEngine<{ device: Device }>(...)` dari pabrik.
+
+`Platform` dan `Isolation` adalah tipe literal untuk `platform` dan `isolation`
+pada spesifikasi, seperti `'ios'` dan `'worker'`. Keduanya diperlukan untuk
+membedakan target ketika
+[fixture konfigurasi diberi tipe](/reference/test#engine-fixtures-across-targets).
+Jika Anda memberikan `Fixtures`, berikan ketiganya agar literal tetap terjaga:
+`defineEngine<{ device: Device }, 'ios', 'worker'>(...)`. Lalu atur
+`platform` yang sama di spesifikasi, dan `isolation: 'worker'` untuk
+`'worker'`.
+
+Kembalikan antarmuka Anda sendiri dari pabrik, seperti yang dilakukan
+`KioskEngine` di atas. Konfigurasi yang tipenya disimpulkan kemudian menyebut
+paket Anda. `EngineHandle` polos dapat gagal dengan TS2883 di proyek pnpm yang
+mengatur `declaration: true`.
+
+Untuk menjaga tipe literal pada antarmuka Anda, beri parameter `Platform` dan
+`Isolation` dengan default `string` dan `EngineIsolation`, seperti `WebEngine`
+dan `MobileEngine`. Lalu letakkan literalnya di tipe kembalian pabrik:
+`web(): WebEngine<'web', 'attempt'>`.
+
+`defineEngine` melempar `INVALID_CONFIG` ketika spesifikasi melanggar salah
+satu aturan ini:
+
+| Anggota | Ditolak ketika |
+| --- | --- |
+| spesifikasi | Bukan objek. |
+| `name` | Hilang atau kosong. |
+| `version` | Hilang atau kosong. |
+| `spiVersion` | Selain `1`. |
+| `platform` | Hilang atau kosong. |
+| `workers` | Bukan bilangan bulat aman yang positif. |
+| `observe`, `readStyle`, `viewportIntersection`, `locate`, `perform`, `performAt`, `prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`, `validateApp` | Bukan fungsi. |
+| kunci tingkat atas lainnya | Pada object literal, termasuk `app`: deklarasikan aplikasi pada target dan periksa di `validateApp`. Field milik instance kelas tidak diperiksa. |
+| `readStyle`, `perform`, `locate`, `performAt`, `keyboard` | Dideklarasikan tanpa `observe`. |
+| `viewportIntersection` | Dideklarasikan tanpa `locate`. |
+| `perform`, `actions` | Salah satu tanpa yang lain. Daftar `actions` yang kosong, mengulang satu jenis, atau menyebut jenis di luar `KNOWN_LOCATOR_ACTION_KINDS`. |
+| `performAt`, `pointerActions` | Salah satu tanpa yang lain. Daftar `pointerActions` yang kosong, mengulang satu jenis, atau menyebut jenis di luar `POINTER_ACTION_KINDS`. |
+| `tapModifiers` | Bukan boolean, atau `true` tanpa `perform`. |
+| `selectsDevice` | Bukan boolean, atau `true` tanpa `prepare`. |
+| `grantsAllPermissions` | Bukan boolean. |
+| `launchArgumentValues` | Bukan boolean. |
+| `fileApps` | Bukan boolean. |
+| `fullPageScreenshots` | Bukan boolean, atau `true` tanpa `artifacts`. |
+| `isolation` | Selain `'attempt'` atau `'worker'`. |
+| `keyboard`, `state`, `artifacts`, `session` | Kunci yang tidak dikenal atau anggota yang bukan fungsi. `keyboard` tanpa `type` dan `press`; `state` tanpa `capture` dan `restore` sekaligus; `artifacts` tanpa `screenshot`; `startVideo` tanpa `stopVideo`, atau sebaliknya. |
+| `secrets` | Bukan array handle `secrets.get()`. |
+| `fixtures` | Bukan objek, fixture yang bukan fungsi pabrik, atau nama fixture yang bukan identifier lower-camel atau menimpa `agent`, `app`, `screen`, `platform`, `request`, `services`, atau `session`. |
+
+<Note>
+`artifacts.startTrace` dan `artifacts.stopTrace` bukan bagian dari kontrak.
+Engine yang mendeklarasikannya lolos validasi; runner tidak pernah
+memanggilnya.
+</Note>
+
+### Engine
+
+Isi dari satu target. Setiap anggota selain `name`, `version`, `spiVersion`, dan
+`platform` bersifat opsional; anggota yang diimplementasikan engine menentukan
+[capability](#capabilities)-nya.
+
+| Anggota | Tipe |
+| --- | --- |
+| `name` | `string` |
+| `version` | `string` |
+| `spiVersion` | `1` |
+| `platform` | `string` |
+| `workers` | `number` |
+| [`observe`](#observation) | metode |
+| [`readStyle`](#rendered-node-properties) | metode |
+| [`viewportIntersection`](#viewport-intersection) | metode |
+| [`perform`, `actions`](#actions) | metode, jenis |
+| [`locate`](#capabilities) | metode |
+| [`performAt`, `pointerActions`](#pointer-actions) | metode, jenis |
+| [`tapModifiers`](#capabilities) | `boolean` |
+| [`selectsDevice`](#capabilities) | `boolean` |
+| [`grantsAllPermissions`](#capabilities) | `boolean` |
+| [`launchArgumentValues`](#engineappinfo) | `boolean` |
+| [`fileApps`](#capabilities) | `boolean` |
+| [`fullPageScreenshots`](#capabilities) | `boolean` |
+| [`keyboard`](#keyboard) | `EngineKeyboard` |
+| [`screens`](#screens) | `EngineScreens` |
+| [`fixtures`](#contributed-fixtures) | pabrik |
+| [`members`](#context-and-screen-members) | pabrik |
+| [`sibling`](#sibling) | metode |
+| [`isolation`](#fixture-isolation) | `'attempt' \| 'worker'` |
+| [`state`](#state) | `EngineStateCapability` |
+| [`artifacts`](#artifacts) | `EngineArtifacts` |
+| [`validateApp`](#app) | metode |
+| [`secrets`](#startattempt) | `Secret[]` |
+| [`session`](#session) | `EngineSession` |
+| [`prepare`, `finish`, `doctor`, `init`, `startAttempt`, `settleAttempt`, `endAttempt`, `dispose`](#lifecycle) | hook |
+
+```ts
+export interface Engine {
+  readonly name: string;
+  readonly version: string;
+  readonly spiVersion: EngineSpiVersion;
+  readonly platform: string;
+  readonly workers?: number;
+  observe?(context: OperationContext, options?: EngineObserveOptions): Promise<EngineSnapshot>;
+  readStyle?(ref: NodeRef, properties: readonly ComputedStyleProperty[], context: OperationContext): Promise<ComputedStyleValues>;
+  viewportIntersection?(ref: NodeRef, context: OperationContext): Promise<ViewportIntersection>;
+  perform?(ref: NodeRef, action: LocatorAction, context: OperationContext): Promise<void>;
+  readonly actions?: readonly LocatorActionKind[];
+  locate?(
+    expression: LocatorExpression,
+    context: OperationContext,
+  ): Promise<readonly SemanticNode[]>;
+  performAt?(point: ViewportPoint, action: PointerAction, context: OperationContext): Promise<void>;
+  readonly pointerActions?: readonly PointerActionKind[];
+  readonly tapModifiers?: boolean;
+  readonly selectsDevice?: boolean;
+  readonly grantsAllPermissions?: boolean;
+  readonly launchArgumentValues?: boolean;
+  readonly fileApps?: boolean;
+  readonly fullPageScreenshots?: boolean;
+  readonly keyboard?: EngineKeyboard;
+  readonly screens?: EngineScreens;
+  readonly fixtures?: Readonly<Record<string, EngineFixtureFactory>>;
+  readonly members?: {
+    readonly context?: EngineFixtureFactory;
+    readonly screen?: EngineFixtureFactory;
+  };
+  sibling?(): EngineHandle;
+  readonly isolation?: EngineIsolation;
+  readonly state?: EngineStateCapability;
+  readonly artifacts?: EngineArtifacts;
+  validateApp?(app: EngineAppDeclaration, info: EngineAppCheckInfo): void;
+  readonly secrets?: readonly Secret[];
+  readonly session?: EngineSession;
+  prepare?(info: EnginePrepareInfo): Promise<void | EnginePrepareResult>;
+  finish?(info: EngineFinishInfo): Promise<void>;
+  doctor?(info: EngineDoctorInfo): Promise<readonly EngineDoctorCheck[]>;
+  init?(info: EngineInitInfo): Promise<void>;
+  startAttempt?(context: EngineAttemptContext): Promise<void>;
+  settleAttempt?(context: EngineCleanupContext): Promise<void>;
+  endAttempt?(context: EngineCleanupContext): Promise<void>;
+  dispose?(context: EngineDisposeContext): Promise<void>;
+}
+```
+
+Anggota yang tidak memiliki bagian sendiri:
+
+| Anggota | Deskripsi |
+| --- | --- |
+| `name` | Ditampilkan dalam diagnostik. |
+| `version` | Dicatat dalam laporan dan sesi. Sesi yang tersimpan tidak pernah dipulihkan lintas versi engine; trace yang di-cache diputar ulang lintas versi dan menemukan kembali node-nya. |
+| `spiVersion` | Versi kontrak. Anggota opsional tambahan tidak pernah menaikkannya; semantik wajib yang berubah menaikkannya. |
+| `platform` | Label platform: `web`, `ios`, `android`, atau salah satu milik engine sendiri. Tes menyaring berdasarkan label ini lewat `platforms`, dan paket tool dibatasi olehnya; harness tidak memberi makna pada nilai apa pun. Target mewarisinya. |
+| `workers` | Jumlah worker terbanyak yang didapat target, seperti jumlah perangkat dalam sebuah pool. Batas ini berlaku meskipun `config.workers` lebih tinggi. Hilangkan jika engine tidak memiliki batas konkurensi. |
+| `locate` | Menyelesaikan satu ekspresi menjadi node yang cocok saat ini, satu kali. Harness memegang polling, ketegasan, dan kebasian node. |
+
+#### `OperationContext`
+
+Apa yang dibawa setiap panggilan engine: anggarannya, id eksekusi dan
+percobaan, dan siapa yang bertindak.
+
+```ts
+export interface OperationContext {
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
+  readonly runId: string;
+  readonly attemptId: string;
+  readonly origin: 'test' | 'agent';
+  readonly screen?: string;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `screen` | [Screen](#screens) yang dibaca atau digerakkan panggilan: id yang diberikan `screens.list`, atau `FIRST_SCREEN`. Jika dihilangkan, panggilan menuju screen aktif. Hanya engine yang mendeklarasikan `screens` yang menerimanya. |
+| `signal` | Dibatalkan ketika percobaan, atau hook yang menjalankan panggilan, berakhir. Sinyal ini tidak dibatalkan pada `timeoutMs`: batasi setiap panggilan dengan anggaran itu sendiri. |
+| `timeoutMs` | Sisa anggaran operasi saat panggilan dimulai. Locate atau pembacaan terakhir dari panggilan yang menunggu dapat memperoleh lebih dari yang disisakan tenggatnya: selama yang terlambat yang pernah dilihatnya. |
+| `origin` | `'test'` untuk langkah deterministik milik tes sendiri, `'agent'` untuk agent yang bertindak pada screen yang diamatinya. Langkah deterministik memverifikasi hasilnya dengan `expect`, sehingga engine boleh bertindak begitu target diam. Agent membaca layar tepat setelah bertindak, sehingga engine boleh menunggu transisi selesai lebih dulu. |
+
+### Capability
+
+Anggota yang diimplementasikan engine menentukan capability-nya. Panggilan
+`screen`, `Locator`, atau `app` yang memerlukan capability yang tidak ada
+gagal dengan `UNSUPPORTED_CAPABILITY`. [API tes](#test-apis) mencantumkan apa
+yang memerlukan anggota yang mana. Dua celah berakhir berbeda:
+
+- Tes terpilih yang memakai sesi `test.setup`, pada engine tanpa `state`,
+  adalah error pengumpulan sebelum setup berjalan.
+- Mode `video` pada engine tanpa perekaman video mencetak pemberitahuan dan
+  tidak merekam video.
+
+| Anggota | Capability | Memerlukan | Membuka |
+| --- | --- | --- | --- |
+| `observe` | `observation` | - | Tingkat penilaian, snapshot prompt, pemutaran ulang trace, root untuk swipe viewport. |
+| `readStyle` | `computed-style` | `observe` | Properti render yang masuk daftar izin untuk tool proyek hanya-baca. |
+| `perform` + `actions` | `actions` | `observe` | Aksi node dari jenis yang dideklarasikan, dengan pemeriksaan kelayakan aksi platform. |
+| `locate` | `location` | `observe` | `screen`, `Locator`, `expect(locator)`. |
+| `viewportIntersection` | `viewport-intersection` | `locate` | `expect(locator).toBeInViewport()`. |
+| `tapModifiers: true` | - | `perform` | `modifiers` pada `tap`, `doubleTap`, `multiTap`, dan `secondaryTap`. |
+| `selectsDevice: true` | - | `prepare` | `e2e run --device`, perangkat yang diikat `prepare`. Tanpanya, runner menolak flag itu untuk target sebelum apa pun disiapkan. |
+| `grantsAllPermissions: true` | - | - | `app.permissions: 'all'`, yang diterima engine sebagai `EngineAppInfo.allPermissions`. Tanpanya, pemuatan konfigurasi menolak `'all'`. |
+| `launchArgumentValues: true` | - | - | Bentuk objek dari `app.launchArguments`, di `EngineAppInfo.launchArgumentValues`. |
+| `fileApps: true` | - | - | Target yang `app.url`-nya adalah URL `file:`, dibaca dari disk mesin tempat harness berjalan. `validateApp` diberi tahu dengan `fileApp: true`. Tanpanya, pemuatan konfigurasi menolak `app.url` berupa file. |
+| `fullPageScreenshots: true` | - | `artifacts` | `app.screenshot({ fullPage })` dan `expect(screen).toHaveScreenshot({ fullPage })`, dengan setiap field aman di halaman disamarkan. `clip` pada viewport tidak memerlukan flag: harness yang memotongnya. Tersedia mulai `e2e` 0.27.0. |
+| `performAt` + `pointerActions` | `pointer` | `observe` | Satu aksi pointer pada titik viewport, tanpa node di baliknya. |
+| `keyboard.{type,press,dismiss?}` | `keyboard` | `observe` | Input ke apa pun yang memegang fokus. |
+| `screens.{list,activate,close,open?}` | `screens` | `observe` | `context.screens()`, `context.waitForScreen()`, anggota jendela pada setiap screen, dan dengan `open`, `context.newScreen()`. Lihat [Screen](#screens). |
+| `fixtures.<name>` | `<name>` | - | Fixture kontribusi. |
+| `state` | `state` | - | Sesi `test.setup` dan opsi `session:`. |
+| `artifacts` | `artifacts` | - | Screenshot dan video. |
+| `validateApp` | - | - | Pemeriksaan `app` milik target saat konfigurasi dimuat. |
+| `session` | - | - | Metode pengarah `app` serta verb agent `navigate`, `back`, `resize_viewport`, `switch_tab`, dan `close_tab`. |
+
+#### Properti node yang dirender
+
+`readStyle(ref, properties, context)` mengembalikan string CSS terhitung untuk
+properti yang diminta tanpa mengubah state aplikasi. `ref` berasal dari
+observasi terbaru. Kembalikan string untuk setiap properti yang diminta. Lempar
+`NODE_STALE` yang dapat dicoba ulang jika node sudah tidak terikat. Harness
+menyamarkan nilai sebelum mengembalikannya ke tool.
+
+```ts
+export type ComputedStyleProperty =
+  | 'color' | 'background-color' | 'font-size' | 'font-weight' | 'font-style'
+  | 'text-align' | 'text-decoration-line' | 'display' | 'visibility' | 'opacity';
+
+export type ComputedStyleValues = Readonly<Partial<Record<ComputedStyleProperty, string>>>;
+```
+
+`COMPUTED_STYLE_PROPERTIES` mengekspor daftar izin sebagai array beku.
+`validateComputedStyleProperties(properties)` mengembalikan salinan tanpa
+duplikat dan melempar `INVALID_ARGUMENT` untuk daftar kosong atau properti di
+luar daftar izin. Panggil sebelum mengakses halaman.
+Lihat [Tool proyek](/tools#read-a-nodes-computed-style) untuk
+`ToolContext.read`.
+
+#### Irisan viewport
+
+`viewportIntersection(ref, context)` mengukur seberapa banyak node yang
+ditemukan berada di dalam viewport untuk
+[`toBeInViewport`](/reference/expect#tobeinviewport), tanpa menggulir atau
+mengubah state aplikasi. Potong kotak oleh viewport dan setiap leluhur yang
+memotong, seperti kontainer gulir, `overflow: hidden`, atau frame.
+
+```ts
+export interface ViewportIntersection {
+  readonly intersects: boolean;
+  readonly ratio?: number;
+}
+```
+
+`intersects` menyatakan apakah ada area positif dari kotak yang berada di
+dalam: `false` untuk node tanpa kotak atau dengan kotak kosong. `ratio` adalah
+bagian area di dalam terhadap seluruh kotak, dari 0 sampai 1. Hilangkan jika
+platform hanya melaporkan bagian kotak yang terlihat.
+
+Tanpa `ratio`, `toBeInViewport` dengan `ratio > 0` gagal dengan
+`UNSUPPORTED_CAPABILITY`. Lempar `NODE_STALE` yang dapat dicoba ulang jika node
+sudah tidak terikat, dan `UNSUPPORTED_CAPABILITY` jika platform tidak dapat
+melaporkan batas atau posisi layar node. `ratio` di atas `0` tepat ketika
+`intersects` bernilai true. Harness menggagalkan langkah dengan
+`ENGINE_FAILURE` pada jawaban di luar bentuk ini.
+
+#### Verb agent
+
+Agent hanya menawarkan kepada model verb yang dibuka oleh deklarasi engine.
+Verb yang tidak dideklarasikan tidak ada di kumpulan tool.
+
+| Verb | Memerlukan |
+| --- | --- |
+| `tap` | jenis `tap` di `actions` |
+| `double_tap` | `doubleTap` |
+| `long_press` | `longPress` |
+| `right_click` | `secondaryTap` |
+| `hover` | `hover` |
+| `type` | `fill`; tanpa target, `keyboard` |
+| `type_secret` | `fill` |
+| `press` | `press`; tanpa target, `keyboard` |
+| `select` | `selectOption` |
+| `check` | `check` dan `uncheck` sekaligus, karena menetapkan state, bukan membaliknya |
+| `scroll`, `scroll_to({ text })` | `swipe` |
+| `scroll_to({ target })` | `scrollIntoView` |
+| `drag` | `dragTo` |
+| `upload` | `setInputFiles` |
+| `navigate` | `session.open` |
+| `back` | `session.back` |
+| `resize_viewport` | `session.resize` |
+| `switch_tab` | `session.switchTab` |
+| `close_tab` | `session.closeTab` |
+| `tap_at`, `hover_at` | jenis `tap` atau `hover`, di `actions` atau di `pointerActions` |
+| `drag_at` | jenis `dragTo`, di `actions` atau di `pointerActions` |
+| `swipe_at` | jenis `swipeTo` di `pointerActions`, tanpa `dragTo` di sana. Tersedia mulai `e2e` 0.27.0 |
+| `type_at` | `fill` atau `keyboard` |
+| `press_at` | `press` atau `keyboard` |
+| `select_at` | `selectOption` |
+| `dismiss_keyboard` | `keyboard.dismiss` |
+
+- `clear` dan `focus` tidak membuka verb apa pun.
+- `tap_at` dan `hover_at` melewati `performAt` (jenis pointer `tap` dan
+  `hover`). Tanpa jenis itu, keduanya melewati `perform` ketika titik jatuh
+  pada node yang tercantum di pohon.
+- `drag_at` melewati `performAt` dengan jenis pointer `dragTo` dan titik kedua
+  sebagai `target`-nya. Tanpa jenis itu, ia melewati `perform` ketika kedua
+  titiknya jatuh pada dua node berbeda yang tercantum.
+- `swipe_at` melewati `performAt` dengan jenis pointer `swipeTo` dan titik
+  kedua sebagai `target`-nya. Engine yang juga mendeklarasikan jenis pointer
+  `dragTo` hanya mendapat `drag_at`.
+- `type_at`, `press_at`, dan `select_at` melewati `perform` ketika titik jatuh
+  pada node yang tercantum di pohon. Di tempat lain, `type_at` dan `press_at`
+  beralih ke `keyboard`.
+
+#### API tes
+
+API yang dihadapi tes dan didukung oleh setiap anggota engine. Metode `screen`
+atau `Locator` untuk jenis yang tidak dideklarasikan, atau panggilan dengan
+`modifiers` tanpa `tapModifiers`, gagal dengan `UNSUPPORTED_CAPABILITY` sebelum
+mencapai engine.
+
+| API | Memerlukan |
+| --- | --- |
+| `screen`, `Locator`, `expect(locator)` | `locate` |
+| aksi `screen` dan `Locator` | `perform`, masing-masing hanya untuk jenis yang tercantum di `actions` |
+| `screen.swipe()` | `perform` dengan `swipe` pada root observasi |
+| `modifiers` pada tap (`row.click({ modifiers: ['Shift'] })`) | `tapModifiers: true`; tombol ditahan selama klik |
+| `screen.tapAt`, `tap({ position })` | `performAt` dengan jenis pointer `tap` |
+| `screen.doubleTapAt` | `performAt` dengan jenis pointer `doubleTap` |
+| `screen.swipe({ from, to })` | `performAt` dengan jenis pointer `swipeTo` |
+| `locator.pressSequentially` | aksi `focus` dan `keyboard`; harness menyusun `focus` lalu `keyboard.type` |
+| sesi `test.setup`, opsi `session:` | `state` |
+| `app.screenshot()`, bukti assertion, screenshot kegagalan | `artifacts` |
+| `locator.screenshot()` | `artifacts`, dengan `observe` dan `locate`; aksi `scrollIntoView` bila dideklarasikan |
+| `app.screenshot({ clip })` | `artifacts`, dengan `observe`. Tersedia mulai `e2e` 0.27.0 |
+| `app.screenshot({ fullPage })`, `toHaveScreenshot({ fullPage })` | `fullPageScreenshots: true`. Tersedia mulai `e2e` 0.27.0 |
+| setiap [mode `video`](/reference/config#recording) selain `off`, dari konfigurasi, target, tes, atau `--video` | `artifacts` |
+| `app.open()` | `session.open`; pada target tanpa URL aplikasi, `session.restart`, atau `session.openLink` untuk jalur pada target dengan `app.linkBase` |
+| `app.back()` | `session.back` |
+| `app.restart()` | `session.restart` |
+| `app.clearState()` | `session.reset` |
+
+#### `engine.capabilities`
+
+`ReadonlySet` terhitung berisi nama-nama capability.
+
+```ts
+const engine = kiosk({ host: 'kiosk.local' });
+engine.capabilities.has('location'); // true: the engine implements locate
+```
+
+```ts
+export type EngineCapability =
+  | 'observation'
+  | 'computed-style'
+  | 'viewport-intersection'
+  | 'actions'
+  | 'location'
+  | 'pointer'
+  | 'keyboard'
+  | 'state'
+  | 'artifacts'
+  | (string & {});
+```
+
+#### Keyboard
+
+```ts
+export interface EngineKeyboard {
+  type(text: string, options: { readonly replace: boolean }, context: OperationContext): Promise<void>;
+  press(key: string, context: OperationContext): Promise<void>;
+  dismiss?(context: OperationContext): Promise<void>;
+}
+```
+
+Input ke apa pun yang memegang fokus, tanpa node di baliknya. Fokus adalah
+milik aplikasi: harness sudah mengetuk lebih dulu, atau model menyatakan field
+itu sudah memilikinya.
+
+| Anggota | Deskripsi |
+| --- | --- |
+| `type` | Mengetik `text` ke field yang difokuskan seperti orang yang mengetik, melalui jalur keyboard platform. Di platform yang memiliki event tombol, aplikasi harus menerimanya: mengatur nilai tanpa ketikan tidak memenuhi syarat, karena `locator.pressSequentially` dan `type` milik agent mengandalkan aplikasi bereaksi seperti terhadap pengguna. Dengan `replace`, kosongkan field lebih dulu. |
+| `press` | Mengirim satu tombol dari [tata bahasa tombol](#keys) ke apa pun yang memegang fokus. Harness sudah memvalidasi bentuk tombol itu. |
+| `dismiss` | Menyembunyikan keyboard di layar. Biarkan tidak terdefinisi pada platform yang tidak memilikinya. |
+
+| Melempar | Ketika |
+| --- | --- |
+| `NOT_ACTIONABLE` | `type` ketika tidak ada yang menerima teks yang memegang fokus. |
+| `UNSUPPORTED_CAPABILITY` | `press` dengan tombol yang tidak dapat disampaikan permukaan itu. |
+
+### Siklus hidup
+
+Hook yang dipanggil runner di sekitar worker dan percobaan. Setiap hook
+bersifat opsional. Entri tiap hook di bawah menyatakan kontraknya.
+
+`init` dan `startAttempt` berjalan dalam `launchTimeout`. `finish`,
+`settleAttempt`, `endAttempt`, dan `dispose` berjalan dalam `cleanupTimeout`.
+`prepare` tidak memiliki batas waktu. Kedua anggaran berasal dari
+[konfigurasi](/reference/config).
+
+| Hook | Berjalan |
+| --- | --- |
+| [`prepare(info)`](#prepare) | Sekali per target, sebelum worker mana pun |
+| [`finish(info)`](#finish) | Setelah worker terakhir target selesai |
+| [`doctor(info)`](#doctor) | Sekali per target di `e2e doctor`, tidak pernah dalam eksekusi |
+| [`init(info)`](#init) | Sekali per worker, sebelum langkah pertamanya |
+| [`startAttempt(context)`](#startattempt) | Sebelum setiap percobaan |
+| [`settleAttempt(context)`](#settleattempt) | Setelah isi tes dan setelah teardown |
+| [`endAttempt(context)`](#endattempt) | Setelah setiap percobaan |
+| [`dispose(context)`](#dispose) | Saat worker berhenti |
+
+#### `prepare`
+
+Berjalan sekali per target di proses runner, setelah pengumpulan tes dan
+sebelum worker, perintah aplikasi, dan jam eksekusi dimulai.
+
+```ts
+async prepare(info) {
+  if (info.slots === 0) return; // nothing runs on this target
+  info.log('booting devices');
+  const devices = await pool.boot(info.slots, { signal: info.signal });
+  return { workers: devices.length, env: { KIOSK_DEVICES: devices.join(',') } };
+},
+```
+
+- Unduh dependensi atau nyalakan perangkat di sini, dan laporkan progres lewat
+  `info.log`.
+- Eksekusi tanpa apa pun untuk dijalankan (filter tes tidak menyisakan apa
+  pun, atau `--pass-with-no-tests` pada pilihan kosong) tidak menyiapkan target
+  mana pun, sehingga tidak memanggil `finish`.
+
+Kegagalan mengakhiri eksekusi sebelum tes apa pun:
+
+| Dilempar | Menjadi |
+| --- | --- |
+| Kelas error runner, seperti `ConfigurationError` untuk opsi yang tidak dapat dipenuhi engine | Kode yang sama. |
+| `EngineError` dengan kode `CANCELLED` | Pembatalan. |
+| `EngineError` lain, atau `Error` biasa | Infrastruktur `ENGINE_FAILURE`. |
+
+```ts
+export interface EnginePrepareResult {
+  readonly workers?: number;
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+export interface EngineHostIdentity {
+  readonly hostId?: string | undefined;
+}
+
+export interface EnginePrepareInfo extends EngineHostIdentity {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly projectRoot: string;
+  readonly app: EngineAppInfo;
+  readonly slots: number;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly signal: AbortSignal;
+  readonly headed: boolean;
+  readonly device?: string;
+  readonly log: (line: string) => void;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `result.workers` | Menurunkan batas worker target untuk eksekusi ini, dari `1` sampai `info.slots`. |
+| `result.env` | Variabel yang dipakai untuk memulai setiap worker target ini, di atas environment eksekusi: cara `prepare` menyerahkan apa yang disediakannya ke `init` setiap worker. Variabel milik eksekusi menang jika bentrok. |
+| `info.hostId` | Diatur ketika host `launch()` memegang target: token yang tidak dimiliki host lain. Host menamai target mereka dengan cara yang sama, sehingga engine yang menamai apa yang dipegangnya mengikuti target, seperti sesi perangkat, menambahkan ini untuk memisahkan host. `init` dan `finish` juga menerimanya. |
+| `info.projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan, seperti di [`init`](#init). |
+| `info.app` | Aplikasi yang dideklarasikan target, seperti yang diterima `init`: apa yang dipasang atau dipanaskan perangkat di sini. |
+| `info.slots` | Slot worker yang akan dimulai eksekusi untuk target ini, `0` sampai `slots - 1`: yang terkecil di antara batas worker eksekusi, `workers` yang dideklarasikan engine, dan unit kerja yang dipilih untuk target. `0` ketika tidak ada yang berjalan di target sementara target lain punya pekerjaan. Sediakan tepat untuk slot ini; `init` kemudian menemukannya siap. |
+| `info.env` | Environment eksekusi: apa yang dipakai untuk memulai setiap worker. Host boleh memberi eksekusi environment selain milik proses runner sendiri, jadi selesaikan dan jalankan terhadap ini, bukan `process.env`. |
+| `info.signal` | Dibatalkan hanya saat interupsi. |
+| `info.headed` | Apakah eksekusi meminta permukaan yang terlihat (`--headed`). |
+| `info.device` | Perangkat yang disebut `e2e run --device` untuk target ini, menurut nama atau id: yang harus diikat sebagai pengganti yang dikonfigurasi. Hanya engine yang mendeklarasikan `selectsDevice` yang menerimanya. |
+| `info.log` | Melaporkan satu baris progres. Runner mengalirkannya sebagai event eksekusi `notice` ke reporter dan setiap sink host. |
+
+#### `finish`
+
+Berjalan sekali per eksekusi dan target di proses runner, setelah setiap
+worker target selesai. Lepas apa yang diperoleh `prepare` untuk eksekusi,
+seperti perangkat cloud yang dipinjam. Hook ini berjalan di setiap jalur
+keluar, kapan pun `prepare` dipanggil, dan interupsi tidak pernah
+membatalkannya. Kegagalan adalah error eksekusi fase pembersihan.
+
+```ts
+async finish(info) {
+  await pool.release({ signal: info.signal });
+},
+```
+
+Hook `finish` dari semua target yang disiapkan berbagi satu `cleanupTimeout`.
+
+```ts
+export interface EngineFinishInfo extends EngineCleanupContext, EngineHostIdentity {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly log: (line: string) => void;
+}
+```
+
+`info.env` adalah environment eksekusi, sama dengan yang dilihat `prepare`.
+`info.log` melaporkan satu baris progres, dialirkan seperti milik `prepare`.
+
+#### `doctor`
+
+Berjalan sekali per target ketika [`e2e doctor`](/reference/cli#e2e-doctor)
+memeriksa proyek, tidak pernah selama eksekusi. Laporkan apa yang diperlukan
+eksekusi di mesin ini dan apakah sudah ada. Setiap temuan menjadi pemeriksaan
+di bawah target. Tanpa hook ini, target mendapat satu pemeriksaan `engine`
+dengan status `skip`.
+
+```ts
+async doctor(info) {
+  const sdk = await findToolchain(info.env);
+  if (sdk === undefined) return [{ id: 'toolchain', status: 'fail', message: 'install the toolchain' }];
+  return [{ id: 'toolchain', status: 'pass', message: `toolchain ${sdk.version}` }];
+},
+```
+
+Buat hanya-baca dan cepat: jangan pernah memasang, meluncurkan, meminjam, atau
+memulai apa pun yang dapat dicari oleh sebuah pemeriksaan, dan jangan pernah
+memanggil `prepare`. Pemeriksaan yang tidak dapat memastikan tidak melaporkan
+apa pun daripada menebak.
+
+`e2e doctor` memberi hook 30 detik, termasuk memulai server engine protokol.
+Lemparan, batas waktu, temuan yang bukan `EngineDoctorCheck`, atau temuan
+dengan id yang dipakai `e2e doctor` sendiri (`node`, `config`, `engine`,
+`model`) menjadi pemeriksaan `engine` dengan status `fail`. `info.signal`
+dibatalkan pada 30 detik, atau ketika `e2e doctor` diinterupsi. Kembalilah
+dalam 5 detik sesudahnya; koneksi ditutup saat itu.
+
+```ts
+export interface EngineDoctorInfo {
+  readonly targetName: string;
+  readonly projectRoot: string;
+  readonly app: EngineAppInfo;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly headed: boolean;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+}
+
+export interface EngineDoctorCheck {
+  readonly id: string;
+  readonly status: 'pass' | 'warn' | 'fail' | 'skip';
+  readonly message?: string;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `info.projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan, seperti di [`init`](#init). |
+| `info.app` | Aplikasi yang dideklarasikan target, seperti yang diterima `prepare`. |
+| `info.env` | Environment yang dipakai eksekusi untuk memulai. |
+| `info.headed` | Apakah eksekusi akan menampilkan permukaan (`--headed`). |
+| `info.log` | Melaporkan satu baris progres; `e2e doctor` mencetaknya ke stderr. |
+| `id` | Apa yang diperiksa, dalam kebab case: `browser`, `toolchain`. |
+| `status` | `pass`; `warn` untuk sesuatu yang ditangani eksekusi sendiri, lebih lambat, seperti unduhan pertama kali; `fail` untuk sesuatu yang menghentikan eksekusi; `skip` untuk pemeriksaan yang tidak berlaku pada target ini. |
+| `message` | Satu baris: apa yang ditemukan dan, kecuali lolos, apa yang harus dilakukan. |
+
+#### `init`
+
+Berjalan sekali per worker, sebelum langkah pertama. Nyalakan perangkat di
+sini, bukan dalam anggaran langkah.
+
+```ts
+async init(info) {
+  const device = info.env.KIOSK_DEVICES?.split(',')[info.workerSlot];
+  info.log(`slot ${info.workerSlot}: ${device}`);
+},
+```
+
+`init` tidak pernah mengetahui URL aplikasi; URL hanya tiba melalui
+`session.open`. Kegagalan adalah error infrastruktur. Handle yang sama dapat
+dinyalakan lagi setelah `dispose`, sehingga `init` harus bekerja pada engine
+yang sudah di-dispose seperti pada engine baru.
+
+```ts
+export interface EngineInitInfo extends EngineHostIdentity {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly projectRoot: string;
+  readonly app: EngineAppInfo;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly headed: boolean;
+  readonly liveSession?: boolean | undefined;
+  readonly workerSlot: number;
+  readonly signal: AbortSignal;
+  readonly log: (line: string) => void;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `projectRoot` | Direktori tempat jalur relatif di konfigurasi diselesaikan: direktori file konfigurasi, atau `cwd` eksekusi untuk konfigurasi programatik. Selesaikan opsi engine yang menyebut file, seperti build yang akan dipasang, di sini dan jangan pernah terhadap `process.cwd()`, yang tidak diubah oleh eksekusi dalam proses. |
+| `app` | Aplikasi yang dideklarasikan target; lihat [`EngineAppInfo`](#engineappinfo). |
+| `env` | Environment worker ini: milik eksekusi, ditambah apa yang dikembalikan `prepare` target ini di `env` hasilnya. Baca apa yang disediakan `prepare` dari sini, jangan pernah dari `process.env`: worker dalam proses berbagi prosesnya dengan runner dan setiap target lain. |
+| `headed` | Apakah eksekusi meminta permukaan yang terlihat (`--headed`). |
+| `liveSession` | `true` ketika worker melayani sesi langsung yang dikendalikan coding agent (`e2e mcp`), tidak pernah untuk eksekusi tes (`e2e run`, `openHost`, host `launch()`, atau `open_session {test}`, yang menjalankan tes lebih dulu). Engine dapat menawarkan kepada sesi apa yang tidak boleh dilakukan tes, seperti mengendalikan aplikasi yang sudah dibuka pengguna. Harness lama tidak menyertakannya: anggap tidak ada sebagai eksekusi tes. Tersedia mulai `e2e` 0.27.0. |
+| `workerSlot` | Slot worker ini berbasis 0 di antara worker target: slot terendah yang kosong saat worker dimulai, sehingga worker pengganti mengambil alih slot worker yang keluar. Engine dengan beberapa perangkat memberi setiap slot perangkatnya sendiri. `config.workers` membatasi slot yang dapat dijangkau target. |
+| `signal` | Dibatalkan saat interupsi dan ketika `init` melebihi batas waktu peluncuran; `init` harus segera berhenti. |
+| `log` | Melaporkan satu baris progres. Runner mengalirkannya sebagai event eksekusi `notice`, diawali target dan slot worker, ke reporter dan setiap sink host. Gunakan untuk fakta yang baru ada setelah worker berjalan, seperti URL tempat browser cloud dapat ditonton. Baris yang dicatat setelah `init` dikirim selama worker hidup dan dibuang setelah worker keluar. Baris ditampilkan apa adanya, jadi jauhkan token dan secret lain darinya. |
+
+#### `startAttempt`
+
+Berjalan sebelum setiap percobaan, untuk menyiapkan isolasi per tes yang
+dibongkar oleh [`endAttempt`](#endattempt).
+
+```ts
+async startAttempt(context) {
+  const password = await context.resolveSecret(options.password);
+  await client.openContext({ password, signal: context.signal });
+  context.environment({ device: 'Kiosk 2', os: 'KioskOS 4.1' });
+},
+```
+
+Saat gagal atau melewati batas waktu, `context.signal` dibatalkan dan
+`endAttempt` berjalan.
+
+Daftarkan handle `secrets.get()` yang dipegang opsi engine, seperti kata sandi
+basic-auth, di `secrets` pada spesifikasi. Pemuatan konfigurasi memeriksa bahwa
+masing-masing menyebut secret yang dikonfigurasi dan gagal dengan
+`INVALID_CONFIG` jika tidak. Hanya ini yang diselesaikan lewat
+`context.resolveSecret`.
+
+<Warning>
+Nilai dari `resolveSecret` hanya dilindungi sebagai teks. Laporan, log, dan
+observasi menyamarkannya dan unduhan teks percobaan ditulis ulang, tetapi
+halaman yang menampilkannya di luar field aman tidak disamarkan di screenshot.
+</Warning>
+
+```ts
+export interface EngineAttemptContext {
+  readonly attemptId: string;
+  readonly artifactsDir: string;
+  readonly resolveSecret: (secret: Secret, options?: ResolveSecretOptions) => Promise<string>;
+  readonly signal: AbortSignal;
+  readonly appLog: (entry: AppLogEntry) => void;
+  readonly navigation: (line: string) => void;
+  readonly screen?: (snapshot: EngineSnapshot) => void;
+  readonly environment: (facts: Readonly<Record<string, string>>) => void;
+}
+
+export interface AppLogEntry {
+  readonly source: 'console' | 'error' | 'network' | 'system';
+  readonly level: 'error' | 'warning' | 'info';
+  readonly text: string;
+}
+
+export interface ResolveSecretOptions {
+  readonly derived?: (plaintext: string) => readonly string[] | Promise<readonly string[]>;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `artifactsDir` | Direktori absolut tempat setiap artefak percobaan ini ditulis. |
+| `resolveSecret` | Menyelesaikan teks biasa dari secret yang dideklarasikan engine di `secrets`, untuk opsi yang diserahkan engine sendiri ke aplikasi. Provider dijalankan lagi pada setiap panggilan. Nilai itu, dan setiap nilai yang dihitung `options.derived` darinya, masuk ke redaksi percobaan sebelum panggilan selesai. |
+| `options.derived` | Mengembalikan bentuk nilai yang dilihat aplikasi sebagai pengganti nilai itu sendiri, disamarkan dengan nama secret: `user:password` base64 dari header `Authorization: Basic`, yang akan terlihat jika halaman menggemakan header permintaannya. |
+| `signal` | Dibatalkan bersama percobaan, dan saat `startAttempt` gagal atau melebihi batas waktu peluncuran: hook yang masih berjalan saat itu harus berhenti. |
+| `appLog` | Melaporkan sesuatu yang dilakukan aplikasi sendiri selama percobaan berjalan: baris konsol, exception yang tidak tertangkap, permintaan yang gagal. Harness menyamarkan teksnya dan menampilkannya di halaman trace bersama langkah yang sedang berjalan. Panggil sejak `startAttempt` dimulai sampai `endAttempt`. Entri di atas batas per percobaan dibuang. |
+| `entry.source` | `console` aplikasi, `error` yang tidak ditangkap apa pun, `network`, atau `system` tempat aplikasi berjalan, seperti crash atau log OS. |
+| `entry.text` | Satu baris, seperti `GET /api/todos 500`; harness memotongnya. |
+| `navigation` | Melaporkan ke mana aplikasi pergi sendiri, sebagai satu baris seperti `navigated to /login`: navigasi yang tidak dimulai engine, sebuah tab, sebuah frame. Ditampilkan di bawah langkah yang sedang berjalan. |
+| `screen` | Menyerahkan screen ke harness untuk trace: tangkapan yang dicocokkan `locate`, atau yang dibaca tepat setelah aksi. Pembacaan itu berada di jalur aksi, jadi batasi dan lewati di tempat yang mahal; pembacaan ini tidak pernah menggagalkan aksi. Ref di dalamnya tidak valid untuk `perform`. Tidak ada ketika percobaan tidak menyimpan trace. |
+| `environment` | Melaporkan apa yang dijalankan percobaan, seperti `{ device: 'iPhone 16', os: 'iOS 26.0' }`, untuk halaman trace. Panggilan berikutnya menambah dan menimpa fakta sebelumnya. |
+
+| Melempar | Ketika |
+| --- | --- |
+| `SECRET_UNAVAILABLE` | `resolveSecret` menerima secret yang tidak dideklarasikan engine. |
+
+#### `settleAttempt`
+
+Berjalan setelah isi tes selesai, dan lagi setelah teardown, sebelum vonis.
+Hook ini melaporkan kegagalan pada jalur yang tidak ditunggu langkah mana pun,
+seperti interseptor permintaan atau handler dialog native. Tunggu yang masih
+berjalan, lalu lempar errornya: percobaan gagal dengannya seperti langkah, dan
+error yang sudah diklasifikasikan mempertahankan kodenya. Laporkan setiap
+kegagalan sekali.
+
+```ts
+async settleAttempt() {
+  const running = [...dialogHandlers];
+  dialogHandlers.clear();
+  await Promise.all(running); // rethrows a handler's failure
+},
+```
+
+#### `endAttempt`
+
+Berjalan setelah setiap percobaan dan membongkar apa yang disiapkan
+`startAttempt`. Kegagalan menandai pembersihan gagal; tes mempertahankan
+statusnya. Harus idempoten, dan aman dipanggil setelah `startAttempt` yang
+gagal.
+
+```ts
+async endAttempt(context) {
+  await client.closeContext({ signal: context.signal });
+},
+```
+
+#### `dispose`
+
+Berjalan sekali per worker, setelah `init` dipanggil. Hook ini berjalan
+meskipun `init` gagal, sehingga harus menoleransi engine yang hanya sebagian
+diinisialisasi. Worker yang tidak pernah memanggil `init` tidak mendapat
+`dispose`. Kegagalan adalah error eksekusi.
+
+`context.reuseSignal` yang masih hidup mengizinkan sumber daya milik eksekusi,
+yang dapat dipakai ulang dan dimiliki `prepare` dan `finish`, dipertahankan
+untuk worker pengganti. Sinyal yang hilang atau sudah dibatalkan mensyaratkan
+pembersihan akhir. Penutupan akhir, interupsi paksa, atau putusnya induk
+mencabut izin itu; amati pencabutan sampai pembuangan selesai. `reuseSignal`
+tidak membatalkan pembersihan, yang tetap dibatasi oleh `context.signal` dan
+`context.timeoutMs`.
+
+Pembersihan dilakukan sebaik mungkin dalam anggaran pembersihan. Runner tidak
+menjamin pembersihan setelah worker keluar atau setelah pembuangan selesai
+dengan izin pemakaian ulang.
+
+```ts
+async dispose(context) {
+  await client.shutdown({ signal: context.signal });
+},
+```
+
+```ts
+export interface EngineCleanupContext {
+  readonly signal: AbortSignal;
+  readonly timeoutMs: number;
+}
+
+export interface EngineDisposeContext extends EngineCleanupContext {
+  readonly reuseSignal?: AbortSignal;
+}
+```
+
+`EngineCleanupContext` adalah anggaran satu hook pembersihan
+(`settleAttempt`, `endAttempt`, `dispose`): `signal` dibatalkan ketika anggaran
+pembersihan habis, dan `timeoutMs` adalah sisa anggaran saat panggilan dimulai.
+
+### Observasi
+
+`observe` mengembalikan satu snapshot semantik baru dari permukaan yang diuji.
+
+| Field | Tipe |
+| --- | --- |
+| `location` | `string` |
+| `root` | `SemanticNode` |
+| `viewport` | `ViewportSize` |
+| [`truncated`](#truncated-trees) | `boolean` |
+| `keyboardVisible` | `boolean` |
+| `tabs` | `{ count, active }` |
+| [`treeUnavailable`](#pixel-fallback) | `true` |
+| `pixels` | `ObservationPixels` |
+| `maskedRegionCount` | `number` |
+
+`tabs` melaporkan tab yang terbuka bila lebih dari satu: `count`, dan posisi
+berbasis nol dari tab yang dibaca `root`, menurut urutan pembukaan tab.
+Hilangkan jika hanya ada satu tab.
+
+Kembalikan permukaan sebagaimana adanya saat ini. Runner membuat revisi dan
+menempelkannya pada setiap ref; runner juga memegang redaksi secret dan
+anggaran byte observasi. Pohon kosong yang valid boleh memiliki root tanpa anak
+dan menyertakan `pixels`.
+
+`maskedRegionCount` adalah jumlah wilayah yang disamarkan di screenshot;
+harness memeriksa bahwa jumlah itu mencakup setiap node aman. Engine yang
+diminta piksel tetapi tidak dapat menyamarkan setiap node aman di layar
+menghilangkan `pixels` dan tetap melaporkan wilayah yang dapat disamarkannya.
+Jumlah tanpa `pixels` selalu dibaca sebagai ditahan, bahkan ketika pohon tidak
+memuat node aman, karena pohon yang hanya dibaca sebagian dapat melewatkan
+satu: `toHaveScreenshot` gagal dengan `POLICY_DENIED` dan agent membaca
+`MASKING_UNPROVEN`, bukan screenshot yang hilang.
+
+```ts
+export interface EngineSnapshot {
+  readonly location?: string;
+  readonly root: SemanticNode;
+  readonly viewport: ViewportSize;
+  readonly truncated?: boolean;
+  readonly keyboardVisible?: boolean;
+  readonly tabs?: { readonly count: number; readonly active: number };
+  readonly treeUnavailable?: true;
+  readonly pixels?: ObservationPixels;
+  readonly maskedRegionCount?: number;
+}
+
+export interface EngineObserveOptions {
+  readonly pixels?: boolean;
+  readonly pixelFallback?: boolean;
+  readonly comparable?: boolean;
+  readonly fullPage?: boolean;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `location` | Di mana permukaan berada, sebagai alamat buram yang dipahami platform: URL pada platform dokumen, screen atau activity di latar depan pada perangkat, jendela terdepan pada desktop. Harness menampilkannya kepada model dan laporan, menjadikannya jangkar pemutaran ulang trace, dan menerapkan kebijakan origin padanya hanya ketika dapat diurai sebagai URL. Hilangkan jika platform tidak memiliki konsep lokasi saat ini. |
+| `root` | Pohon di bawah satu root yang dibuat engine. Id root harus stabil untuk permukaan di semua observasi: `perform(root, swipe)` adalah swipe viewport, dan harness mengalamatkannya dari observasi sebelumnya, mungkin yang diambil sebelum `restart` atau `reset`. Jadi swipe pada root tidak boleh bergantung pada handle hidup dari observasi itu. Platform dengan beberapa elemen tingkat atas, seperti jendela perangkat, membungkusnya dalam root buatannya sendiri. |
+| `viewport` | Viewport tempat `SemanticNode.rect` dan `ViewportPoint` diukur, dalam piksel CSS. |
+| `keyboardVisible` | Apakah keyboard di layar sedang tampil, sebagaimana diukur engine terpisah dari `root`. Atur `false` ketika tidak ada yang terukur; hilangkan hanya ketika engine tidak mengukurnya. |
+| `pixels` | Piksel tersamarkan, ketika diminta dan dapat dihasilkan; dihilangkan jika tidak. |
+| `options.pixels` | Meminta piksel tersamarkan dari viewport, atau dari seluruh halaman dengan `fullPage`, untuk revisi yang sama dengan pohon. |
+| `options.pixelFallback` | Mengizinkan [fallback piksel](#pixel-fallback). |
+| `options.comparable` | Piksel dibandingkan dengan screenshot tersimpan: tahan chrome sistem, seperti jam dan baterai di status bar, pada state tetap di tempat platform memungkinkan. |
+| `options.fullPage` | Bersama `pixels`, seluruh halaman yang dapat digulir, bukan viewport. Samarkan setiap field aman di halaman dan hitung semuanya di `maskedRegionCount`: harness memeriksa jumlah itu terhadap node aman di pohon, sehingga pohon yang hanya dibaca sampai viewport tidak membuktikan apa pun di bawahnya. Hanya engine yang mendeklarasikan `fullPageScreenshots` yang menerimanya. Tersedia mulai `e2e` 0.27.0. |
+
+Piksel halaman penuh mengatur `ObservationPixels.scroll` ke seberapa jauh
+halaman tergulir, dalam piksel CSS, dan `scale` ke piksel gambar per piksel CSS
+halaman. Harness menggeser setiap rect node sebesar `scroll` untuk menempatkan
+penyamaran pada halaman.
+
+#### Pohon terpotong
+
+Atur `truncated` ketika `root` menghilangkan node yang ada di permukaan: engine
+berhenti membaca pada batas jumlah node atau batas kedalaman, atau tidak dapat
+masuk ke dokumen anak. Harness memberi tahu model bahwa daftarnya tidak
+lengkap dan tidak pernah menyebut screen seperti itu tidak berubah. Hilangkan
+atau atur `false` untuk pohon yang dibaca utuh.
+
+#### Fallback piksel
+
+Ketika penangkapan semantik melewati batas waktu, engine boleh mengembalikan
+piksel tersamarkan sebagai pengganti pohon, tetapi hanya ketika `pixelFallback`
+bernilai true dan engine dapat membuktikan penyamaran screenshot tanpa
+penangkapan itu.
+
+```ts
+return {
+  treeUnavailable: true,
+  root: { ref: rootRef },
+  viewport,
+  pixels,
+};
+```
+
+- Kembalikan `treeUnavailable: true`, `pixels` baru, dan `root` yang hanya
+  memuat `ref` stabilnya. Ref itu mendukung aksi viewport; ia tidak
+  memberikan bukti node semantik. Pensiunkan ref node sebelumnya.
+- Flag ini membedakan bukti semantik yang hilang dari pohon kosong yang valid.
+  Jangan pernah menyimpulkan ketiadaan darinya.
+- Tanpa izin, piksel, atau bukti penyamaran independen, teruskan kegagalan
+  penangkapan. Pembatalan, penolakan kebijakan, dan kegagalan engine yang
+  parah juga diteruskan.
+- Runner mengizinkan fallback untuk `act` dan untuk penilaian dengan
+  `vision: true` atau `'only'`. Runner menyertakan screenshot meskipun observasi
+  awal hanya meminta pohon.
+- Langkah yang kehilangan bukti semantik tidak dapat merekam atau selesai
+  dengan memutar ulang trace.
+- Engine yang penyamarannya bergantung pada penangkapan semantik tidak dapat
+  menyediakan fallback ini.
+
+Runner memeriksa bentuknya saat dijalankan:
+
+| Melempar | Ketika |
+| --- | --- |
+| `UNSUPPORTED_CAPABILITY` | Fallback tanpa piksel yang diizinkan. |
+| `INVALID_STATE` | Fallback yang root-nya membawa field semantik. |
+
+### Aksi
+
+`perform` melaksanakan satu `LocatorAction` pada sebuah node; `performAt`
+melaksanakan satu `PointerAction` pada titik viewport. Engine mendeklarasikan
+jenis yang dipenuhinya di `actions` dan `pointerActions`.
+
+| Jenis | Field | `actions` | `pointerActions` |
+| --- | --- | --- | --- |
+| `tap` | `modifiers?` pada node | ya | ya |
+| `doubleTap` | `modifiers?` pada node | ya | ya |
+| `multiTap` | `count` (3 atau lebih), `modifiers?`; `tap({ count })` | ya | - |
+| `secondaryTap` | `modifiers?` pada node | ya | ya |
+| `longPress` | `durationMs?` | ya | ya |
+| `fill` | `value`, `sensitive` | ya | - |
+| `clear` | - | ya | - |
+| `press` | `key` | ya | - |
+| `check` | - | ya | - |
+| `uncheck` | - | ya | - |
+| `focus` | - | ya | - |
+| `blur` | - | ya | - |
+| `hover` | - | ya | ya |
+| `scrollIntoView` | - | ya | - |
+| `selectOption` | `value` | ya | - |
+| `setInputFiles` | `paths`; kosong mengosongkan input | ya | - |
+| `setInputFilePayloads` | `files` dengan `name`, `mimeType`, dan `buffer` `Uint8Array`. Array `files` yang kosong mengosongkan input. Runner memakainya untuk mengosongkan ketika engine mendeklarasikan aksi ini tanpa `setInputFiles`. | ya | - |
+| `dragTo` | `target`: `NodeRef` atau `ViewportPoint` | ya | ya |
+| `swipe` | `direction`, `momentum?` | ya | ya |
+| `scrollTo` | `edge`: `'top'`, `'bottom'`, `'left'`, atau `'right'`. Tidak ada di SPI v1, jadi cantumkan secara eksplisit. | ya | - |
+| `swipeTo` | `target`, `durationMs?` | - | ya |
+
+Tata bahasanya tertutup. Apa pun di luarnya adalah `defineTool` di sisi agent.
+
+#### Aksi locator
+
+```ts
+async perform(ref, action, context) {
+  switch (action.kind) {
+    case 'tap':
+      return client.tap(ref.id, { signal: context.signal });
+    case 'swipe':
+      return client.scroll(ref.id === rootId ? undefined : ref.id, action.direction);
+    default:
+      throw new EngineError('UNSUPPORTED_CAPABILITY', `kiosk cannot ${action.kind}`, { retryable: false });
+  }
+},
+```
+
+```ts
+export type LocatorAction =
+  | {
+      readonly kind: 'tap' | 'doubleTap' | 'secondaryTap';
+      readonly modifiers?: readonly KeyModifier[];
+    }
+  | {
+      readonly kind: 'multiTap';
+      readonly count: number;
+      readonly modifiers?: readonly KeyModifier[];
+    }
+  | {
+      readonly kind:
+        | 'check'
+        | 'uncheck'
+        | 'clear'
+        | 'focus'
+        | 'blur'
+        | 'hover'
+        | 'scrollIntoView';
+    }
+  | { readonly kind: 'longPress'; readonly durationMs?: number }
+  | { readonly kind: 'fill'; readonly value: string; readonly sensitive: boolean }
+  | { readonly kind: 'press'; readonly key: Key }
+  | { readonly kind: 'selectOption'; readonly value: SelectOption }
+  | { readonly kind: 'setInputFiles'; readonly paths: readonly string[] }
+  | {
+      readonly kind: 'setInputFilePayloads';
+      readonly files: readonly { readonly name: string; readonly mimeType: string; readonly buffer: Uint8Array }[];
+    }
+  | { readonly kind: 'dragTo'; readonly target: NodeRef }
+  | {
+      readonly kind: 'swipe';
+      readonly direction: ScrollDirection;
+      readonly momentum?: Momentum;
+    }
+  | {
+      readonly kind: 'scrollTo';
+      readonly edge: ScrollEdge;
+    };
+
+export type LocatorActionKind = LocatorAction['kind'];
+
+export const LOCATOR_ACTION_KINDS = [
+  'tap',
+  'doubleTap',
+  'secondaryTap',
+  'longPress',
+  'fill',
+  'clear',
+  'press',
+  'check',
+  'uncheck',
+  'focus',
+  'hover',
+  'scrollIntoView',
+  'selectOption',
+  'setInputFiles',
+  'dragTo',
+  'swipe',
+] as const satisfies readonly LocatorActionKind[];
+
+export const KNOWN_LOCATOR_ACTION_KINDS = [...LOCATOR_ACTION_KINDS, 'blur', 'setInputFilePayloads', 'multiTap', 'scrollTo'] as const satisfies readonly LocatorActionKind[];
+```
+
+- `perform` bertindak pada ref dari observasi atau `locate` terbaru, dengan
+  pemeriksaan kelayakan aksi milik platform. Tool agent dan aksi locator
+  sama-sama memanggilnya.
+- `swipe` pada root observasi menggeser viewport. Verb `scroll` milik agent dan
+  `screen.swipe()` sama-sama tiba sebagai `perform(root, swipe)`.
+- `multiTap` adalah `count` ketukan berturut-turut: satu klik berganda di
+  browser, tekanan dengan irama perangkat di perangkat. Dua ketukan adalah
+  `doubleTap`.
+- `scrollTo` menggulir kontainer ke salah satu tepinya, sejauh yang bisa. Pada
+  sebuah node, itu adalah node tersebut bila ia menggulir sepanjang sumbu tepi
+  itu, jika tidak leluhur terdekat yang menggulir; engine yang tidak dapat
+  menentukan node mana yang menggulir menyeret di dalam kotak node itu
+  sendiri. Pada root observasi, itu adalah konten gulir utama screen, jika
+  tidak apa yang ada di bawah pusat viewport. Selesai ketika kontainer tidak
+  dapat menggulir lebih jauh ke arah `edge`, segera bila sudah di sana atau
+  tidak ada yang menggulir sepanjang sumbu itu, dan berhenti ketika anggaran
+  operasi habis.
+- `LOCATOR_ACTION_KINDS` memuat jenis SPI v1; cantumkan jenis yang lebih baru
+  secara eksplisit. `KNOWN_LOCATOR_ACTION_KINDS` memuat setiap jenis yang
+  dipahami core versi ini: gunakan untuk memeriksa sebuah jenis.
+
+| Melempar | Ketika |
+| --- | --- |
+| `NODE_STALE`, dapat dicoba ulang | Ref sudah tidak terikat. |
+| `ACTION_MAY_HAVE_COMMITTED` | Input mungkin sudah sampai ke aplikasi. Runner tidak pernah mengulang aksi seperti itu, yang menjaga pemutaran ulang trace tetap aman. |
+| `UNSUPPORTED_CAPABILITY` | Jenis yang dideklarasikan tetapi tidak dapat diterima node tertentu ini, seperti `check` pada toggle yang state-nya tidak diketahui. |
+
+#### Aksi pointer
+
+Aksi pointer memakai koordinat viewport ketika tidak ada node semantik.
+
+- `dragTo` berakhir di titik lain.
+- `swipe` memulai gestur gulir pada titik yang diberikan.
+- `swipeTo` adalah satu-satunya jenis tanpa bentuk node: jalur jari dari titik
+  ke `target`, swipe sentuh di perangkat dan seret pointer di platform dokumen.
+  Ini berbeda dari `dragTo`, tempat platform menahan sebelum menyeret.
+- Titik berada dalam piksel CSS milik `SemanticNode.rect`. Kirim pointer ke
+  titik itu sebagaimana diberikan: harness sudah menjepit titik milik agent ke
+  viewport dan memvalidasi titik milik tes.
+- Lempar `UNSUPPORTED_CAPABILITY` untuk jenis yang dideklarasikan tetapi tidak
+  dapat disampaikan permukaan pada titik tertentu ini.
+- `POINTER_ACTION_KINDS` adalah daftar tertutup jenis pointer.
+
+```ts
+export type PointerAction =
+  | { readonly kind: 'tap' | 'doubleTap' | 'secondaryTap' | 'hover' }
+  | { readonly kind: 'longPress'; readonly durationMs?: number }
+  | { readonly kind: 'dragTo'; readonly target: ViewportPoint }
+  | {
+      readonly kind: 'swipe';
+      readonly direction: ScrollDirection;
+      readonly momentum?: Momentum;
+    }
+  | {
+      readonly kind: 'swipeTo';
+      readonly target: ViewportPoint;
+      readonly durationMs?: number;
+    };
+
+export type PointerActionKind = PointerAction['kind'];
+
+export const POINTER_ACTION_KINDS = [
+  'tap',
+  'doubleTap',
+  'secondaryTap',
+  'longPress',
+  'hover',
+  'dragTo',
+  'swipe',
+  'swipeTo',
+] as const satisfies readonly PointerActionKind[];
+```
+
+#### Tombol
+
+Tata bahasa tombol untuk `press`, dipakai bersama oleh setiap engine, beserta
+pengurainya.
+
+```ts
+parseKey('Control+a'); // { modifiers: ['Control'], key: { kind: 'char', char: 'a' } }
+parseKey('Shift+Tab'); // { modifiers: ['Shift'], key: { kind: 'named', name: 'Tab' } }
+parseKey('Ctrl+a'); // undefined: Ctrl is not a modifier of the grammar
+```
+
+```ts
+export type Key = string;
+
+export const KEY_MODIFIERS = ['Shift', 'Control', 'Alt', 'Meta', 'ControlOrMeta'] as const;
+
+export const KEY_NAMES = [
+  'Enter',
+  'Escape',
+  'Tab',
+  'Backspace',
+  'Delete',
+  'Insert',
+  'Space',
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'Home',
+  'End',
+  'PageUp',
+  'PageDown',
+  'F1',
+  'F2',
+  'F3',
+  'F4',
+  'F5',
+  'F6',
+  'F7',
+  'F8',
+  'F9',
+  'F10',
+  'F11',
+  'F12',
+] as const;
+
+export interface ParsedKey {
+  readonly modifiers: readonly KeyModifier[];
+  readonly key: { readonly kind: 'named'; readonly name: KeyName } | { readonly kind: 'char'; readonly char: string };
+}
+
+export function parseKey(key: string): ParsedKey | undefined;
+```
+
+- Tombol adalah nol atau lebih modifier dan satu tombol, digabung dengan `+`:
+  `Control+a`, `Shift+Tab`, `Enter`, `$`.
+- Modifier adalah yang ada di `KEY_MODIFIERS`. `ControlOrMeta` adalah Control
+  di Windows dan Linux, Meta di macOS.
+- Tombolnya adalah nama di `KEY_NAMES` atau satu karakter yang dapat dicetak
+  (`a`, `A`, `1`, `$`), diketik apa adanya.
+- Platform tanpa tombol tertentu memetakannya atau melempar
+  `UNSUPPORTED_CAPABILITY`. Platform tidak pernah menafsirkan ulang
+  penulisannya.
+- `parseKey` adalah satu-satunya pengurai, sehingga tidak ada engine yang
+  membawa pengurai sendiri. `ParsedKey.modifiers` mempertahankan urutan
+  penulisan.
+
+### Aplikasi
+
+Aplikasi yang diuji dideklarasikan pada target (`targets: [{ engine, app }]`,
+lihat [aplikasi yang diuji](/reference/config#the-app-under-test)); engine
+hanya mengendalikannya. Harness memeriksa bentuk setiap field. Lalu harness
+menyerahkan deklarasinya ke [`validateApp`](#validateapp) saat konfigurasi
+dimuat.
+
+| Field target | Sampai ke engine sebagai |
+| --- | --- |
+| `url` | Hanya `validateApp`. Harness membukanya lewat `session.open`. |
+| origin dari `url`, pada port eksekusi | `info.app.origin` di `prepare` dan `init` |
+| site dari `url` | `info.app.site` di `prepare` dan `init` |
+| `bundleId`, `appPath`, `launchArguments`, `permissions` | `validateApp`, dan `info.app` di `prepare` dan `init`, sebagaimana dideklarasikan target; `launchArguments` yang dideklarasikan sebagai objek tiba sebagai `launchArgumentValues` |
+| `command`, `readyUrl` | Tidak pernah. Runner yang memulai aplikasi. |
+
+`CommandConfig` diekspor dari `e2e`, bukan `e2e/engine`.
+
+#### `validateApp`
+
+Memeriksa aplikasi yang dideklarasikan saat konfigurasi dimuat, secara
+sinkron.
+
+```ts
+validateApp(app, { targetName }) {
+  if (app.url === undefined) {
+    throw new ConfigurationError('INVALID_CONFIG', `target "${targetName}" needs app.url`);
+  }
+},
+```
+
+- Hook ini berjalan untuk setiap target yang dilayani engine, dengan `{}` untuk
+  target yang tidak mendeklarasikan `app`.
+- `@e2e-dev/web` mewajibkan `url`; `@e2e-dev/mobile` mewajibkan `bundleId` atau
+  `appPath` dan menolak `url`.
+- `info.fileApp` diatur ketika `url` aplikasi menyebut file di disk runner;
+  hanya engine yang mendeklarasikan `fileApps` yang menerimanya. Harness
+  memeriksa setiap navigasi file terhadap disk itu, jadi tolak di sini
+  permukaan yang tidak dapat membacanya, seperti browser di mesin lain, atau
+  jangan deklarasikan `fileApps`.
+
+| Melempar | Ketika |
+| --- | --- |
+| `INVALID_CONFIG` | Field yang dibutuhkan platform hilang, atau engine tidak dapat mengendalikan salah satunya. Sebut `info.targetName` dalam pesan. |
+
+```ts
+export type EngineAppDeclaration = EngineAppInfo & {
+  readonly url?: string;
+};
+
+export interface EngineAppCheckInfo {
+  readonly targetName: string;
+  readonly fileApp?: boolean;
+}
+
+export type AppPermissionState = 'grant' | 'deny' | 'reset';
+
+export type LaunchArgumentValue = string | number | boolean | readonly string[];
+
+export type LaunchArguments = readonly string[] | Readonly<Record<string, LaunchArgumentValue | undefined>>;
+
+export type LaunchArgumentValues = Readonly<Record<string, LaunchArgumentValue>>;
+
+export type ResolvedLaunchArguments = readonly string[] | LaunchArgumentValues;
+```
+
+#### `EngineAppInfo`
+
+Aplikasi yang sudah diselesaikan, sebagai `EnginePrepareInfo.app` dan
+`EngineInitInfo.app`: origin dan site dari URL, serta field perangkat
+sebagaimana dideklarasikan target. Batasi kredensial yang disuntikkan engine
+pada origin yang tepat. Terapkan site pada frame yang diamati dengan
+[`sameSite`](#site-helpers).
+
+```ts
+if (new URL(request.url).origin === info.app.origin) request.headers.set('x-api-key', key);
+```
+
+```ts
+export interface EngineAppInfo {
+  readonly origin?: string;
+  readonly site?: string;
+  readonly bundleId?: string;
+  readonly appPath?: string;
+  readonly launchArguments?: readonly string[];
+  readonly launchArgumentValues?: LaunchArgumentValues;
+  readonly permissions?: Readonly<Record<string, AppPermissionState>>;
+  readonly allPermissions?: true;
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `origin` | Origin URL aplikasi pada port eksekusi (`scheme://host:port`, sebagaimana `URL.origin` menserialisasikannya). Tidak ada ketika aplikasi tidak punya URL atau URL-nya berupa file, dan untuk port bebas yang belum ditetapkan eksekusi (`e2e doctor`). |
+| `site` | Domain terdaftar dari URL aplikasi, sebagaimana dibaca `siteOf`. Tidak ada ketika aplikasi tidak punya URL atau URL-nya berupa file. |
+| `bundleId` | Aplikasi terpasang yang akan diluncurkan. |
+| `appPath` | Build yang akan dipasang, relatif terhadap `projectRoot`. |
+| `permissions` | Izin yang dipegang aplikasi, menurut nama: `'grant'` untuk dimiliki, `'deny'` untuk ditolak, `'reset'` untuk belum diminta, sehingga OS bertanya lagi. Makna tiap state di platform adalah urusan engine; perangkat mengaturnya sebelum setiap peluncuran baru. |
+| `allPermissions` | `app.permissions: 'all'`: berikan setiap izin yang dapat diberikan engine, sebagai pengganti `permissions`. |
+
+Harness mengatur salah satu dari `launchArguments` dan `launchArgumentValues`,
+tidak pernah keduanya. Objek pada engine tanpa `launchArgumentValues: true`
+gagal saat konfigurasi dimuat dengan `INVALID_CONFIG`. Engine yang menerima
+kedua bentuk membaca mana pun yang ada dan menuliskan objek untuk perintah
+peluncuran platformnya. Engine iOS atau macOS menuliskannya dengan
+[`appleUserDefaults`](#appleuserdefaults):
+
+```ts
+const launchArguments = info.app.launchArgumentValues ?? info.app.launchArguments;
+const args = launchArguments === undefined ? [] : appleUserDefaults(launchArguments);
+```
+
+Engine untuk platform lain menuliskan objek itu sendiri.
+
+### Sesi
+
+Hook pengarah di balik fixture `app` universal dan verb agent `navigate`,
+`back`, `resize_viewport`, `switch_tab`, dan `close_tab`.
+
+| Hook | Di balik |
+| --- | --- |
+| `open(url)` | `app.open()`, verb `navigate` milik agent, pembukaan ulang setelah `restart` dan `reset` |
+| `openLink(url)` | `app.open(path)` pada target dengan `app.linkBase` |
+| `back()` | `app.back()`, verb `back` milik agent |
+| `resize(size)` | verb `resize_viewport` milik agent |
+| `switchTab(index)` | verb `switch_tab` milik agent |
+| `closeTab(index)` | verb `close_tab` milik agent |
+| `restart()` | `app.restart()` |
+| `reset()` | `app.clearState()` |
+
+```ts
+session: {
+  async back(context) { await client.back({ signal: context.signal }); },
+  async restart(context) { await client.relaunch(bundleId, { signal: context.signal }); },
+},
+```
+
+```ts
+export interface EngineSession {
+  open?(url: string, context: OperationContext): Promise<void>;
+  openLink?(url: string, context: OperationContext): Promise<void>;
+  back?(context: OperationContext): Promise<void>;
+  resize?(size: ViewportSize, context: OperationContext): Promise<void>;
+  switchTab?(index: number, context: OperationContext): Promise<void>;
+  closeTab?(index: number, context: OperationContext): Promise<void>;
+  restart?(context: OperationContext): Promise<void>;
+  reset?(context: OperationContext): Promise<void>;
+}
+```
+
+| Hook | Deskripsi |
+| --- | --- |
+| `open` | Membuka satu URL yang sudah diselesaikan harness terhadap URL dasar dan kebijakan origin. Hilangkan pada permukaan tanpa lokasi yang dapat dialamatkan. |
+| `openLink` | Membuka tautan di aplikasi yang diuji, seperti deep link atau universal link. Tautan tiba sudah digabungkan, dengan skema yang sudah diperiksa. Hook milik engine perangkat: target yang engine-nya tidak memilikinya tidak dapat mendeklarasikan `linkBase`. |
+| `back` | Menavigasi mundur satu kali dalam riwayat permukaan. |
+| `resize` | Mengatur viewport ke `size` dalam piksel CSS, untuk halaman ini dan setiap halaman yang dibuka percobaan sesudahnya. |
+| `switchTab` | Menampilkan tab terbuka pada `index`, berbasis nol menurut urutan pembukaan tab, sebagaimana dihitung `EngineSnapshot.tabs`. Setiap observasi dan aksi sesudahnya membaca dan bertindak pada tab itu. Deklarasikan dengan `tabs` di snapshot. |
+| `closeTab` | Menutup tab terbuka pada `index`, dihitung seperti `switchTab` menghitungnya. Ketika itu adalah tab yang ditampilkan, engine menampilkan tab lain, seperti tab yang membukanya. |
+| `restart` | Membuat ulang konteks eksekusi, mempertahankan state yang tersimpan. |
+| `reset` | Menghapus state klien yang tersimpan dan membuat ulang konteks eksekusi. |
+
+- `restart` dan `reset` tidak membuka apa pun pada permukaan yang dapat
+  dialamatkan. Keduanya berakhir pada permukaan baru tanpa lokasi yang
+  ditampilkan, dan harness membuka kembali aplikasi lewat `open` ketika target
+  memiliki alamat.
+- Permukaan tanpa `open`, seperti perangkat dengan aplikasi yang dipatok,
+  meluncurkan ulang aplikasi di dalam `restart` dan `reset` sendiri.
+- Aksi node tidak pernah berada di sini; itu adalah `perform`.
+
+| Melempar | Ketika |
+| --- | --- |
+| `ACTION_FAILED`, yang dibaca model | `switchTab` atau `closeTab` dengan indeks yang tidak punya tab terbuka, atau `closeTab` pada tab terbuka terakhir. |
+
+### Screen
+
+Tersedia mulai `e2e` 0.27.0.
+
+Engine dengan tab atau jendela mendeklarasikan `screens`, sehingga tes dapat
+menjangkau masing-masing lewat [`context`](/reference/context)-nya. Semuanya
+opsional dan bersifat tambahan: `spiVersion` tetap `1`.
+
+```ts
+export const FIRST_SCREEN = 'first';
+
+export interface EngineScreen {
+  readonly id: string;
+  readonly title: string;
+  readonly location?: string;
+  readonly active: boolean;
+  readonly first: boolean;
+}
+
+export interface EngineScreens {
+  list(context: OperationContext): Promise<readonly EngineScreen[]>;
+  activate(id: string, context: OperationContext): Promise<void>;
+  close(id: string, context: OperationContext): Promise<void>;
+  open?(context: OperationContext): Promise<EngineScreen>;
+}
+```
+
+| Hook | Melakukan |
+| --- | --- |
+| `list` | Mengembalikan screen yang terbuka menurut urutan pembukaannya. Sesi yang belum menampilkan apa pun tidak punya satu pun. |
+| `activate(id)` | Menjadikan sebuah screen yang aktif, dan membawanya ke depan di platform yang punya bagian depan. |
+| `close(id)` | Menutup sebuah screen. Engine memilih screen aktif berikutnya bila screen itu yang aktif. |
+| `open` | Membuka screen kosong, yang tidak menjadi aktif maupun pertama. Hilangkan di tempat hanya aplikasi yang membuka screen. |
+
+- Engine yang mendeklarasikan `screens` memenuhi `OperationContext.screen` pada
+  setiap panggilan yang membaca atau bertindak pada sebuah screen, tanpa
+  menjadikan screen itu aktif. Panggilan tanpa screen sendiri, seperti restart
+  atau penangkapan state, mengabaikannya.
+- `FIRST_SCREEN` menamai screen yang pertama ditampilkan aplikasi sejak
+  peluncuran, restart, atau reset terakhir. `screen` dan `app` milik tes
+  mengirimkannya pada setiap panggilan. Setiap parameter `id` juga
+  menerimanya.
+- `id` tidak pernah dipakai ulang dalam satu percobaan, dan tidak pernah sama
+  dengan nilai `FIRST_SCREEN`, yaitu `first`.
+- Begitu screen pertama ditutup, ia tetap tertutup, sampai sesi tidak punya
+  screen terbuka dan sebuah navigasi, atau `open` ketika tidak ada yang
+  terbuka, membuka satu. Screen yang dikembalikan `open` tidak pernah yang
+  pertama.
+
+| Melempar | Ketika |
+| --- | --- |
+| `ACTION_FAILED` | Panggilan menyebut screen yang tidak terbuka. Jangan pernah membaca screen lain sebagai gantinya. |
+| `ENGINE_FAILURE` | Dari harness: `list` atau `open` mengembalikan screen dengan `id` `first`. |
+| `INVALID_CONFIG` | Dari `defineEngine`: `screens` tanpa `observe`, atau `members.screen` tanpa `screens`. |
+
+#### Anggota context dan screen
+
+`members` menambahkan metode ke `context` inti dan ke setiap `screen`,
+sebagai pengganti fixture baru: `url` dan `goto` pada screen browser.
+`context.newScreen()` berasal dari [`screens.open`](#screens), bukan dari
+anggota.
+
+```ts title="src/index.ts"
+members: {
+  screen: (context) =>
+    context.fixture('screen', {
+      url: () => client.url(context.operation()),
+    }, { url: { kind: 'resource' } }),
+},
+```
+
+- Setiap pabrik mendeklarasikan anggotanya lewat
+  `context.fixture('context', ...)` atau `context.fixture('screen', ...)`,
+  seperti [fixture](#contributed-fixtures).
+- `screen` berjalan sekali per screen, dan `context.operation()` di sana
+  menyebut screen itu. Memerlukan `screens`.
+- Anggota yang bernama sama dengan anggota inti gagal dengan `INVALID_CONFIG`.
+- Beri tipe dengan menambahkan `context` dan `screen` ke tipe fixture
+  `defineEngine` dan `test` milik paket.
+
+#### `sibling`
+
+`sibling()` mengembalikan handle baru dari engine yang sama dengan opsi yang
+sama. Host di atasnya tidak berbagi cookie, penyimpanan, atau data aplikasi
+dengan yang ini, dan keduanya berjalan bersamaan. `context.create()` menaruh
+context yang dibuatnya pada satu handle seperti itu. Tanpa `sibling`,
+`context.create()` gagal dengan `UNSUPPORTED_CAPABILITY`. Handle boleh meminjam
+apa yang memisahkan keduanya, seperti yang dilakukan engine web: sibling-nya
+membuka konteks browser pada browser milik handle pertama.
+
+```ts title="src/index.ts"
+export function hyperdrive(options: HyperdriveOptions = {}) {
+  return defineEngine({
+    // ...
+    sibling: () => hyperdrive(options),
+  });
+}
+```
+
+Hook ini berjalan di proses yang memegang handle, tidak pernah melalui
+[protokol engine](/reference/engine-protocol): berikan ke `connectEngine`.
+Sibling dengan nama, versi, atau platform engine yang berbeda adalah
+`INVALID_CONFIG`.
+
+### Error
+
+Engine melempar `EngineError` dengan salah satu kode dari himpunan tertutup.
+Runner memetakan setiap kode ke error yang dilihat tes.
+
+| Kode | Pemetaan runner | Dapat dicoba ulang |
+| --- | --- | --- |
+| `NODE_STALE` | selesaikan ulang, lalu `LOCATOR_NOT_FOUND` | ya |
+| `FRAME_NOT_FOUND` | selesaikan ulang, lalu `LOCATOR_NOT_FOUND` | ya |
+| `FRAME_AMBIGUOUS` | `LOCATOR_AMBIGUOUS` | tidak |
+| `NOT_ACTIONABLE`, `ACTION_MAY_HAVE_COMMITTED`, `OPERATION_TIMEOUT` | `ACTION_FAILED` | tidak |
+| `CANCELLED` | infrastruktur `CANCELLED` | tidak |
+| `UNSUPPORTED_CAPABILITY` | konfigurasi `UNSUPPORTED_CAPABILITY` | tidak |
+| `INVALID_STATE` | `APP_NOT_OPEN` | tidak |
+| `ENGINE_FAILURE`, error apa pun yang bukan `EngineError` | infrastruktur `ENGINE_FAILURE` | tidak |
+
+#### `EngineError`
+
+```ts
+throw new EngineError('NODE_STALE', `node ${ref.id} is gone`, { retryable: true });
+```
+
+```ts
+export class EngineError extends Error {
+  constructor(code: EngineErrorCode, message: string, options: { retryable: boolean; cause?: unknown });
+  readonly code: EngineErrorCode;
+  readonly retryable: boolean;
+}
+
+export const ENGINE_ERROR_CODES = [
+  'NODE_STALE',
+  'FRAME_NOT_FOUND',
+  'FRAME_AMBIGUOUS',
+  'NOT_ACTIONABLE',
+  'ACTION_MAY_HAVE_COMMITTED',
+  'OPERATION_TIMEOUT',
+  'CANCELLED',
+  'UNSUPPORTED_CAPABILITY',
+  'INVALID_STATE',
+  'ENGINE_FAILURE',
+] as const;
+
+export type EngineErrorCode = (typeof ENGINE_ERROR_CODES)[number];
+
+export const RETRYABLE_ENGINE_ERROR_CODES: ReadonlySet<EngineErrorCode> = new Set([
+  'NODE_STALE',
+  'FRAME_NOT_FOUND',
+]);
+```
+
+`retryable` menyatakan apakah runner boleh menyelesaikan ulang dan mencoba
+lagi. Hanya kode di `RETRYABLE_ENGINE_ERROR_CODES` yang boleh dapat dicoba
+ulang, karena keduanya menggambarkan pembacaan yang dapat diulang. Klaim dapat
+dicoba ulang lainnya dipaksa menjadi `ENGINE_FAILURE` yang tidak dapat dicoba
+ulang.
+
+#### Batas waktu pada tenggat
+
+`OPERATION_TIMEOUT` pada locate atau pembacaan yang dimulai dengan sisa tenggat
+panggilan penunggu kurang dari 100 ms, atau kurang dari locate atau
+pembacaan terlamanya yang sudah selesai, setelah satu yang selesai,
+mengakhiri penantian:
+
+| Panggilan penunggu | Gagal dengan |
+| --- | --- |
+| aksi, `waitFor` | `LOCATOR_NOT_FOUND`, dengan batas waktu sebagai penyebabnya |
+| assertion | `ASSERTION_FAILED`, dengan batas waktu sebagai penyebabnya |
+
+[`pollCondition`](#pollcondition) melakukan polling dengan aturan ini.
+
+#### Kelas error runner
+
+`EngineError` yang dilempar metode fixture kontribusi dipetakan oleh tabel di
+atas, sehingga fixture di atas sesi yang sudah berakhir melaporkan
+`APP_NOT_OPEN` seperti yang dilakukan observasi. Metode juga dapat
+menggagalkan langkah dengan kelas error runner sendiri, yang diekspor dari
+entri yang sama.
+
+```ts
+throw new TestError('ASSERTION_FAILED', 'expected the receipt to print');
+```
+
+`E2EError` sendiri tidak diekspor; buat salah satu dari ketiganya.
+`category`-nya menentukan kode keluar dan `code`-nya menamai penyebab.
+
+| Kelas | Untuk |
+| --- | --- |
+| `TestError` | Kegagalan tes: `ASSERTION_FAILED`, `INVALID_LOCATOR`, `ACTION_FAILED`, dan sejenisnya. |
+| `ConfigurationError` | `POLICY_DENIED`, `APP_URL_REQUIRED`, `UNSUPPORTED_CAPABILITY`, dan sejenisnya. |
+| `InfrastructureError` | Permukaan itu sendiri gagal: `BROWSER_INSTALL_FAILED` dan sejenisnya. |
+
+```ts
+declare class E2EError extends Error {
+  readonly category: 'test' | 'configuration' | 'infrastructure' | 'internal' | 'interrupted';
+  readonly code: string;
+  readonly retryable: boolean;
+}
+
+export class TestError extends E2EError {
+  constructor(code: string, message: string, options?: { retryable?: boolean; cause?: unknown });
+}
+export class ConfigurationError extends E2EError {
+  constructor(code: string, message: string, options?: { cause?: unknown });
+}
+export class InfrastructureError extends E2EError {
+  constructor(code: string, message: string, options?: { cause?: unknown });
+}
+```
+
+Untuk menguji error yang tertangkap, gunakan `isE2EError` dan baca `category`
+dan `code`-nya. `instanceof` melewatkan error yang dilempar salinan lain dari
+`@e2e-dev/core`, seperti yang dimuat paket provider perangkat.
+
+```ts
+import { isE2EError } from '@e2e-dev/core/engine';
+
+if (isE2EError(error) && error.category === 'configuration') throw error;
+```
+
+### Semantik bersama
+
+Helper untuk semantik yang direproduksi setiap engine. Impor helper ini
+daripada membawa salinan sendiri.
+
+| Ekspor | Mengembalikan |
+| --- | --- |
+| [`matchesText`, `toTextPattern`, `describePattern`](#text-patterns) | `boolean`, `TextPattern`, `string` |
+| [`resolveExpression`, `expressionSelectors`](#resolveexpression) | `SemanticNode[]`, `readonly string[]` |
+| [`shownText`](#showntext) | `string \| undefined` |
+| [`urlMatches`](#urlmatches) | `boolean` |
+| [`siteOf`, `sameSite`](#site-helpers) | `string`, `boolean` |
+| [`isRefusedLinkScheme`](#isrefusedlinkscheme) | `boolean` |
+| [`pollCondition`, `Deadline`](#pollcondition) | `Promise<void>`, `Deadline` |
+| [`validateJsonValue`](#validatejsonvalue) | `void` |
+| [`rejectUnknownKeys`](#rejectunknownkeys) | `void` |
+| [`checkLaunchArguments`](#checklauncharguments) | `ResolvedLaunchArguments \| undefined` |
+| [`appleUserDefaults`](#appleuserdefaults) | `readonly string[]` |
+| [`rejectUnknownOptions`](#rejectunknownoptions) | `void` |
+| [`obj`](#obj) | `WithoutUndefined<T>` |
+| [`raceAbort`, `withTimeout`, `sleep`, `withinCleanupBudget`](#timing-helpers) | `Promise<T>`, `Promise<T>`, `Promise<void>`, `Promise<void>` |
+| [`readPngSize`](#readpngsize) | `{ width, height } \| undefined` |
+| [`isSecret`](#issecret) | `boolean` |
+| [`isProviderRecording`, `stopProviderRecording`](#provider-recordings) | `boolean`, `Promise<VideoSegment>` |
+
+#### Pola teks
+
+Pencocokan `TextPattern` untuk `locate` dan matcher teks.
+
+```ts
+export function toTextPattern(match: TextMatch, options?: { exact?: boolean }): TextPattern;
+export function matchesText(actual: string, pattern: TextPattern): boolean;
+export function describePattern(pattern: TextPattern): string;
+```
+
+```ts
+const pattern = toTextPattern(/total/i);
+matchesText('Order total', pattern); // true
+describePattern(pattern); // '/total/i'
+```
+
+| Melempar | Ketika |
+| --- | --- |
+| `INVALID_ARGUMENT` | `toTextPattern` menerima `match` yang bukan string maupun `RegExp`. |
+
+#### `resolveExpression`
+
+`locate` acuan. Menyelesaikan satu `LocatorExpression` pada pohon semantik,
+dalam urutan dokumen.
+
+```ts
+export function resolveExpression(
+  expression: LocatorExpression,
+  nodes: readonly SemanticNode[],
+  options?: ResolveExpressionOptions,
+): SemanticNode[];
+
+export function expressionSelectors(expression: LocatorExpression): readonly string[];
+```
+
+```ts
+async locate(expression) {
+  const screen = await client.snapshot();
+  return resolveExpression(expression, screen.nodes);
+},
+```
+
+- `text` mencocokkan `text` milik node, atau `name`-nya ketika `text`
+  dihilangkan atau kosong ([`shownText`](#showntext)); `label` mencocokkan
+  `name`.
+- `hasText` milik `filter` membaca `name`, `text`, dan `value`, sehingga
+  mempertahankan node yang dilewati query `text`.
+- `text` dan `label` menjawab dengan kecocokan terdalam ketika kontainer
+  menggemakan teks keturunannya.
+- Dengan `textQuery: 'text'`, query `text` mencocokkan `text` saja, seperti
+  browser, untuk pohon yang membawa teks setiap elemen. Query teks yang dibatasi
+  scope kemudian juga menjawab dengan elemen scope ketika teksnya miliknya
+  sendiri.
+- Dengan `offTree`, query `role` menghilangkan setiap node yang dijawab `true`
+  oleh opsi itu: node di luar pohon aksesibilitas yang tetap dirender, seperti
+  di bawah `aria-hidden` di web. Jenis query lain dan `visible` tetap
+  mempertahankannya. Tersedia mulai `e2e` 0.27.0.
+- Engine yang pohonnya adalah seluruh kebenaran (perangkat, aplikasi desktop)
+  memanggilnya. Engine browser menjawab dengan mesin query-nya sendiri, tempat
+  `text` membaca isi teks dan tidak pernah nama aksesibel.
+- Ekspresi `selector` memerlukan opsi `selector`, yang menjawab secara
+  sinkron. Dengan `scope`, opsi itu menerima keturunan dari kecocokan scope
+  dalam satu panggilan. Engine yang bahasa selector-nya asinkron (query
+  DevTools, daemon perangkat) lebih dulu melakukan query untuk setiap selector
+  yang dikembalikan `expressionSelectors(expression)`, termasuk milik scope,
+  lalu menjawab dari hasil-hasil itu.
+- Ekspresi `frame` adalah `FRAME_NOT_FOUND`.
+- Ekspresi `union` mencocokkan kedua cabang dalam urutan dokumen, tanpa node
+  duplikat.
+
+#### `shownText`
+
+String yang dipakai query `text` untuk membaca node: `text`-nya, atau
+`name`-nya ketika `text` dihilangkan atau kosong.
+
+```ts
+export function shownText(node: Pick<SemanticNode, 'name' | 'text'>): string | undefined;
+```
+
+```ts
+shownText({ name: 'Words', text: '5' }); // '5'
+shownText({ name: 'Close' }); // 'Close'
+```
+
+Engine yang mencocokkan teks sendiri memanggilnya, sehingga `getByText`-nya
+sejalan dengan `resolveExpression`.
+
+#### `urlMatches`
+
+Perbandingan ala `toHaveURL` antara URL saat ini dan URL yang diharapkan.
+
+```ts
+export function urlMatches(
+  current: string,
+  expected: string | RegExp,
+  baseHref: string,
+  ignoreCase?: boolean,
+): boolean;
+```
+
+```ts
+urlMatches('https://shop.test/cart', '/cart', 'https://shop.test/'); // true
+```
+
+`ignoreCase` bekerja seperti pada matcher locator.
+
+| Melempar | Ketika |
+| --- | --- |
+| `INVALID_ARGUMENT` | `expected` bukan string maupun `RegExp`, seperti pada `toTextPattern`. |
+
+#### Helper site
+
+`siteOf` membaca domain terdaftar dari sebuah hostname, bentuk yang diterima
+`EngineAppInfo.site`. `sameSite` menyatakan apakah sebuah URL berada di sebuah
+site.
+
+```ts
+export function siteOf(hostname: string): string;
+export function sameSite(url: string | URL, site: string): boolean;
+```
+
+#### `isRefusedLinkScheme`
+
+Apakah skema sebuah tautan adalah skema yang tidak boleh dipakai tautan
+aplikasi mana pun: `file:`, `data:`, `javascript:`, `view-source:`, `blob:`,
+atau `filesystem:`. Engine yang membuka tautan aplikasi
+(`session.openLink`) menolaknya dengan `POLICY_DENIED`, seperti yang dilakukan
+`app.open` dengan `app.linkBase`.
+
+```ts
+export function isRefusedLinkScheme(protocol: string): boolean;
+```
+
+```ts
+if (isRefusedLinkScheme(new URL(link).protocol)) throw new ConfigurationError('POLICY_DENIED', 'refused link scheme');
+```
+
+#### `pollCondition`
+
+Polling assertion: sampai pembacaan melihat kondisi terpenuhi atau, bila
+dinegasikan, tidak terpenuhi.
+
+```ts
+export function pollCondition(options: PollConditionOptions): Promise<void>;
+```
+
+```ts
+const deadline = new Deadline(context.timeouts.assertion);
+await pollCondition({
+  deadline,
+  signal: context.signal,
+  negated: false,
+  evaluate: async () => (await read(context.operation(deadline.remaining()))) === 'Paid',
+  onTimeout: (cause) => new TestError('ASSERTION_FAILED', 'status never became Paid', { cause }),
+});
+```
+
+- Batasi setiap pembacaan yang dilakukan `evaluate` dengan `deadline`
+  (`context.operation(deadline.remaining())`). Pembacaan dengan batas waktu
+  aksi dapat melampaui batas milik assertion.
+- Pembacaan dilakukan pada 0, 20, dan 50 ms, lalu pada setiap kelipatan
+  100 ms sejak awal. Aksi dan `waitFor` menunggu node-nya dengan cara yang
+  sama.
+- `OPERATION_TIMEOUT` dari `evaluate` mengakhiri polling menurut aturan di
+  [Batas waktu pada tenggat](#timeouts-at-a-deadline). `onTimeout(cause)`
+  membuat kegagalan dengannya.
+
+#### `validateJsonValue`
+
+Memeriksa bahwa nilai adalah JSON biasa.
+
+```ts
+export function validateJsonValue(value: unknown, label: string, rules?: JsonValueRules): void;
+```
+
+```ts
+validateJsonValue(result, 'kiosk.evaluate result', { maxDepth: 32 });
+```
+
+- `undefined` pada tingkat atas lolos.
+- `rules.onSecret` menggantikan `POLICY_DENIED` yang dimunculkan `Secret`
+  dengan error buatan sendiri; `rules.maxDepth` membatasi kedalaman
+  bersarang.
+
+| Melempar | Ketika |
+| --- | --- |
+| `INVALID_ARGUMENT` | Angka tidak hingga, siklus, objek yang bukan objek polos atau array, atau fungsi, symbol, bigint, atau `undefined` di dalamnya. Pesan menyebut `label`. |
+| `POLICY_DENIED` | `Secret`, kecuali `rules.onSecret` melempar errornya sendiri. |
+
+#### `rejectUnknownKeys`
+
+Melempar untuk kunci milik `value` pertama yang berada di luar `keys`:
+pemeriksaan yang dijalankan runner pada objek konfigurasinya sendiri, untuk
+opsi pabrik engine.
+
+```ts
+export function rejectUnknownKeys(
+  label: string,
+  value: object,
+  keys: readonly string[],
+  code?: 'INVALID_CONFIG' | 'INVALID_ARGUMENT', // default: 'INVALID_CONFIG'
+): void;
+```
+
+```ts
+rejectUnknownKeys('web()', options, ['browser', 'viewport']);
+// web() has unknown key "viewprt"; did you mean "viewport"?
+```
+
+- Pesan menyebut kunci yang dikenal terdekat bila ada salah ketik yang
+  masuk akal, dan kunci yang dikenal bila tidak.
+- Berikan `'INVALID_ARGUMENT'` sebagai `code` untuk objek yang diberikan tes
+  ke metode fixture.
+
+#### `checkLaunchArguments`
+
+Pemeriksaan bentuk yang dijalankan runner pada `app.launchArguments` milik
+target, untuk peluncuran yang diminta tes secara manual, seperti
+`device.openApp(app, { launchArguments })`. Mengembalikan argumen dengan setiap
+properti objek `undefined` dihilangkan, atau melempar; item daftar `undefined`
+ditolak seperti non-string lainnya.
+
+```ts
+export function checkLaunchArguments(
+  label: string,
+  declared: unknown,
+  code?: 'INVALID_CONFIG' | 'INVALID_ARGUMENT', // default: 'INVALID_CONFIG'
+): ResolvedLaunchArguments | undefined;
+```
+
+```ts
+const launchArguments = checkLaunchArguments('device.openApp({ launchArguments })', options.launchArguments, 'INVALID_ARGUMENT');
+// device.openApp({ launchArguments }).env must be a string, number, boolean, or array of strings, got null
+```
+
+- Daftar berisi string. Objek memetakan nama yang tidak kosong ke string,
+  angka hingga dengan besaran di bawah 2^53, boolean, atau daftar string.
+  Nama tidak memuat karakter kontrol, dan tidak ada spasi putih selain spasi di
+  dalamnya. Tidak ada yang memuat karakter NUL.
+- Nama argumen objek tidak diawali tanda hubung: tulis `AppleLocale`, bukan
+  `-AppleLocale`. Engine menambahkan tanda hubung, sehingga nama dengan tanda
+  hubung gagal.
+- Engine menambahkan aturan platformnya setelah pemeriksaan ini, dengan
+  `code` yang sama.
+
+#### `appleUserDefaults`
+
+Menuliskan argumen peluncuran sebagai argumen proses aplikasi iOS atau macOS.
+Daftar tetap apa adanya. Objek menjadi `-name value` untuk setiap entri, dalam
+bentuk yang dibaca `NSUserDefaults`. Berikan hasilnya ke perintah peluncuran.
+
+```ts
+export function appleUserDefaults(launchArguments: ResolvedLaunchArguments): readonly string[];
+```
+
+```ts
+appleUserDefaults({ AppleLanguages: ['fr', 'en-GB'], e2e: true, offset: -1, mode: '(draft)' });
+// ['-AppleLanguages', '(fr, en-GB)', '-e2e', 'YES', '-offset', '"-1"', '-mode', '"(draft)"']
+```
+
+- Boolean adalah `YES` atau `NO`. Daftar adalah array plist gaya lama.
+- String atau angka ditulis polos ketika hanya memuat huruf, angka, dan
+  `_ $ / : . -` dan tidak diawali `-` atau `//`. Nilai lain diberi tanda
+  kutip, dengan `\` dan `"` di-escape. Aturan yang sama berlaku untuk setiap
+  item daftar, sehingga `{ cdn: ['//cdn.example'] }` menjadi
+  `-cdn ("//cdn.example")`.
+
+#### `rejectUnknownOptions`
+
+Menolak kunci opsi yang tidak diterima metode fixture atau matcher, sehingga
+opsi yang tidak didukung dari pemanggil JavaScript gagal, bukan berjalan dengan
+default.
+
+```ts
+export function rejectUnknownOptions(
+  api: string,
+  options: object | undefined,
+  known: readonly string[],
+  code?: 'INVALID_ARGUMENT' | 'INVALID_LOCATOR', // default: 'INVALID_ARGUMENT'
+): void;
+```
+
+```ts
+rejectUnknownOptions('kiosk.print', options, ['copies']);
+```
+
+- Berikan `INVALID_LOCATOR` sebagai `code` untuk opsi locator.
+- `options` harus berupa objek polos atau `undefined`; instance kelas atau
+  array ditolak.
+- Kunci milik non-enumerable dihitung sebagai kunci.
+
+#### `obj`
+
+Membuang kunci bernilai `undefined`, sehingga hasil yang dibangun dari input
+opsional memenuhi tipe properti opsional yang eksak.
+
+```ts
+obj({ a: 1, b: undefined, c: 3 }); // { a: 1, c: 3 }
+```
+
+#### Helper waktu
+
+```ts
+export function raceAbort<T>(work: Promise<T> | (() => Promise<T>), signal: AbortSignal, label: string): Promise<T>;
+export function withTimeout<T>(promise: Promise<T>, timeoutMs: number, onTimeout: () => Error): Promise<T>;
+export function sleep(ms: number, signal?: AbortSignal): Promise<void>;
+export function stepTimeout(timeout: unknown, api: string): number | undefined;
+export function withinCleanupBudget(
+  promise: Promise<unknown>,
+  budget: { readonly signal: AbortSignal; readonly timeoutMs: number },
+): Promise<void>;
+```
+
+```ts
+await raceAbort(() => client.tap(ref.id), context.signal, 'kiosk tap');
+const operation = context.operation(stepTimeout(options?.timeout, 'kiosk.print'));
+```
+
+- `raceAbort` meninggalkan penantian ketika `signal` dibatalkan. Berikan thunk
+  untuk memeriksa pembatalan sebelum dikirim.
+- `withTimeout` memacu promise melawan batas waktu dan melempar apa yang
+  dibangun `onTimeout`.
+- `sleep` menunggu `ms`, dan ditolak segera setelah `signal` dibatalkan,
+  dengan error yang menjadi alasan pembatalan sinyal bila itu error runner,
+  jika tidak `CANCELLED`. Penantian kondisi memakai `pollCondition`.
+- `stepTimeout` mengubah opsi `timeout` milik panggilan menjadi anggaran untuk
+  `context.operation`: `0` menunggu sampai batas waktu tes, atau
+  `cleanupTimeout` di `afterEach`, dan nilai negatif, `NaN`, atau tak hingga
+  adalah `INVALID_ARGUMENT`.
+- `withinCleanupBudget` tidak pernah ditolak. Ia selesai ketika promise
+  selesai, termasuk yang gagal, ketika `signal` dibatalkan, atau ketika
+  `timeoutMs` berlalu.
+
+#### `readPngSize`
+
+```ts
+export function readPngSize(data: Uint8Array): { readonly width: number; readonly height: number } | undefined;
+```
+
+Membaca ukuran piksel PNG dari header-nya, untuk `ObservationPixels.width` dan
+`height`: ukuran harus sesuai byte-nya, karena koordinat model relatif
+terhadapnya. Mengembalikan `undefined` untuk byte yang bukan PNG.
+
+#### `isSecret`
+
+Membedakan handle `secrets.get()` dari string, untuk opsi yang menerima
+keduanya.
+
+```ts
+const password = isSecret(options.password)
+  ? await context.resolveSecret(options.password)
+  : options.password;
+```
+
+### State
+
+Penangkapan dan pemulihan state yang netral platform, di balik sesi
+`test.setup` dan opsi `session:`.
+
+| Anggota | Melakukan |
+| --- | --- |
+| `capture(context)` | Menangkap state permukaan yang tersimpan sebagai `EngineState`. |
+| `restore(state, context)` | Mengganti seluruh state permukaan yang tersimpan dengan `state`. |
+
+```ts
+state: {
+  async capture(context) {
+    return { format: 'kiosk-storage', version: 1, data: await client.exportStorage(context) };
+  },
+  async restore(state, context) {
+    await client.replaceStorage(state.data, context);
+  },
+},
+```
+
+<Warning>
+Snapshot adalah kredensial: cookie, token, dan penyimpanan yang mengautentikasi
+aplikasi yang diuji. Engine tidak boleh menyimpan, meng-cache, atau mencatat
+snapshot dengan sendirinya, tidak boleh menggemakan isi snapshot dalam pesan
+error, dan harus memperlakukan `restore` sebagai penggantian, bukan
+penggabungan, agar sesi yang dipulihkan tidak bocor ke percobaan berikutnya.
+</Warning>
+
+```ts
+export interface EngineState {
+  readonly format: string;
+  readonly version: number;
+  readonly data: unknown;
+  readonly expiresAt?: string;
+}
+
+export interface EngineStateCapability {
+  capture(context: OperationContext): Promise<EngineState>;
+  restore(state: EngineState, context: OperationContext): Promise<void>;
+}
+```
+
+Tes setup menangkap snapshot; tes biasa memulihkannya saat peluncuran. Harness
+memegang snapshot sejak `capture` mengembalikannya. Harness mengenkripsinya
+saat disimpan, mengikatnya pada identitas eksekusi, target, engine, dan
+aplikasi, lalu menghapusnya ketika eksekusi berakhir. Harness tidak pernah
+mencatatnya, melaporkannya, men-digest-nya, atau mengirimkannya ke model.
+
+| Field | Deskripsi |
+| --- | --- |
+| `format` | Nama format yang ditentukan engine. |
+| `version` | Versi format. Bersama `format`, memungkinkan engine menolak snapshot yang tidak lagi dapat dibacanya. |
+| `data` | JSON buram yang tidak pernah diperiksa harness. |
+| `expiresAt` | Saat paling awal state diketahui tidak valid, jika engine mengetahuinya. |
+
+### Artefak
+
+Penangkapan bukti: screenshot di bawah direktori percobaan, dan video di sana
+atau di provider.
+
+| Anggota | Mengembalikan |
+| --- | --- |
+| `screenshot(label, context, options?)` | `Promise<string>` |
+| [`startVideo(context)`](#videos) | `Promise<void>` |
+| [`stopVideo(context)`](#videos) | `Promise<readonly VideoSegment[]>` |
+
+`screenshot` wajib ada dan mengembalikan jalur file yang ditulisnya.
+Screenshot sudah diredaksi: samarkan field aman di sumbernya. Setiap jalur
+relatif terhadap direktori artefak percobaan yang diterima engine di
+`startAttempt`.
+Hanya engine yang mendeklarasikan `fullPageScreenshots` yang menerima
+`options`, mulai `e2e` 0.27.0: seluruh halaman, dengan kerapatan yang dimiliki
+screenshot viewport, dan `clip` dalam piksel CSS halaman untuk
+memotongnya. Samarkan setiap field aman di halaman, bukan hanya yang ada di
+viewport, dan lempar `TestError('INVALID_ARGUMENT')` ketika tidak ada bagian
+clip yang berada di halaman.
+
+```ts
+artifacts: {
+  async screenshot(_label, context) {
+    // The label comes from test code, so it never becomes part of the path.
+    shots += 1;
+    const path = `screenshots/${String(shots).padStart(3, '0')}.png`;
+    await client.capture(join(artifactsDir, path), context);
+    return path;
+  },
+},
+```
+
+```ts
+export interface EngineArtifacts {
+  screenshot(label: string | undefined, context: OperationContext, options?: EngineScreenshotOptions): Promise<string>;
+  startVideo?(context: OperationContext): Promise<void>;
+  stopVideo?(context: OperationContext): Promise<readonly VideoSegment[]>;
+}
+
+export interface EngineScreenshotOptions {
+  readonly fullPage: true;
+  readonly clip?: { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+}
+
+export type VideoSegment = VideoFile | VideoLink;
+
+export interface VideoFile {
+  readonly path: string;
+  readonly startedAt: string;
+}
+
+export interface VideoLink {
+  readonly url: string;
+  readonly mediaType: string;
+  readonly startedAt: string;
+}
+```
+
+#### Video
+
+Runner memanggil `startVideo` untuk percobaan yang
+[mode video](/reference/config#video)-nya merekam, dan untuk setiap
+[`app.startRecording()`](/reference/app#startrecording), sehingga satu
+percobaan dapat mulai dan berhenti beberapa kali, tidak pernah tumpang tindih.
+Runner memindahkan file yang dikembalikan oleh penghentian sebelum pemulaian
+berikutnya.
+
+- `startVideo` berjalan setelah `startAttempt` dan pemulihan sesi apa pun,
+  dalam anggaran peluncuran.
+- `stopVideo` berjalan sebelum `endAttempt`, dalam anggaran pembersihan.
+- Ketika mode video diatur secara eksplisit, `startVideo` yang gagal
+  menggagalkan peluncuran dan `stopVideo` yang gagal menggagalkan pembersihan.
+  Dengan mode default, kegagalan salah satunya membuang video secara diam-diam.
+- Runner memutuskan rekaman mana yang disimpan dan menghapus file yang tidak
+  disimpan percobaan.
+- Permukaan yang belum memiliki apa pun untuk ditampilkan, seperti yang belum
+  membuka halaman, boleh menunda penangkapan sampai ada. Setiap segmen
+  menyatakan kapan dimulai.
+- `stopVideo` mengembalikan setiap segmen yang ditulis, secara berurutan. Satu
+  segmen adalah kasus yang umum. Permukaan yang rekamannya terikat pada halaman
+  mengembalikan satu untuk setiap halaman yang ditampilkan percobaan, karena
+  restart atau reset state membuka yang baru. Percobaan yang tidak pernah
+  menampilkan apa pun tidak mengembalikan apa-apa.
+
+| Field segmen | Deskripsi |
+| --- | --- |
+| `path` | Jalur `VideoFile`, relatif terhadap direktori artefak percobaan. Jalur yang absolut atau keluar darinya menggagalkan penghentian dengan `ENGINE_FAILURE`. |
+| `url` | URL `http(s)` milik `VideoLink`, untuk rekaman yang disimpan layanan hosting. Laporan menautkannya dan runner tidak pernah mengunduhnya. |
+| `mediaType` | Tipe media dari apa yang disajikan URL: `video/mp4`, atau `text/html` untuk halaman pemutar. |
+| `startedAt` | Kapan segmen mulai direkam, sebagai stempel waktu ISO. Frame pertamanya tepat pada atau sedikit setelahnya. |
+
+#### Rekaman provider
+
+Engine yang meminjam browser atau perangkatnya dari layanan hosting dapat
+membiarkan layanan itu merekam percobaan sebagai pengganti penangkapannya
+sendiri, seperti yang dilakukan
+[`BrowserProvider.record`](/reference/web#recording-on-the-provider) dan
+[`DeviceProvider.record`](/mobile#hosted-devices). `stopProviderRecording`
+mengubah rekaman provider menjadi `VideoSegment`.
+
+```ts
+async stopVideo(context) {
+  if (recording === undefined) return [];
+  return [await stopProviderRecording(recording, { artifactsDir, provider: 'browser provider "kernel"', leaseId, signal: context.signal })];
+},
+```
+
+- `isProviderRecording(value)` menyatakan apakah hasil `record` milik provider
+  adalah rekaman: `startedAt` yang dapat diurai dan `stop`. Periksa sebelum
+  menyimpannya, sehingga rekaman yang salah bentuk menggagalkan pemulaian,
+  dengan nama, bukan penghentian.
+- `stopProviderRecording` membuat direktori `video` milik percobaan dan
+  memanggil `stop` dengannya. File harus berupa nama biasa yang ada di
+  direktori itu; tautan harus berupa URL `http(s)` dengan tipe media.
+- Fungsi ini mengembalikan `{ path: 'video/<file>', startedAt }` atau
+  `{ url, mediaType, startedAt }` untuk diserahkan kembali oleh `stopVideo`.
+- Tipe argumen target diekspor sebagai `ProviderRecordingTarget`.
+
+| Melempar | Ketika |
+| --- | --- |
+| `ENGINE_FAILURE` | `stop` melempar atau mengembalikan hal lain. Pesan menyebut provider dan lease. |
+
+```ts
+export interface ProviderRecordContext {
+  readonly runId: string;
+  readonly targetName: string;
+  readonly attemptId: string;
+  readonly env: Readonly<Record<string, string | undefined>>;
+  readonly signal: AbortSignal;
+}
+
+export interface ProviderRecording {
+  readonly startedAt: string;
+  stop(context: ProviderRecordingStopContext): Promise<ProviderRecordingResult>;
+}
+
+export interface ProviderRecordingStopContext {
+  readonly dir: string;
+  readonly signal: AbortSignal;
+}
+
+export type ProviderRecordingResult =
+  | { readonly file: string }
+  | { readonly url: string; readonly mediaType: string };
+
+export function isProviderRecording(value: unknown): value is ProviderRecording;
+
+export function stopProviderRecording(
+  recording: ProviderRecording,
+  target: {
+    readonly artifactsDir: string;
+    readonly provider: string;
+    readonly leaseId: string;
+    readonly signal: AbortSignal;
+  },
+): Promise<VideoSegment>;
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `ProviderRecordContext` | Diserahkan ke `record` milik provider, sekali per percobaan yang merekam video. `env`-nya adalah environment eksekusi, sama dengan yang dilihat `acquire` milik provider. `signal`-nya dibatalkan ketika percobaan dibatalkan atau anggaran peluncurannya habis. |
+| `ProviderRecording.startedAt` | Kapan rekaman dimulai, sebagai stempel waktu ISO. Frame pertamanya tepat pada atau sedikit setelahnya. |
+| `ProviderRecordingStopContext` | Diserahkan ke `stop`, sekali per rekaman. `dir` adalah direktori absolut yang sudah dibuat, tempat rekaman yang ditulis sebagai file disimpan. `signal` dibatalkan ketika anggaran pembersihan habis. |
+| `target.artifactsDir` | Direktori artefak percobaan yang absolut. |
+| `target.provider` | Provider sebagaimana disebut pesan error: `browser provider "kernel"`. |
+
+#### Redaksi
+
+- Video tidak disamarkan dan membawa `redaction: 'incomplete'`.
+- `download` yang dilampirkan engine adalah byte milik aplikasi. Ketika sesi
+  mengetahui nilai secret, runner menulis ulang unduhan teks (`.txt`, `.csv`,
+  `.json`, `.html`) dan melabelinya `complete`.
+- Setiap unduhan lain mempertahankan byte-nya dan membawa
+  `redaction: 'incomplete'`.
+
+### Fixture kontribusi
+
+Engine menyumbangkan permukaan bernama ke fixture tes melalui `fixtures`.
+Setiap kunci menjadi fixture dan nama capability. Bagi tes, itu adalah
+[fixture bawaan](/reference/test#fixtures), di samping `app` dan `screen`.
+
+```ts title="src/index.ts"
+fixtures: {
+  printer: (context) =>
+    context.fixture(
+      'printer',
+      {
+        async print(text: string): Promise<void> {
+          await client.print(text, context.operation());
+        },
+      },
+      { print: { kind: 'resource', label: (text) => text } },
+    ),
+},
+```
+
+```ts title="tests/receipt.e2e.ts"
+import { test as base } from 'e2e';
+
+const test = base.extend<{ printer: { print(text: string): Promise<void> } }>();
+
+test('prints a receipt', { platforms: ['kiosk'] }, async ({ printer }) => {
+  await printer.print('Order 42');
+});
+```
+
+Pabrik berjalan sekali per percobaan dengan `EngineFixtureContext`:
+
+| Anggota | Kegunaan |
+| --- | --- |
+| `targetName` | Target yang dilayani fixture. |
+| [`fixture(name, surface, operations)`](#declaring-operations) | Mendeklarasikan metode mana yang menjadi langkah terekam. |
+| `app` | Aplikasi yang sudah diselesaikan, ditambah `resolveUrl(url)`, yang menyelesaikan target navigasi terhadap URL dasar. |
+| `timeouts` | Anggaran `test`, `action`, dan `assertion`. |
+| `signal` | Sinyal fase yang sedang berjalan: milik percobaan sampai `beforeEach` dan isi tes, lalu yang baru untuk setiap hook `afterEach`, sehingga teardown masih dapat mengendalikan aplikasi setelah batas waktu isi tes. Bacalah per panggilan; pabrik yang menangkapnya sekali menyimpan sinyal yang sudah mati saat teardown. |
+| `operation(timeoutMs?)` | `OperationContext` per panggilan: batas waktu aksi, atau yang diberikan, ditambah sinyal percobaan. |
+| `attachArtifact(kind, relativePath)` | Mendaftarkan file yang dihasilkan langkah saat ini di bawah direktori artefak percobaan. Jalur yang absolut atau keluar darinya melempar `ENGINE_FAILURE`. |
+| `attachViewport(viewport)` | Mencatat viewport yang ditetapkan langkah saat ini. |
+| `locator(expression)` | Membuat locator publik dari ekspresi mentah, seperti selector platform. |
+| `expressionOf(api, locator)` | Membaca ekspresi di balik locator milik tes. Tersedia mulai `e2e` 0.27.0. |
+| `screen(scope)` | Membuat scope screen yang setiap query-nya dibungkus oleh `scope`, seperti dokumen bersarang. |
+| [`expectable(target, factory)`](#expectations) | Membuat `expect(fixture)` mengembalikan matcher. |
+
+| Melempar | Ketika |
+| --- | --- |
+| `INVALID_CONFIG` | Pabrik mengembalikan permukaan polos, bukan yang dideklarasikan lewat `context.fixture`, saat pertama kali tes menjangkaunya. |
+| `APP_URL_REQUIRED` | `app.resolveUrl` pada target yang tidak mendeklarasikan URL. |
+| `POLICY_DENIED` | `app.resolveUrl` dengan skema apa pun selain `http:` dan `https:` (kecuali `about:blank`). |
+| `INVALID_LOCATOR` | `expressionOf` dengan nilai yang bukan locator e2e, atau yang berasal dari screen target lain atau sesi engine lain. Pesan menyebut `api`. |
+
+```ts
+export type EngineFixtureFactory = (context: EngineFixtureContext) => object;
+
+export interface EngineFixtureContext {
+  readonly targetName: string;
+  fixture<T extends object>(name: string, surface: T, operations: FixtureOperations<T>): T;
+  readonly app: EngineAppInfo & {
+    resolveUrl(url: string): string;
+  };
+  readonly timeouts: {
+    readonly test: number;
+    readonly action: number;
+    readonly assertion: number;
+  };
+  readonly signal: AbortSignal;
+  operation(timeoutMs?: number): OperationContext;
+  attachArtifact(
+    kind: 'screenshot' | 'video' | 'download' | 'log',
+    relativePath: string,
+  ): void;
+  attachViewport(viewport: { width: number; height: number; scale: number }): void;
+  locator(expression: LocatorExpression): Locator;
+  expressionOf(api: string, locator: Locator): LocatorExpression;
+  screen(scope: (expression: LocatorExpression) => LocatorExpression): Screen;
+  expectable<T extends object, E extends object>(target: T, factory: () => E): T & Expectable<E>;
+}
+```
+
+#### Isolasi fixture
+
+`isolation` menyatakan apakah apa yang dilakukan sebuah percobaan tetap ada
+untuk percobaan berikutnya. Ini menentukan cakupan fixture bawaan yang
+didukung engine: yang disumbangkannya, `app`, dan `screen`.
+
+```ts
+defineEngine({ name: 'device', /* ... */ isolation: 'worker' });
+```
+
+| Nilai | Artinya | Cakupan fixture |
+| --- | --- | --- |
+| `'attempt'` (default) | `startAttempt` memberi setiap percobaan permukaan baru, seperti konteks browser. | Fixture tes. `beforeAll` dan `afterAll` tidak dapat membacanya. |
+| `'worker'` | Apa yang dilakukan percobaan tetap ada. Perangkat mempertahankan izin dan aplikasi terpasang. | [Fixture worker](/reference/test#worker-fixtures). `beforeAll`, `afterAll`, dan fixture worker mendapatkannya. |
+
+`@e2e-dev/mobile` mendeklarasikan `'worker'`. Pada engine seperti itu:
+
+- Setiap putaran hook suite berjalan dalam percobaan singkatnya sendiri
+  (`startAttempt`, lalu `endAttempt`). Begitu pula teardown fixture worker
+  ketika worker berakhir. Buat `startAttempt` tidak meluncurkan apa pun.
+- Dalam grup serial, atau tes yang dijalankan sesi `e2e mcp`, hook berjalan
+  pada percobaan yang sudah terbuka. Engine menjalankan satu percobaan dalam
+  satu waktu.
+- Ketika percobaan tidak dapat dibuka, atau eksekusi diinterupsi, hook berjalan
+  tanpa fixture bawaan itu. Lihat [`beforeAll`](/reference/test#beforeall).
+
+```ts
+export type EngineIsolation = 'attempt' | 'worker';
+```
+
+#### Mendeklarasikan operasi
+
+`context.fixture(name, surface, operations)` mendeklarasikan metode mana yang
+menjadi langkah terekam. Setiap operasi menerima:
+
+| Field | Nilai | Default |
+| --- | --- | --- |
+| `kind` | `'resource'` atau `'assertion'` | wajib |
+| `label` | `(...args) => string` | tidak ada |
+| `timeout` | milidetik, fungsi dari argumen, atau `false` ketika metode memegang tenggatnya sendiri | `actionTimeout` |
+| `verifies` | `boolean` | `true` untuk assertion |
+
+- Hanya metode async yang dideklarasikan yang direkam. Accessor sinkron
+  diteruskan tanpa perubahan dan mempertahankan identitasnya.
+- Argumen masuk ke laporan hanya melalui `label`.
+- Penantian juga boleh mengatur `verifies`.
+- Peta bersarang menggambarkan namespace.
+- Perekaman menghiasi objek di tempat, jadi buat permukaan baru di setiap
+  pemanggilan pabrik.
+- Runner membuka langkah sebelum memanggil metode yang dideklarasikan, sehingga
+  lampiran dan kegagalan dari pekerjaan sinkron maupun asinkron berada pada
+  langkah yang sama. Pekerjaan yang tiba setelah langkahnya ditutup tidak dapat
+  melampir ke langkah berikutnya.
+- Beri tipe fixture dengan `test.extend<{ name: Type }>()`.
+
+```ts
+export interface FixtureOperation<Args extends unknown[] = unknown[]> {
+  readonly kind: 'resource' | 'assertion';
+  readonly label?: (...args: Args) => string;
+  readonly timeout?: number | false | ((...args: Args) => number | undefined);
+  readonly verifies?: boolean;
+}
+
+export type FixtureOperations<T extends object> = {
+  readonly [Key in keyof T]?: T[Key] extends (...args: infer Args) => Promise<unknown>
+    ? FixtureOperation<Args>
+    : T[Key] extends object ? FixtureOperations<T[Key]> : never;
+};
+```
+
+#### Ekspektasi
+
+`expectable` melampirkan permukaan ekspektasi sehingga `expect(fixture)`
+mengembalikannya. Deklarasikan perekaman matcher dengan
+`context.fixture('expect', matchers, operations)`. Harness merekam setiap
+panggilan matcher sebagai langkah assertion bernama `expect.<matcher>`; pabrik
+hanya menentukan apa arti matcher itu.
+
+```ts
+const printer = context.expectable(surface, () =>
+  context.fixture('expect', matchers, { toHavePrinted: { kind: 'assertion' } }),
+);
+return context.fixture('printer', printer, { print: { kind: 'resource' } });
+```
+
+## Tipe
+
+### Nama yang diekspor
+
+`EngineCleanupContext`, `EngineDisposeContext`, `OperationContext`,
+`TextPattern`, `SemanticQuery`, `LocatorExpression`,
+`NodeRef`, `SemanticNode`, `ViewportPoint`, `ViewportSize`,
+`ObservationPixels`, `LocatorAction`, `LocatorActionKind`, `PointerAction`,
+`PointerActionKind`, `ScrollDirection`, `ScrollEdge`, `Momentum`, `SelectOption`, `Key`,
+`KeyModifier`, `KeyName`, `ParsedKey`, `ENGINE_SPI_VERSION`, `FIRST_SCREEN`,
+`LOCATOR_ACTION_KINDS`, `KNOWN_LOCATOR_ACTION_KINDS`, `POINTER_ACTION_KINDS`, `KEY_MODIFIERS`,
+`KEY_NAMES`, `parseKey`, `ENGINE_ERROR_CODES`, `RETRYABLE_ENGINE_ERROR_CODES`,
+`Secret`, `isSecret`, `TextMatch`, `JsonValue`, `JsonValueRules`,
+`ResolveExpressionOptions`, `PollConditionOptions`, `WithoutUndefined`,
+`FixtureOperation`, `EngineIsolation`, `OBSERVED_NAME_LIMIT`, dan
+`OBSERVED_TEXT_LIMIT` diekspor dari `e2e/engine`. Begitu pula
+`connectEngine`, `serveEngine`, `describeEngine`, `spawnTransport`,
+`socketTransport`, `loopbackTransport`, `ENGINE_METHODS`,
+`ENGINE_PROTOCOL_VERSION` milik [protokol engine](/reference/engine-protocol),
+beserta tipenya.
+
+### `SemanticNode`
+
+```ts
+export interface SemanticNode {
+  readonly ref: NodeRef;
+  readonly role?: string;
+  readonly name?: string;
+  readonly text?: string;
+  readonly value?: string;
+  readonly selection?: string;
+  readonly testId?: string;
+  readonly inputPurpose?: 'username' | 'password' | 'one-time-code' | 'generic-secret' | 'none';
+  readonly states?: Readonly<
+    Partial<
+      Record<
+        | 'checked'
+        | 'disabled'
+        | 'selected'
+        | 'expanded'
+        | 'pressed'
+        | 'focused'
+        | 'hidden'
+        | 'secure'
+        | 'readonly'
+        | 'empty',
+        boolean
+      >
+    >
+  >;
+  readonly level?: number;
+  readonly attributes?: Readonly<Record<string, string>>;
+  readonly rect?: {
+    readonly x: number;
+    readonly y: number;
+    readonly width: number;
+    readonly height: number;
+  };
+  readonly origin?: ViewportPoint;
+  readonly selector?: string;
+  readonly framePath?: readonly string[];
+  readonly children?: readonly SemanticNode[];
+}
+```
+
+| Field | Deskripsi |
+| --- | --- |
+| `ref` | Valid terhadap observasi asalnya. |
+| `value` | Nilai input saat ini. Tidak pernah dilaporkan untuk field aman. |
+| `selection` | Teks yang dipilih di dalam node, untuk field terfokus atau host penyuntingan yang pilihannya dilaporkan platform. Tidak ada ketika pilihan kolaps, dan tidak pernah dilaporkan untuk field aman. |
+| `testId` | Test id node, ketika platform memberikannya: nilai atribut test-id proyek pada platform dokumen, accessibility identifier di iOS, resource id di Android, automation id di desktop. Query `testId` diselesaikan terhadap field ini. Engine juga boleh mencocokkan id tanpa namespace platformnya. |
+| `inputPurpose` | Apa yang diterima field, yang menentukan secret mana yang boleh mengisinya. |
+| `states.pressed` | State tertekan pada tombol toggle. |
+| `states.secure` | Menandai field yang nilainya tidak pernah diamati. |
+| `states.expanded` | Ada hanya ketika platform melaporkan state perluasan: tidak ada berarti node tidak dapat diperluas atau platformnya tidak menyatakannya, tidak pernah berarti ia diciutkan, sehingga `expanded: false` pada query role melewatinya, seperti selector role Playwright. Engine mobile membacanya hanya dari nilai aksesibilitas iOS milik React Native, sehingga spinner Android atau disclosure iOS native tidak memilikinya. |
+| `states.readonly` | Ada hanya pada node yang memiliki state hanya-baca, dan hanya di tempat platform mengetahuinya, seperti Android: tidak ada berarti tidak ada state hanya-baca untuk dibaca, bukan `false`. Di web, itu adalah yang diputuskan `getReadonly` milik Playwright: input, textarea, atau select menurut atribut `readonly`-nya, elemen yang role ARIA-nya menerima `aria-readonly` menurut atribut itu, host penyuntingan lainnya `false`. |
+| `states.empty` | Apakah node tidak memuat apa pun. Di web, itu adalah yang dibaca `toBeEmpty` milik Playwright: input atau textarea menurut nilai mentahnya, elemen lain menurut isi teksnya yang dipangkas. Di perangkat, field teks menurut nilainya, node lain menurut teks dan nilai di subpohonnya. Laporkan pada node yang dikembalikan `locate`, tidak pernah dalam observasi, dan tidak pernah pada field aman: tidak ada berarti engine tidak menyatakannya. |
+| `level` | Level node heading, `1` sampai `6` pada platform dokumen. Tidak ada di tempat lain. |
+| `attributes` | Atribut platform: apa yang dibaca `getAttribute`. |
+| `rect` | Kotak node dalam piksel CSS viewport tingkat atas, ruang milik `ViewportPoint`, untuk setiap node. Engine yang mengukur dokumen anak terhadap viewport-nya sendiri menggeser kotak sebesar kotak elemen batas sebelum melaporkannya. |
+| `origin` | Titik tempat offset ke dalam node diukur, dalam ruang `rect`, ketika itu bukan sudut kiri atas `rect`: kotak padding elemen dokumen, di dalam border-nya, atau sudut kotak tempat frame memotong `rect`. `tap({ position })` menambahkan offset padanya. |
+| `selector` | Selector platform yang mengalamatkan node di dalam dokumennya sendiri, ketika platform memilikinya. Bersifat struktural, bukan semantik: bertahan dari perubahan konten yang mengganti nama node, dan runner boleh menyimpannya untuk menemukan kembali node pada eksekusi berikutnya. Ini tidak pernah menjadi bagian dari identitas node, sehingga apa yang diselesaikannya tetap diperiksa sebelum dipakai. Jangkarkan pada atribut yang menamai node atau salah satu leluhurnya. Hilangkan daripada membuatnya posisional sampai ke root dokumen, karena apa pun yang disisipkan di atas node menggeser jalur seperti itu. |
+| `framePath` | Rantai dokumen bersarang yang melingkupi, sebagai selector setiap node batas, dari yang terluar. Tidak ada untuk node di dokumen utama. |
+
+### Batas field yang diamati
+
+| Konstanta | Nilai | Memotong |
+| --- | --- | --- |
+| `OBSERVED_NAME_LIMIT` | 256 | `name` |
+| `OBSERVED_TEXT_LIMIT` | 512 | `text`, dan `value` atau `selection` apa pun yang dipotong engine |
+
+- Engine yang memotong field yang diamati memotongnya tepat pada batasnya.
+  Field yang tepat pada batasnya mungkin sudah dipotong; yang lebih pendek,
+  atau yang lebih panjang yang dibiarkan utuh engine, lengkap.
+- Pertahankan awalnya dan potong akhirnya.
+- Pembacaan satu node tidak dibatasi dan selalu membawa nilai penuh.
+
+### Query
+
+Jenis ekspresi `selector` membawa string selector bawaan platform; `frame`
+membatasi query ke dalam dokumen bersarang.
+
+`selector` dengan `scope` berjalan dari setiap node yang cocok dengan scope,
+seperti platform merangkai satu selector setelah yang lain. `scope` tersedia
+mulai `e2e` 0.27.0. Engine web memakai `scope.locator(selector)` milik
+Playwright, dan `resolveExpression` mencari keturunan scope.
+`browser.locator(selector, { within })` membangunnya lewat
+[`expressionOf`](#contributed-fixtures). Engine yang menyelesaikan ekspresi
+sendiri harus menghormati `scope`: yang mengabaikannya mencocokkan seluruh
+screen.
+
+```ts
+export type QueryKind = 'role' | 'label' | 'placeholder' | 'text' | 'displayValue' | 'testId';
+```
+
+`SemanticQuery` dengan `visible: true` hanya boleh mencocokkan node yang
+`states.hidden`-nya false. Gunakan predikat yang sama dengan yang dilaporkan
+engine pada `SemanticNode`, sehingga `getByText('x', { visible: true })` dan
+`toBeVisible()` tidak pernah berbeda. Terapkan di mana pun query berada dalam
+ekspresi, termasuk di bawah scope, filter, atau indeks.
+
+## Terkait
+
+[Engine](/engines) membandingkan cara-cara membangunnya.
+[Menulis engine](/writing-an-engine) menuntun `defineEngine`, dan
+[server engine](/reference/engine-protocol#engine-servers) menjalankan engine
+di proses, mesin, atau bahasa lain.
+`@e2e-dev/web` ([referensi](/reference/web)) dan `@e2e-dev/mobile`
+([referensi](/reference/mobile)) mengimplementasikan kontrak ini dengan
+`defineEngine` publik yang sama.

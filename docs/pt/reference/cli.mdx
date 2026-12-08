@@ -111,7 +111,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `-y`, `--yes` | Pula as perguntas. Cada resposta não dada como flag assume o padrão: engine Web, Vercel AI Gateway, skill e configuração do MCP nos dois locais, sem pipeline de CI, sem instalação. |
 | `--example [name]` | Começa a partir de um app de exemplo: `with-vite`, `with-next`, `with-astro`, `with-angular`, `with-expo`, `with-swiftui`, `with-compose`, `with-kotlin-multiplatform`, `with-flutter`, `with-maui` ou `with-electron`. O prefixo `with-` é opcional. Sem um nome, lista os exemplos para você escolher. Veja [Começar a partir de um exemplo](#starting-from-an-example). |
 | `--engine <ids>` | As engines de uma configuração nova: `web`, `mobile`, `electron` ou `desktop`. Separadas por vírgula ou repetidas; `web,mobile` escreve um alvo para cada uma. Padrão: o assistente pergunta. |
-| `--gateway <id>` | O gateway de modelo para os passos do agente em uma configuração nova: `vercel`, `openrouter`, `openai-compatible`, `chatgpt`, `copilot`, `opencode-console`, `grok` ou `none`. Padrão: o assistente pergunta. |
+| `--gateway <id>` | Quem roda os passos do agente em uma configuração nova: `vercel`, `openrouter`, `openai-compatible`, `claude-code`, `codex`, `chatgpt`, `copilot`, `opencode-console`, `grok` ou `none`. `claude-code` e `codex` escrevem um [agente de código](/subscriptions#use-your-coding-agent) como `executor` e estão disponíveis a partir do `e2e` 0.27.0. Padrão: o assistente pergunta. |
+| `--model <id>` | O id do modelo para o gateway, como `anthropic/claude-sonnet-5`. Ignorada para `claude-code` e `codex`. Padrão: escolhido em uma lista pesquisável dos modelos que o `vercel` ou o `openrouter` disponibiliza; nos outros casos, o modelo padrão do gateway, também com `--yes`. Disponível a partir do `e2e` 0.27.0. |
 | `--endpoint <url>` | URL base para `--gateway openai-compatible`, e implica esse gateway. HTTPS, ou HTTP em um host de loopback. Padrão: o assistente pergunta; `http://127.0.0.1:11434/v1` com `--yes`. |
 | `--skills <dirs>` | Onde instalar a skill do agente: `.agents/skills`, `.claude/skills` ou `none`. `.agents/skills` também adiciona a linha da skill ao `AGENTS.md`, e `.claude/skills`, ao `CLAUDE.md`; `none` não mexe em nenhum dos dois arquivos. Separados por vírgula ou repetidos. Padrão: o assistente pergunta. |
 | `--mcp <files>` | Onde registrar o servidor MCP: `.mcp.json`, `.cursor/mcp.json`, `.codex/config.toml` ou `none`. Separados por vírgula ou repetidos. Padrão: o assistente pergunta. |
@@ -119,8 +120,8 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 | `--install`, `--no-install` | Se as dependências devem ser instaladas. Padrão: o assistente pergunta; `--no-install` com `--yes`. |
 
 - Uma flag responde à pergunta correspondente, que deixa de aparecer.
-- `--engine`, `--gateway` e `--endpoint` valem só para uma configuração nova.
-  Com `--example`, elas são um erro de uso.
+- `--engine`, `--gateway`, `--endpoint` e `--model` valem só para uma
+  configuração nova. Com `--example`, elas são um erro de uso.
 
 | Código de saída | Quando |
 | --- | --- |
@@ -137,20 +138,24 @@ bunx e2e init --yes --gateway openrouter --skills .agents/skills --mcp .mcp.json
 
 Para um projeto novo, o assistente pergunta:
 
-- **As engines.** Selecione pelo menos uma. **Web** (Playwright, o
-  padrão) adiciona `@e2e-dev/web`. **Mobile (iOS/Android)** adiciona
+- **As engines.** Selecione pelo menos uma. **Web** (o padrão)
+  adiciona `@e2e-dev/web`. **Mobile** adiciona
   `@e2e-dev/mobile`, usa iOS por padrão no macOS e Android nos outros
   sistemas, e abre o app Settings. **Electron** adiciona `@e2e-dev/electron`
-  e um alvo cujo `app.appPath` é o diretório do projeto. **Desktop (macOS)**
+  e um alvo cujo `app.appPath` é o diretório do projeto. **Desktop**
   adiciona `@e2e-dev/desktop` e abre a Calculadora; fora do macOS, o `init`
   avisa que o alvo não roda ali.
-- **Um provedor de modelo ou uma assinatura para os passos do agente:** Vercel
-  AI Gateway, OpenRouter, um endpoint compatível com a OpenAI ou local,
-  ChatGPT, GitHub Copilot, OpenCode Console, SuperGrok ou **Skip for now**
-  (para testes que usam só localizadores). O assistente não pede nenhuma
-  chave de API. Quem usa assinatura faz login depois com
-  [`e2e login`](#e2e-login). Veja [Modelos](/models) e
-  [Assinaturas](/subscriptions).
+- **Quem roda os passos do agente:** Vercel AI Gateway, OpenRouter, um
+  endpoint compatível com a OpenAI ou local, Claude Code, Codex, ChatGPT,
+  GitHub Copilot, OpenCode Console, SuperGrok ou **Skip for now** (para
+  testes que usam só localizadores). O assistente não pede nenhuma chave de
+  API. Quem usa assinatura faz login depois com [`e2e login`](#e2e-login), e
+  quem usa Claude Code ou Codex, com `claude` ou `codex login`. Veja
+  [Modelos](/models) e [Assinaturas](/subscriptions).
+- **O modelo,** para o Vercel AI Gateway e o OpenRouter: uma lista
+  pesquisável dos modelos que aceitam chamadas de ferramenta e imagens. Os
+  outros provedores de modelo recebem o modelo padrão deles; o Claude Code e
+  o Codex escolhem o próprio modelo.
 - **Onde instalar a skill do agente** (veja [e2e guide](#e2e-guide)).
   `.agents/skills/` atende Codex, Cursor, Copilot, Gemini CLI, OpenCode e
   Zed; `.claude/skills/` atende o Claude Code. Os dois vêm pré-selecionados.
@@ -166,6 +171,13 @@ Para um projeto novo, o assistente pergunta:
 
 Em um app Next.js ou Vite, o alvo web inicia o app. Veja
 [Apps Next.js](#nextjs-apps) e [Apps Vite](#vite-apps).
+
+As duas perguntas sobre o modelo consultam a rede: a lista de provedores vem
+de `raw.githubusercontent.com`, então um provedor adicionado depois da sua
+release aparece entre as opções, e a lista de modelos vem de
+`ai-gateway.vercel.sh` ou `openrouter.ai`. Offline ou atrás de um firewall, o
+assistente oferece os provedores que vêm com ele e escreve o modelo padrão.
+`--gateway` pula a primeira consulta, `--model` a segunda, e `--yes` as duas.
 
 Depois que você confirma as mudanças nos arquivos, o assistente pergunta se deve
 instalar as dependências selecionadas. O instalador segue o campo
@@ -1509,7 +1521,7 @@ bunx e2e list --since-last-run
 | Opção | Descrição |
 | --- | --- |
 | `[files...]` | Como em [`run`](#positional-arguments). |
-| `--config`, `--target`, `--tag`, `--tag-mode`, `--exclude-tag`, `--grep`, `--grep-invert`, `--changed-since`, `--since-last-run`, `--last-failed`, `--shard`, `--pass-with-no-tests` | Como em [`run`](#flags). `--last-failed` lê o `report.json` no diretório [`output`](/reference/config#output) da configuração. Os [filtros de testes](/filters) configurados rodam como em `run`, e as linhas deles vão para o stderr. |
+| `--config`, `--target`, `--tag`, `--tag-mode`, `--exclude-tag`, `--grep`, `--grep-invert`, `--changed-since`, `--since-last-run`, `--last-failed`, `--shard`, `--pass-with-no-tests` | Como em [`run`](#flags). `--last-failed` lê o `report.json` no diretório [`output`](/reference/config#output) da configuração. Com `--changed-since`, os [filtros de testes](/filters) rodam como em `run`, e as linhas deles vão para o stderr. [`--since-last-run`](#since-last-run) não chama nenhum filtro configurado. |
 | `--reporter <id>` | `list` ou `json`. Padrão: `list`. |
 
 | Reporter | Escreve |

@@ -15,11 +15,11 @@ mesmas APIs `agent`, `screen` e `expect` dos testes de navegador.
 ## Configuração
 
 Instale o Xcode com um runtime de simulador iOS, ou o Android SDK com um
-emulador. Depois siga o [Início rápido](/quickstart) e escolha **Mobile
-(iOS/Android)**. O assistente seleciona iOS no macOS e Android nos demais
-sistemas, e aponta o alvo para o app Settings com um worker, para que um teste
-rode antes de você apontá-lo para o seu app. O boot do dispositivo acontece
-antes de começar a contagem de tempo dos testes e não conta para o
+emulador. Depois siga o [Início rápido](/quickstart) e escolha **Mobile**.
+O assistente seleciona iOS no macOS e Android nos demais sistemas, e aponta
+o alvo para o app Settings com um worker, para que um teste rode antes de
+você apontá-lo para o seu app. O boot do dispositivo acontece antes de
+começar a contagem de tempo dos testes e não conta para o
 `launchTimeout`. Veja os [projetos de exemplo](/example-projects) para
 configurações prontas.
 
@@ -577,16 +577,18 @@ bunx agent-device devices --platform ios
 ```
 </CodeGroup>
 
-Depois, nomeie o aparelho em `device` como ele aparece na lista:
+Depois, nomeie o aparelho em `device` pelo nome ou pelo id:
 
 ```ts
 mobile({ platform: 'ios', device: 'QA iPhone' })
+mobile({ platform: 'ios', device: '00008030-001A2B3C0E12802E' })
 ```
 
-Use o nome, não o id. A engine lê uma string `device` como id somente quando
-ela é um UDID de simulador ou um serial `emulator-<port>`. O primeiro
-dispositivo com nome correspondente vence, então dê a cada aparelho um nome
-único. Sem `device`, um iPhone ou iPad pareado que esteja acessível (USB ou
+O id é o que essa lista mostra: no iOS, o UDID de hardware do aparelho (não a
+coluna Identifier de `xcrun devicectl list devices`, que é outro id); no
+Android, o serial que `adb devices` lista. Use o id para distinguir dois
+aparelhos do mesmo modelo. Pelo nome, o primeiro dispositivo correspondente
+vence. Sem `device`, um iPhone ou iPad pareado que esteja acessível (USB ou
 rede), ou um aparelho Android conectado, conta como inicializado e entra no
 pool ao lado dos simuladores inicializados.
 

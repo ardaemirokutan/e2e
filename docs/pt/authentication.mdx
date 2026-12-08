@@ -296,6 +296,42 @@ e a uma sessão salva. Quando as personas não precisam de sessões separadas,
 [rode um fluxo como vários agentes](/agents#one-flow-several-personas) em vez
 disso.
 
+## Dois usuários em um teste
+
+Disponível a partir do `e2e` 0.27.0 com o `@e2e-dev/web` 0.18.0.
+
+`context.create()` adiciona um segundo usuário a um teste: outro contexto de
+navegador no mesmo navegador, com os próprios cookies, `app`, `screen` e `agent`.
+Indique a sessão salva da qual ele começa e liste essa sessão na opção
+`sessions` do teste para que o teste de preparação dela rode primeiro.
+
+```ts title="tests/review.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ app, screen, context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await app.open('/documents/42');
+  await reviewer.app.open('/documents/42');
+
+  await screen.getByLabel('Comment').fill('Ready for review');
+  await screen.getByRole('button', 'Post').tap();
+
+  await expect(reviewer.screen.getByText('Ready for review')).toBeVisible();
+});
+```
+
+- Sem `session`, o novo contexto começa sem login.
+- O relatório lista os passos e o vídeo desse contexto sob `name`, e o
+  contexto fecha junto com o teste.
+- Funciona em alvos web, bidi e Electron. O Electron não salva sessões, então
+  o segundo processo do app começa com dados vazios. Em um alvo desktop ou
+  mobile, [abra um segundo host](/core#open-a-host-inside-a-test) em vez
+  disso.
+
+Veja [`context.create`](/reference/context#create) para as regras de nome e
+os erros.
+
 ## Próximos passos
 
 <CardGroup cols={2}>

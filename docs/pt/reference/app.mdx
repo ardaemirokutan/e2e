@@ -9,6 +9,10 @@ A fixture `app` abre, reinicia e redefine o app em teste, e faz capturas de
 tela e gravações. Ela está disponível em todo alvo. Um método que a engine não consegue
 realizar falha com `UNSUPPORTED_CAPABILITY`.
 
+Em uma engine com abas ou janelas, `open`, `back` e `screenshot` agem sobre
+a [primeira tela](/reference/context#which-screen-a-call-goes-to), a que
+`screen` lê, seja qual for a aba ou a janela ativa.
+
 ```ts title="tests/billing.e2e.ts"
 import { expect, test } from 'e2e';
 

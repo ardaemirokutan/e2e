@@ -83,7 +83,9 @@ escrita.
 Um app que o [`@e2e-dev/desktop`](/desktop) inicia recebe só algumas
 variáveis do ambiente da execução, como `HOME` e `PATH` no macOS ou
 `SystemRoot` e `PATH` no Windows, então os seus segredos e as suas chaves de
-modelo nunca chegam a esse app.
+modelo nunca chegam a esse app. Com [`attach`](/reference/desktop#attach), uma
+sessão do `e2e mcp` controla a cópia que você já tem aberta, então o modelo lê
+os seus documentos e as suas contas nela.
 
 ## O que sai do seu computador
 

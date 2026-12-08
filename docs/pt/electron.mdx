@@ -138,36 +138,39 @@ de uma [fixture](/fixtures).
 
 ## Trabalhe com várias janelas
 
-As janelas funcionam como [abas em um teste de navegador](/reference/web#tabs).
-`screen` lê uma única janela ativa, começando pela primeira que carrega. Uma
-janela que o app abre não se torna ativa sozinha: `electron.waitForWindow()`
-roda o passo que abre a janela e torna essa janela ativa. Quando a janela ativa
-fecha, a janela que a abriu volta a ficar ativa, ou então a que estava ativa
-antes dela.
+Disponível a partir do `e2e` 0.27.0 com o `@e2e-dev/electron` 0.2.0: as
+releases anteriores leem a janela ativa por `screen`.
+
+Cada janela é uma tela do [`context`](/reference/context) do teste.
+`screen` é a primeira janela durante todo o teste.
+`context.waitForScreen()` roda o passo que abre outra janela e a retorna como
+uma tela própria:
 
 ```ts
-const settings = await electron.waitForWindow(() =>
+const settings = await context.waitForScreen(() =>
   screen.getByRole('button', 'Open settings').tap(),
 );
-await expect(screen.getByRole('heading', 'Settings')).toBeVisible();
-
-const [main] = electron.windows();
-await main.activate();
+await expect(settings.getByRole('heading', 'Settings')).toBeVisible();
 await settings.close();
+await expect(screen.getByRole('button', 'Open settings')).toBeVisible();
 ```
 
-Para uma janela que o app abre sozinho, como a janela principal depois de uma
-tela de abertura, encontre essa janela com `electron.window()`:
+Uma tela tem tudo o que `screen` tem, além de `title()`, `url()`, `locator()`,
+`evaluate()`, `reload()`, `isClosed()`, `isActive()`, `activate()` e
+`close()`. Ela é controlada em segundo plano, seja qual for a janela ativa.
+Para uma janela que o app abre sozinho, espere por ela pelo título ou pela URL:
 
 ```ts
-const main = await electron.window({ title: 'My App' });
-await main.activate();
+const updates = await context.waitForScreen({ title: 'Updates' });
 ```
 
-`title` e `url` aceitam uma string exata ou um `RegExp`. O agente vê as
-janelas como abas e alterna entre elas por conta própria. Veja
+Já a fixture `electron`, `expect(electron)` e o agente agem sobre uma única
+janela ativa, começando pela primeira que carrega. Uma janela que o app abre
+não se torna ativa sozinha: `activate()` na tela dessa janela ou o agente a
+torna ativa. O agente vê as janelas como abas e alterna entre elas por conta
+própria. Veja
 [Janelas e a janela ativa](/reference/electron#windows-and-the-active-window)
-para todos os métodos de janela, incluindo
+para os métodos de janela de `electron`, incluindo
 [`evaluate()`](#run-code-in-a-window).
 
 ## Rode código no processo principal
@@ -363,10 +366,10 @@ do Electron Forge) mantém um inicializador de mesmo nome ao lado das pastas
 
 - Se o build desativar o fuse `EnableNodeCliInspectArguments`, `screen`,
   `expect` e o agente continuam funcionando, mas `electron.evaluate()` e
-  `electron.waitForDownload()` falham e `electron.window({ title })` só
-  corresponde a títulos de documento. No Windows e no Linux, a captura de tela
-  de uma janela que o app escondeu com `hide()` também estoura o tempo limite, e
-  a gravação dessa janela não tem quadros.
+  `electron.waitForDownload()` falham e o `title()` de uma tela é só o do
+  documento. No Windows e no Linux, a captura de tela de uma janela que o app
+  escondeu com `hide()` também estoura o tempo limite, e a gravação dessa
+  janela não tem quadros.
 - No macOS, um build sem assinatura que lê o keychain (`safeStorage`) pode
   travar em um prompt do sistema. Adicione `--use-mock-keychain` a
   `app.launchArguments`.
@@ -396,13 +399,14 @@ A engine adiciona `--no-sandbox` automaticamente no Linux.
 
 | Área | No Electron |
 | --- | --- |
-| Encontrar elementos | Um elemento dentro de uma subárvore `inert`, como a página atrás de um modal, não tem papel nem rótulo: `getByRole` e `getByLabel` não encontram esse elemento. `getByText`, `getByTestId` e `electron.locator()` encontram, e uma ação nesse elemento, como `tap()` ou `fill()`, falha com `it is inert` |
+| Encontrar elementos | Toda consulta encontra um elemento dentro de uma subárvore `inert`, como a página atrás de um modal. Uma ação nesse elemento, como `tap()` ou `fill()`, falha com `it is inert` |
 | Argumentos de inicialização | A engine adiciona [flags próprias](/reference/electron#launch-arguments), como `--inspect=0` e `--user-data-dir=...`. Parsers de argumentos estritos precisam aceitar essas flags |
 | Workers paralelos | Cada teste recebe o próprio diretório de dados do usuário, então os testes rodam em paralelo. Se o seu app redefine esse diretório com `app.setPath('userData', ...)`, defina `workers: 1` |
 | Área de transferência | O app usa a área de transferência do seu sistema operacional, então o que um teste copia substitui o que você copiou. Defina `workers: 1` para testes de área de transferência |
 | Tema e idioma | `prefers-color-scheme` segue `nativeTheme` e o sistema operacional. Os textos da UI do Chromium seguem o idioma do sistema operacional; adicione `--lang=en-US` a `app.launchArguments` para fixar o inglês |
 | Toque longo | Segura por 800 ms por padrão, em vez dos 500 ms da web |
-| Seletores CSS | `electron.locator()` busca no documento da janela e nos shadow roots abertos, uma raiz por vez, e nunca entra em frames |
+| Seletores CSS | `electron.locator()` busca no documento da janela e nos shadow roots dele, uma raiz por vez, e nunca entra em frames. Um shadow root fechado é buscado quando um script o anexa; um declarativo (`shadowrootmode="closed"`) não é, e um anexado enquanto o app inicia pode ficar de fora |
+| Janelas grandes | Um localizador falha em uma janela com mais de 50.000 elementos |
 | Renderers que caíram | Uma janela cujo renderer caiu faz as leituras falharem até você recarregar essa janela com `electron.evaluate()` ou reiniciar o app |
 
 [Comportamento no Electron](/reference/electron#behavior-on-electron) tem a
@@ -434,7 +438,7 @@ autenticação para `electron.evaluate()`. Veja
 
 ### Ainda não suportado
 
-- Conteúdo dentro de um `iframe` ou `webview` (a página convidada de um `webview` é listada como uma janela, então `electron.window()` alcança essa página)
+- Conteúdo dentro de um `iframe` ou `webview` (a página convidada de um `webview` é listada como uma janela, então `context.screens()` alcança essa página)
 - Rotas e cookies (use `session.defaultSession` em `electron.evaluate()` em vez disso)
 - Salvar e restaurar sessões
 - Ler o console do app a partir de um teste

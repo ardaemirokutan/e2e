@@ -51,7 +51,10 @@ máquina em que ninguém consegue fazer login.
 - Os modelos de `e2e/oauth/*` e `e2e models` a leem no lugar de
   `$XDG_CONFIG_HOME/e2e/oauth.json`.
 - `e2e login` e `e2e logout` se recusam a alterá-la.
-- Tokens renovados não são escritos de volta.
+- Tokens renovados não são escritos de volta. A partir do `e2e` 0.27.0,
+  todos os modelos de um processo compartilham esses tokens; as releases
+  anteriores renovavam o token por modelo, então um segundo modelo podia
+  enviar um token que o primeiro já tinha rotacionado.
 
 #### `OPENCODE_API_KEY`
 

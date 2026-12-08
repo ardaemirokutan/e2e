@@ -308,6 +308,39 @@ app usar a área de transferência, conceda-a no alvo:
 - `permissions: 'all'` concede todas as permissões que o navegador do alvo
   consegue conceder.
 
+## Trabalhar com um popup ou uma nova aba
+
+Disponível a partir do `e2e` 0.27.0 com o `@e2e-dev/web` 0.18.0: versões
+anteriores movem a `screen` para a nova aba.
+
+A `screen` é a primeira aba durante todo o teste. Uma aba que o app abre é
+uma tela própria: `context.waitForScreen()` roda o passo que abre a aba e
+retorna essa tela.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByLabel('Card number').fill('4242 4242 4242 4242');
+  await checkout.getByRole('button', 'Confirm').tap();
+
+  // `screen` is still the tab that opened the popup.
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+O popup tem todas as consultas e ações da `screen`, além de `title()`,
+`url()`, `goto()`, `evaluate()` e `close()`. Ele roda em segundo plano: nada
+troca de aba. `context.screens()` lista as abas abertas, e
+`context.newScreen()` abre uma aba em branco.
+
+O agente e o `browser` agem na aba ativa, que continua sendo a primeira.
+Chame `checkout.activate()` antes de um `agent.act` que deva trabalhar no
+popup. Veja a [referência de `context`](/reference/context).
+
 ## Próximos passos
 
 <CardGroup cols={2}>

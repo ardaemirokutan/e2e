@@ -281,19 +281,24 @@ instrução de `agent.act` ou `agent.assert`, as strings nos parâmetros de
 
 ### Chaves de provedor
 
-As chaves com que o seu provedor de modelo ou o seu agente de código se
-autentica são ocultadas do terminal, dos relatórios, das páginas de trace e do
-que a execução envia ao modelo, seja da tela, dos resultados de ferramentas, da
-prosa do próprio modelo ou de um texto `system` do agente embutido ou de `acp()`
-escrito por uma configuração. Cada chave aparece como `<secret:NAME>`.
+O e2e substitui as credenciais de provedor listadas abaixo por `<secret:NAME>`
+no terminal, nos relatórios, nas páginas de trace e na entrada do modelo. Para
+o agente embutido e para `acp()`, a entrada do modelo inclui a tela, os
+resultados de ferramentas, as respostas anteriores do modelo e o texto
+`system` da configuração.
 
 | Origem | Nome no marcador |
 | --- | --- |
-| A variável de chave de cada [provedor de modelo](/models), como `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AI_GATEWAY_API_KEY` e `OPENROUTER_API_KEY`, mais `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`, `LLM_API_KEY`, `OPENCODE_API_KEY` e `VERCEL_OIDC_TOKEN`, no ambiente da execução ou de um agente `acp()` | A variável |
+| A variável de chave de cada [provedor de modelo](/models), como `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `AI_GATEWAY_API_KEY` e `OPENROUTER_API_KEY`, mais `ANTHROPIC_AUTH_TOKEN`, `CLAUDE_CODE_OAUTH_TOKEN`, `CODEX_API_KEY`, `GEMINI_API_KEY`, `LLM_API_KEY`, `OPENCODE_API_KEY`, `VERCEL_OIDC_TOKEN` e `WINDSURF_API_KEY`, no ambiente da execução ou de um agente `acp()` | A variável |
 | Um [login de assinatura](/subscriptions) que a execução envia | `<provider>.access-token`, `<provider>.refresh-token` |
 | O login que `codex()` encontra em `auth.json` sob o `CODEX_HOME` do agente, ou em `.codex` no diretório home do agente | `codex.api-key`, `codex.id-token`, `codex.access-token`, `codex.refresh-token` |
 | A chave de API em um `DEFAULT_AUTH_REQUEST` explícito que `codex()` envia ao próprio adaptador | `codex.api-key` |
 | Uma chave que você registra com [`registerProviderKey`](/executors#provider-keys) | O nome que você dá |
+
+A ocultação de `WINDSURF_API_KEY` e `GEMINI_API_KEY` está disponível a partir
+do `e2e` 0.27.0. A partir do `@e2e-dev/acp` 0.1.6, configurar `acp()` registra
+as duas chaves em instalações mais antigas do `e2e` dentro do intervalo de
+peer suportado (`>=0.25.1 <1`).
 
 | Regra | Detalhe |
 | --- | --- |
@@ -350,14 +355,17 @@ A ocultação compara strings. Passam sem ocultação:
 - a saída de console de testes que rodam no próprio processo do runner,
   quando um host que incorpora o runner passa a configuração ou os testes em
   memória,
-- na engine web, um campo de senha que um script da página esconde do e2e,
+- nas engines web e Electron, um campo de senha que um script da página
+  esconde do e2e,
   por exemplo substituindo `Element.prototype.matches`. O e2e lê esse campo
   como um campo comum: a tela observada e `inputValue` mostram o valor dele, e
   um `toHaveValue` que falha imprime esse valor. `getAttribute` e
   `toHaveAttribute` fazem o mesmo quando o atributo HTML `value` contém o
   valor. O valor de um segredo configurado continua sendo `<secret:name>`. As
-  capturas de tela continuam mascarando o campo, a menos que ele esteja em uma
-  shadow root fechada e a página também substitua `querySelectorAll`,
+  capturas de tela continuam mascarando o campo. Na engine web, elas deixam
+  de mascarar um campo em uma shadow root fechada quando a página também
+  substitui `querySelectorAll`; no Electron, um campo em uma shadow root
+  fechada retém a captura de tela,
 - uma captura de tela, inclusive uma enviada ao modelo: ela mascara apenas
   campos seguros, então um valor que o app mostra em outro lugar aparece na
   imagem,
@@ -465,7 +473,7 @@ projeto que você configurar.
 | `results/.../*.webm`, `*.mp4` | Vídeo, ativado com `video` ou `--video`. | incompleta |
 | `results/.../downloads/*` | Arquivos que o app serviu. Veja [Downloads](#downloads). | completa ou incompleta |
 | `results/.../screen-at-failure.txt` | A árvore ocultada no momento da falha. | completa |
-| `ai-trace.json` | Toda chamada ao modelo, exceto as de um filtro de testes. Ativado com `--ai-trace`. Os prompts são os prompts ocultados que o modelo viu. Os bytes de imagens inline são substituídos pelo tamanho das imagens. | como o prompt |
+| `ai-trace.json` | Toda chamada ao modelo, exceto as de um filtro de testes. Ativado com `--ai-trace`. Os prompts são os prompts ocultados que o modelo viu. Os bytes de imagens inline, e os valores binários, como um `Buffer` ou um `Uint8Array` na saída de uma chamada ou em um resultado de ferramenta, são substituídos pelo tamanho deles. | como o prompt |
 | `sessions/<runId>/` | Sessões criptografadas, apagadas na limpeza. | criptografada |
 | `videos/<session>/*.webm`, `*.mp4` | Vídeos que uma sessão do `e2e mcp` gravou com `start_recording`, mantidos até você apagá-los. Nunca são entregues ao `artifacts.store`. | nenhuma |
 | `cache.dir` (padrão `.e2e/cache/`) | Entradas do cache de replay. | sem segredos por construção |
@@ -481,7 +489,7 @@ relatório registra.
 | --- | --- |
 | `eu.i.posthog.com` | Uma requisição de telemetria por invocação da CLI ou por `run()` ou `explore()` de `e2e/runner` que retorna um relatório, mais no máximo uma por sessão que o `e2e mcp` atende, a menos que você desative ([Telemetria](/telemetry)). Uma requisição por relatório de `e2e feedback` enviado: nenhuma com `--dry-run` ou `E2E_TELEMETRY_DEBUG`, para um bug sem `--repro`, ou com `E2E_TELEMETRY_DISABLED` ou `DO_NOT_TRACK`. |
 | O seu provedor de modelo | Passos do agente que chamam um modelo. Testes determinísticos e passos reproduzidos por inteiro não fazem nenhuma chamada ao modelo. |
-| Os endpoints de login e de lista de modelos de um provedor de assinatura | `e2e login` e `e2e models` ([Assinaturas](/subscriptions)). |
+| Os endpoints de login e de lista de modelos de um provedor de assinatura | `e2e login` e `e2e models` ([Assinaturas](/subscriptions)). A partir do `e2e` 0.27.0, uma requisição de token respondida com um redirecionamento falha em vez de segui-lo, e `opencodeConsole()` envia o próprio login só por `https:` para `opencode.ai` e os hosts sob esse domínio. |
 | O `readyUrl` do app | Verificações de prontidão de um app que o runner inicia. |
 | O download de navegador do Playwright | Uma vez, quando falta o navegador. |
 | O endpoint do DevTools em `web({ connect })` | Toda execução desse alvo. |
@@ -514,3 +522,21 @@ testes, os plugins e o app podem fazer outras conexões.
 | `e2e mcp` | Usa stdio e a mesma autorização de ações de uma execução de teste. Quatro sessões abertas por padrão ([`--max-sessions`](/reference/mcp), de 1 a 16). Fecha sessões inativas. `open_session {engine}` carrega os pacotes instalados que o agente indica e chama as exportações que ele indica. Esse código roda com a autoridade total do servidor, como os imports de uma configuração. `engine` indica apenas pacotes, nunca um caminho ou uma URL, e o servidor não instala nada. |
 | `e2e explore` | Oferece toda credencial configurada a todo passo. O explorador vê nomes de contas e nomes de usuário. As senhas continuam sendo referências e precisam de uma engine que dê suporte a preenchimentos sensíveis; sem uma engine assim, o explorador as pula. Sem credenciais, ele pode fazer login com credenciais de teste inventadas, digitadas como texto simples. |
 | `e2e explore --changed-since` | Envia ao modelo as mensagens de commit, os nomes dos arquivos alterados e os patches commitados desde a base, cortados para caber no contexto do modelo. Em um job `pull_request` ou `pull_request_target` do GitHub Actions, ou em um pipeline de merge request do GitLab, ele também envia o título e a descrição do pull request. Um arquivo que nenhum commit alterou, como um que a CI escreveu, e as edições locais posteriores de um arquivo commitado vão só pelo nome e nunca são lidos. Os valores de segredo que a configuração fornece como strings, e as sequências de 8 ou mais caracteres desses valores, são ocultados de tudo isso. O valor de um provedor de segredo, e um segredo commitado no repositório que a configuração não declara, chegam ao modelo. |
+
+### Apps de desktop conectados
+
+Disponível a partir do `@e2e-dev/desktop` 0.2.0 com o `e2e` 0.27.0.
+
+[`desktop({ attach: true })`](/reference/desktop#attach) permite que uma
+sessão do `e2e mcp` controle uma cópia de um app do macOS que você iniciou.
+Uma execução de teste nunca faz isso.
+
+| Regra | Detalhe |
+| --- | --- |
+| Quem pode se conectar | Só um worker no macOS que atende uma sessão do `e2e mcp` que não roda nenhum teste. Em uma execução de teste (`e2e run`, `openHost`, `open_session {test}`), o worker falha ao iniciar com `INVALID_CONFIG`, então um teste sempre começa de uma cópia que a engine iniciou. |
+| Qual cópia | Só uma que você iniciou. Uma cópia que outra execução ou sessão do e2e iniciou carrega o token de inicialização dessa execução, e a engine nunca se conecta a ela, já que essa execução encerra a cópia no fim. |
+| Encerramento | A engine nunca encerra uma cópia conectada. Fechar a sessão a libera, `desktop.closeApp()` recusa com `UNSUPPORTED_CAPABILITY`, e nenhum registro de inicialização a nomeia, então a limpeza de nenhuma execução posterior a finaliza. |
+| Ambiente | A cópia mantém o ambiente com que você a iniciou. Nada do ambiente da execução chega a ela, então a [regra de ambiente](/reference/desktop#environment) não tem nada para cortar. |
+| Argumentos de inicialização | Uma cópia em execução não pode receber os `launchArguments` do alvo, então `app.open()` falha com `INVALID_STATE` em vez de controlar uma cópia configurada de outro jeito. |
+| Entrada do modelo | A mesma de um app iniciado pela engine: a árvore ocultada e capturas de tela com os campos seguros mascarados ou retidos. O que a cópia mostra fora de um campo seguro, como as suas mensagens e documentos, chega ao seu provedor de modelo. |
+| Preenchimentos de segredo | Autorizados como em qualquer sessão. Veja [preenchimentos de segredo](#secret-fills). |

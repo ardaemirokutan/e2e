@@ -198,8 +198,9 @@ só rodam em um navegador, então um teste que faz essas chamadas declara
 | `route.fulfill()`, `continue()`, `fallback()`, `abort()`, `fetch()` | igual, veja [`route`](/reference/web#route) para as opções de cada um |
 | `page.waitForResponse(urlOrPredicate)`, `page.waitForRequest(urlOrPredicate)` | `browser.waitForResponse` e `browser.waitForRequest` com um glob de URL, uma `RegExp`, `{ method, url }` ou um predicado. Só `body()`, `text()` e `json()` são métodos; `response.status`, `response.request.method` e `request.postData` são propriedades. `timeout` é a única opção |
 | `page.on('dialog')`, `page.waitForEvent('download')` | `browser.onDialog('accept')` ou um handler; `browser.waitForDownload(() => trigger)` |
-| `page.waitForEvent('popup')` | `browser.waitForPopup(() => trigger)`, que torna ativa a nova aba, veja [Abas](/reference/web#tabs) |
-| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `browser.tabs()`, `browser.newTab()`, `tab.activate()`; sem o evento `context.on('page')` |
+| `page.waitForEvent('popup')` | `const popup = await context.waitForScreen(() => trigger)`, depois `popup.getByRole(...)`. `screen` fica na primeira aba, veja [Abas](/reference/web#tabs) |
+| `context.pages()`, `context.newPage()`, `page.bringToFront()` | `context.screens()`, `context.newScreen()`, `popup.activate()`; sem o evento `context.on('page')`. O `context` do e2e não tem cookies nem rotas; eles ficam em `browser` |
+| `browser.newContext()` para um segundo usuário | `await context.create({ name: 'reviewer', session: 'reviewer' })`, veja [Dois usuários em um teste](/authentication#two-users-in-one-test) |
 | `page.evaluate(fn, arg)` | `browser.evaluate(fn, arg)`, JSON na entrada e na saída |
 | `page.webmcp.tools()`, `page.webmcp.callTool(name, input)` | igual em `browser.webmcp`, com `web({ webmcp: true })` no lugar do argumento de inicialização ou das preferências; só o frame principal, veja [WebMCP](/reference/web#webmcp) |
 | `page.addInitScript()`, `page.emulateMedia({ colorScheme, reducedMotion })` | `browser.addInitScript()` ou `web({ initScripts })`; `browser.emulateMedia()` |
@@ -361,7 +362,6 @@ Playwright.
 | Fixtures de opção, sobrescrever `page` ou `context` em `extend` | `process.env` na fixture; uma nova fixture com nome próprio |
 | `const response = await page.goto()` | Inicie `browser.waitForResponse` antes da navegação |
 | Uma classe `Reporter` do Playwright, reporters de terceiros | Um [reporter personalizado](/reference/reporters#custom-reporters) com `onEvent` e `onRunFinished`; `junit.xml` para um dashboard |
-| `browser.newContext()` para um segundo usuário | Controle o segundo usuário pela API com `request` |
 | `page.exposeFunction()`, `addStyleTag()`, `innerHTML()`, `page.viewportSize()` | `browser.evaluate` |
 | `routeFromHAR()`, `routeWebSocket()`, `page.setExtraHTTPHeaders()` | Um `browser.route` para cada endpoint ou cabeçalho; um `browser.addInitScript` que substitui `WebSocket` por um stub |
 | `emulateMedia({ media, forcedColors, contrast })` | - |
@@ -459,7 +459,7 @@ configuração e um teste de exemplo.
 | `expect(page).toHaveURL(url)`, `toHaveTitle(title)` | `expect(electron).toHaveURL(url)`, `toHaveTitle(title)` |
 | `expect(locator).toHaveClass(cls)` | `expect(electron).toHaveClass(locator, cls)` |
 | `expect(locator).toHaveCSS(name, value)` | `expect.poll` sobre `electron.activeWindow().evaluate()` com `getComputedStyle` |
-| `electronApp.waitForEvent('window')` | `await electron.waitForWindow(() => screen.getByRole('button', 'Open').tap())`, que torna ativa a nova janela. Para uma janela que o app abre por conta própria, `await electron.window({ title: 'Settings' })` |
+| `electronApp.waitForEvent('window')` | `const settings = await context.waitForScreen(() => screen.getByRole('button', 'Open').tap())`, depois `settings.getByRole(...)`. `screen` fica na primeira janela. Para uma janela que o app abre por conta própria, `await electron.window({ title: 'Settings' })`, depois `const [settings] = await context.screens({ title: 'Settings' })` |
 | `page.on('dialog')` | `await electron.onDialog('accept')`, `'dismiss'` ou um handler |
 | `page.waitForEvent('close')` | `await expect.poll(() => window.isClosed()).toBe(true)` |
 | `page.getByRole`, `getByLabel`, `getByTestId`, `locator(css)` | `screen.getByRole`, `getByLabel`, `getByTestId` e `electron.locator(css)`, que aceita só CSS: sem `text=`, `:has-text()`, `:visible` ou `>>`. Use `.filter({ hasText })` e `.filter({ has })` |

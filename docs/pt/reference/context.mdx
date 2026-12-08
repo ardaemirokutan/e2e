@@ -1,0 +1,406 @@
+---
+title: context
+description: "Referência da API da fixture context no e2e: o cliente do app que pertence ao teste, com as abas e janelas desse cliente como telas, e context.create() para um segundo usuário."
+---
+
+A fixture `context` é um cliente isolado do app: um contexto de navegador na
+web, um processo do app no Electron e no desktop, o app em um dispositivo.
+Ela guarda o `app`, a `screen` e o `agent` que um teste recebe e, em uma engine
+com abas ou janelas, todas as outras telas que o app abriu.
+
+Disponível a partir do `e2e` 0.27.0, com o `@e2e-dev/web` 0.18.0,
+o `@e2e-dev/electron` 0.2.0, o `@e2e-dev/desktop` 0.2.0 ou o `@e2e-dev/mobile`
+0.14.0. As releases anteriores não têm `context`, e `screen` segue a aba ou a
+janela ativa.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('pays in the checkout popup', async ({ app, screen, context }) => {
+  await app.open('/cart');
+  const checkout = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+  await checkout.getByRole('button', 'Confirm').tap();
+  await expect(screen.getByRole('status')).toHaveText('Paid');
+});
+```
+
+Importe `test` do pacote da engine para ter `context` e `screen` tipados com
+o que essa engine adiciona.
+
+## Referência
+
+### Contexto
+
+| Membro | Retorna |
+| --- | --- |
+| [`name`, `target`](#name-target) | `string` |
+| [`app`, `screen`, `agent`](#app-screen-agent) | `App`, `Screen`, `Agent` |
+| [`screens`](#screens) | `Promise<readonly WindowScreen[]>` |
+| [`waitForScreen`](#waitforscreen) | `Promise<WindowScreen>` |
+| [`newScreen`](#newscreen) | `Promise<WebScreen>`, no bidi `Promise<BidiScreen>` |
+| [`create`](#create) | `Promise<this>` |
+| [`close`](#close) | `Promise<void>` |
+
+`screens`, `waitForScreen` e `newScreen` existem só onde
+[a engine os tem](#what-each-engine-has).
+
+#### `name`, `target`
+
+`name` é `default` para o próprio contexto do teste, e o nome passado a
+[`create`](#create) para um contexto que o teste criou. `target` é o nome do
+alvo da configuração em que o contexto roda.
+
+#### `app`, `screen`, `agent`
+
+O [`app`](/reference/app), a [`screen`](/reference/screen) e o
+[`agent`](/reference/agent) do próprio contexto. No próprio contexto do teste,
+eles são as fixtures de mesmo nome.
+
+```ts
+test('same objects', async ({ screen, context }) => {
+  expect(context.screen === screen).toBe(true);
+});
+```
+
+`screen` é a [primeira tela](#which-screen-a-call-goes-to) do contexto durante
+o teste inteiro.
+
+#### `screens`
+
+Retorna as telas abertas: `screen` primeiro, depois as outras na ordem em que
+abriram. Não espera uma tela abrir. Uma listagem que a engine não conseguiu
+fazer é tentada novamente até a chamada atingir o tempo limite, como em
+`waitForScreen`, `screen.title` e `screen.isClosed`.
+
+```ts
+const all = await context.screens();
+const [receipt] = await context.screens({ title: /^Receipt/ });
+```
+
+- `title` escolhe telas pelo título: uma string corresponde ao título inteiro,
+  e uma `RegExp` é testada contra ele.
+- `url` as escolhe pela URL do mesmo jeito. Uma janela do desktop não tem URL
+  e não corresponde a nenhuma.
+- A mesma tela é o mesmo objeto durante o teste inteiro, então `===` compara
+  dois resultados.
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | Uma opção diferente de `title` e `url`, ou uma que não é nem string nem `RegExp`. |
+
+#### `waitForScreen`
+
+Roda um gatilho e resolve com a tela que ele abriu: um popup, uma nova aba,
+uma nova janela.
+
+```ts
+const settings = await context.waitForScreen(
+  () => screen.getByRole('button', 'Open settings').tap(),
+  { timeout: 10_000 }, // default: actionTimeout
+);
+```
+
+- A nova tela não vira a [ativa](#which-screen-a-call-goes-to), e `screen`
+  continua sendo a primeira.
+- Pega a primeira tela que não estava aberta antes de o gatilho rodar, e
+  continua esperando depois que o gatilho retornou.
+- O tempo limite conta a partir da chamada e inclui o tempo do próprio gatilho.
+- Uma tela que se fecha logo depois de abrir, como um popup de impressão ou de
+  login, é perdida.
+- Um gatilho que lança uma exceção falha com o próprio erro.
+- É um passo registrado com o nome `context.waitForScreen`.
+
+Para uma tela que o app abre por conta própria, passe um
+[matcher](#screens) em vez de um gatilho. A chamada resolve com a primeira
+tela aberta que corresponde, incluindo uma que já estava aberta, e espera uma abrir.
+
+```ts
+const updates = await context.waitForScreen({ title: 'Updates' });
+const docs = await context.waitForScreen({ url: /\/docs\// });
+```
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | O primeiro argumento não é nem uma função nem um matcher com `title` ou `url`, ou uma opção diferente de `timeout`. |
+| `ACTION_FAILED` | Nenhuma tela nova, ou nenhuma que corresponda, abriu a tempo. Para um matcher, a mensagem lista os títulos abertos. |
+
+#### `newScreen`
+
+Só web e bidi. Abre uma aba em branco com os cookies e o armazenamento do
+contexto. Ela não vira nem a aba ativa nem `screen`.
+
+```ts
+const second = await context.newScreen();
+await second.goto('/settings');
+```
+
+#### `create`
+
+Cria outro contexto do teste no mesmo alvo: um segundo usuário, com cookies,
+armazenamento e dados do app que são só dele.
+
+```ts
+test('two users', { sessions: ['reviewer'] }, async ({ context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await reviewer.app.open('/inbox');
+  await reviewer.screen.getByRole('link', 'Drafts').tap();
+});
+```
+
+| Opção | Tipo | Padrão |
+| --- | --- | --- |
+| `name` | `string` | obrigatório |
+| `session` | `string` | - |
+
+- `name` é como o relatório chama o contexto. Tem de 1 a 64 letras ASCII,
+  dígitos, `_`, `.` ou `-`, e é único entre os contextos abertos do teste.
+  Os nomes são comparados sem diferenciar maiúsculas de minúsculas:
+  `Reviewer` e `reviewer` são um só nome, e `default`, `video` e `launch-<n>`
+  são recusados.
+- `session` é uma sessão que um teste de preparação salvou. O teste precisa
+  listá-la na opção [`sessions`](/reference/test#sessions) ou `session` dele,
+  para que o teste de preparação rode antes. Sem `session`, o contexto começa
+  sem login.
+- Na engine web, o novo contexto é um segundo contexto de navegador no próprio
+  navegador do teste: nenhum segundo navegador é iniciado, e um provedor de
+  navegadores não reserva nenhum. No bidi é um segundo navegador, e no
+  Electron um segundo processo do app. Usa o app do alvo como configurado e
+  não roda nenhum comando de app.
+- Tem `app`, `screen` e `agent` próprios, e os mesmos membros de tela que o
+  contexto do teste. Não tem a fixture `browser` nem a `electron`: use `url` e
+  `evaluate` das telas dele e, na web, `goto`.
+- O relatório lista os passos dele sob `name`. Quando o teste grava vídeo, o
+  vídeo do contexto é mantido como `video/<name>.webm`, com as partes seguintes
+  como `video/<name>~part<n>.webm`. Os passos de agente dele têm gravações
+  próprias.
+- Um nome usado de novo depois que o contexto dele fechou mantém os arquivos
+  separados, em `<name>~2`, depois `<name>~3`.
+- Fecha com o teste, ou antes com [`close`](#close).
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | Um `name` que quebra as regras acima ou que um contexto aberto já usa, uma opção desconhecida, ou uma `session` que não é um nome. |
+| `INVALID_CONFIG` | `session` nomeia uma sessão que o teste não lista nem em `sessions` nem em `session`. |
+| `UNSUPPORTED_CAPABILITY` | A engine hospeda um contexto por teste: desktop, mobile e um alvo web em `connect.reconnectEndpoint` ou com um provedor de navegadores com `scope: 'attempt'` ou que roda o app ao lado de cada navegador, como o [smol](/integrations/smol) com `app`. Também em um hook `beforeAll` ou `afterAll` e em uma sessão de `e2e mcp` ou de [`openHost`](/reference/runner), onde nenhum teste fecharia o contexto. |
+
+#### `close`
+
+Fecha um contexto que `create` criou e cancela as chamadas que ainda rodam
+nele, que falham com `CANCELLED`. Fechá-lo duas vezes não faz nada.
+
+```ts
+await reviewer.close();
+```
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | Chamado no próprio contexto do teste, que fecha com o teste. |
+
+### Telas
+
+Uma tela é uma aba na web, uma janela no Electron e no desktop, e o app em um
+dispositivo. Cada tela de um contexto tem a
+[API de `screen`](/reference/screen) inteira e, em uma engine com abas ou
+janelas, também estes membros, cada um nas engines
+[que o têm](#what-each-engine-has):
+
+| Membro | Retorna |
+| --- | --- |
+| [`title`](#screen-title) | `Promise<string>` |
+| [`isClosed`](#screen-isclosed) | `Promise<boolean>` |
+| [`isActive`](#screen-isactive) | `Promise<boolean>` |
+| [`activate`](#screen-activate) | `Promise<void>` |
+| [`close`](#screen-close) | `Promise<void>` |
+| [`url`](#screen-url) | `Promise<string>` |
+| [`goto`](#screen-goto) | `Promise<void>` |
+| [`locator`](#screen-locator) | `Locator` |
+| [`evaluate`](#screen-evaluate) | `Promise<T>` |
+| [`reload`](#screen-reload) | `Promise<void>` |
+
+Toda chamada vai para essa tela, em segundo plano. Só `activate()` a torna a
+ativa. A fixture `screen` também tem esses membros.
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('link', 'Receipt').tap());
+expect(await popup.title()).toBe('Receipt');
+await popup.getByRole('button', 'Print').tap();
+await popup.close();
+```
+
+#### `screen.title`
+
+O título como um usuário o lê: o título do documento, ou a barra de título da
+janela. Depois que a tela fechou, falha com `ACTION_FAILED`:
+`the screen has closed; context.screens() lists the open ones`.
+
+#### `screen.isClosed`
+
+Se a tela fechou.
+
+#### `screen.isActive`
+
+Se esta é a [tela ativa](#which-screen-a-call-goes-to). `false` depois que ela
+fechou.
+
+#### `screen.activate`
+
+Torna esta a [tela ativa](#which-screen-a-call-goes-to). O bidi e o Electron
+também a trazem para a frente. Um navegador headed no `@e2e-dev/web` continua
+mostrando a aba que mostrava, e o desktop deixa a janela onde está. É um passo
+registrado com o nome `screen.activate`.
+
+#### `screen.close`
+
+Fecha a tela. Fechar uma que já fechou não faz nada. É um passo registrado com
+o nome `screen.close`.
+
+#### `screen.url`
+
+Web, bidi e Electron. A URL atual da página.
+
+#### `screen.goto`
+
+Web e bidi. Navega a aba, como
+[`browser.goto`](/reference/web#goto) navega a ativa, com as mesmas opções.
+
+#### `screen.locator`
+
+Web, bidi e Electron. Um localizador CSS nesta tela, para um elemento que
+nenhum papel, rótulo, texto ou test id nomeia. Na web também aceita XPath e
+`{ within }`, como [`browser.locator`](/reference/web#locator) aceita.
+
+#### `screen.evaluate`
+
+Web, bidi e Electron. Roda código de teste confiável na página da tela, com
+JSON na entrada e na saída, pelas regras de
+[`browser.evaluate`](/reference/web#evaluate) na web e do
+[`evaluate` de uma janela](/reference/electron#windows-and-the-active-window)
+no Electron.
+
+#### `screen.reload`
+
+Só Electron. Recarrega o documento da janela e resolve quando ele termina de
+carregar de novo.
+
+```ts
+const theme = await popup.evaluate(() => localStorage.getItem('theme'));
+```
+
+## Para qual tela uma chamada vai
+
+- `screen` e `app` ficam na primeira tela durante o teste inteiro: a primeira
+  aba ou janela que o app mostrou desde a última inicialização, o último
+  reinício ou o último `app.clearState()`. Um popup ou uma segunda janela
+  nunca os move. Quando um localizador ou uma asserção em `screen` não
+  encontra nada enquanto outra tela está ativa, o erro traz uma dica que
+  aponta para `context.waitForScreen()` e `context.screens()`.
+- Uma tela de `context.screens()`, `waitForScreen()` ou `newScreen()` lê e age
+  sobre si mesma, seja qual for a tela ativa.
+- O agente, a fixture da própria engine (`browser`, `electron`, `desktop`) e
+  os matchers sobre ela, como `expect(browser).toHaveURL()`, agem na tela
+  ativa. Essa é a primeira tela até `activate()` ou o `switch_tab` do agente
+  mudá-la.
+- Quando a primeira tela fecha enquanto outra está aberta, as chamadas de
+  `screen` e `app` falham com `ACTION_FAILED`. Elas nunca leem outra tela no
+  lugar dela. `app.restart()` começa uma nova primeira tela. Fechar as outras
+  telas também: a próxima a abrir passa então a ser a primeira.
+- Um localizador pertence à tela que o criou. Passá-lo a um método de outra
+  tela é `INVALID_LOCATOR`. Um localizador da fixture da engine, como
+  `browser.locator()`, serve para qualquer tela.
+
+Os handles de aba e de janela das fixtures das engines estão obsoletos a
+partir do `e2e` 0.27.0 e não serão removidos antes de 7 de junho de 2027:
+
+| Obsoleto | Use |
+| --- | --- |
+| `browser.tabs()`, `electron.windows()`, `desktop.windows()` | `context.screens()` |
+| `browser.waitForPopup()`, `electron.waitForWindow()`, `desktop.waitForWindow()` | `context.waitForScreen(trigger)`, depois `activate()` quando o agente ou a fixture da engine precisa agir nela |
+| `electron.window()`, `desktop.window()` | `context.waitForScreen({ title, url })` |
+| `browser.newTab()` | `context.newScreen()`, depois `activate()` |
+| `electron.activeWindow()` | `isActive()` em uma tela |
+| `BrowserTab`, `ElectronWindow`, `DesktopWindow`, `WindowMatcher` | `WebScreen`, `ElectronScreen`, `WindowScreen`, `ScreenMatcher` |
+
+As chamadas obsoletas que esperam uma aba ou janela também a tornam a ativa.
+`context.waitForScreen()` não.
+
+Para deixar o agente trabalhar em um popup, ative o popup antes:
+
+```ts
+const popup = await context.waitForScreen(() => screen.getByRole('button', 'Pay').tap());
+await popup.activate();
+await agent.act('Pay with the saved card');
+```
+
+## O que cada engine tem
+
+| Membro | Web, bidi | Electron | Desktop | Mobile |
+| --- | --- | --- | --- | --- |
+| `context.screens`, `context.waitForScreen` | sim | sim | sim | - |
+| `context.newScreen` | sim | - | - | - |
+| `title`, `isClosed`, `isActive`, `activate`, `close` em uma tela | sim | sim | sim | - |
+| `url`, `locator`, `evaluate` em uma tela | sim | sim | - | - |
+| `goto` em uma tela | sim | - | - | - |
+| `reload` em uma tela | - | sim | - | - |
+| [`keyboard.dismiss`](/reference/screen#screen-keyboard-dismiss) em uma tela | - | - | - | sim |
+| `context.create` | sim | sim | - | - |
+| `context.create({ session })` | sim | - | - | - |
+
+Um membro marcado com - é um erro de tipo quando `test` vem do pacote da
+engine, com uma exceção: `context.create({ session })` compila no Electron,
+onde nenhum teste de preparação consegue salvar uma sessão para nomear.
+`context.create()` em um alvo web sem um contexto de navegador novo, e
+`close()` no próprio contexto do teste, compilam e falham em tempo de execução.
+
+Um alvo mobile tem uma tela. O Electron e a engine desktop não salvam
+sessões.
+
+## Tipos
+
+```ts
+export interface Context {
+  readonly name: string;
+  readonly target: string;
+  readonly app: App;
+  readonly agent: Agent;
+  readonly screen: Screen;
+  create(options: ContextOptions): Promise<this>;
+  close(): Promise<void>;
+}
+
+export interface ContextOptions {
+  name: string;
+  session?: string;
+}
+
+export interface WindowContext<S extends WindowScreen = WindowScreen> extends Context {
+  readonly screen: S;
+  screens(match?: ScreenMatcher): Promise<readonly S[]>;
+  waitForScreen(trigger: () => Promise<void>, options?: ActionOptions): Promise<S>;
+  waitForScreen(match: ScreenMatcher, options?: ActionOptions): Promise<S>;
+}
+
+export interface WindowScreen extends Screen {
+  title(): Promise<string>;
+  isClosed(): Promise<boolean>;
+  isActive(): Promise<boolean>;
+  activate(): Promise<void>;
+  close(): Promise<void>;
+}
+
+export interface ScreenMatcher {
+  title?: string | RegExp;
+  url?: string | RegExp;
+}
+```
+
+O `@e2e-dev/web` exporta `WebContext` e `WebScreen`, o `@e2e-dev/bidi`
+`BidiContext` e `BidiScreen`, o `@e2e-dev/electron` `ElectronContext` e
+`ElectronScreen`, o `@e2e-dev/desktop` `DesktopContext`, e o `@e2e-dev/mobile`
+`MobileContext`, `MobileScreen` e `MobileKeyboard`.
+
+## Relacionados
+
+[`screen`](/reference/screen) tem as consultas e as ações de toda tela.
+[Abas](/reference/web#tabs) cobre os métodos de aba da fixture `browser`, e
+[Autenticação](/authentication#two-users-in-one-test) mostra um segundo usuário.

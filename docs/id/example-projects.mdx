@@ -1,0 +1,72 @@
+---
+title: Proyek contoh
+description: "Jalankan proyek contoh e2e mandiri untuk Vite, Next.js, Astro, Angular, Expo, SwiftUI, Jetpack Compose, Kotlin Multiplatform, Flutter, .NET MAUI, dan Electron."
+"og:image": "https://e2e.com/docs/images/og/example-projects.png?v=dc027fe862"
+"twitter:image": "https://e2e.com/docs/images/og/example-projects.png?v=dc027fe862"
+---
+
+Setiap contoh adalah aplikasi sapaan mandiri dengan tiga tes locator dan dua
+tes agent. Satu tes agent mendapatkan sapaan untuk sebuah nama; tes lainnya
+memeriksa error nama kosong. Masing-masing memasang paket e2e yang sudah
+dipublikasikan dari npm.
+
+## Pilih contoh
+
+<CardGroup cols={2}>
+  <Card title="Vite" icon="/images/examples/vite.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-vite" cta="Lihat contoh" arrow>
+    React dengan Vite, diuji di Chromium.
+  </Card>
+  <Card title="Next.js" icon="/images/examples/nextjs.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-next" cta="Lihat contoh" arrow>
+    Next.js App Router, dijalankan oleh runner dan diuji di Chromium.
+  </Card>
+  <Card title="Astro" icon="/images/examples/astro.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-astro" cta="Lihat contoh" arrow>
+    Halaman Astro tanpa kerangka kerja UI, dijalankan oleh runner dan diuji di Chromium.
+  </Card>
+  <Card title="Angular" icon="/images/examples/angular.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-angular" cta="Lihat contoh" arrow>
+    Komponen Angular mandiri, dijalankan oleh runner dan diuji di Chromium.
+  </Card>
+  <Card title="Expo" icon="/images/integrations/expo.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-expo" cta="Lihat contoh" arrow>
+    React Native dengan Expo, diuji di web, iOS, dan Android.
+  </Card>
+  <Card title="SwiftUI" icon="/images/examples/swiftui.png" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-swiftui" cta="Lihat contoh" arrow>
+    Aplikasi iOS dan macOS native, diuji di simulator iPhone dan di Mac.
+  </Card>
+  <Card title="Jetpack Compose" icon="/images/examples/jetpack-compose.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-compose" cta="Lihat contoh" arrow>
+    Aplikasi Android native, diuji di emulator.
+  </Card>
+  <Card title="Kotlin Multiplatform" icon="/images/examples/kotlin.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-kotlin-multiplatform" cta="Lihat contoh" arrow>
+    Satu layar Compose Multiplatform, diuji di Android dan iOS.
+  </Card>
+  <Card title="Flutter" icon="/images/examples/flutter.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-flutter" cta="Lihat contoh" arrow>
+    Aplikasi Flutter, diuji di Android dan iOS.
+  </Card>
+  <Card title=".NET MAUI" icon="/images/examples/dotnet.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-maui" cta="Lihat contoh" arrow>
+    Aplikasi .NET MAUI, diuji di Android dan iOS.
+  </Card>
+  <Card title="Electron" icon="/images/examples/electron.svg" href="https://github.com/e2e-inc/e2e/tree/main/examples/with-electron" cta="Lihat contoh" arrow>
+    Aplikasi desktop Electron, dijalankan oleh runner dan diuji melalui protokol DevTools.
+  </Card>
+</CardGroup>
+
+## Menjalankan contoh
+
+Ikuti README proyek untuk memasang, membangun, dan menjalankannya. Konfigurasi
+dan tes berada di samping aplikasi, dalam folder `e2e/` untuk proyek native,
+Flutter, dan .NET MAUI.
+
+Tes locator tidak memerlukan model. Tes agent memakai Vercel AI Gateway dan
+dilewati kecuali `AI_GATEWAY_API_KEY` diatur.
+
+Untuk memulai aplikasi Next.js baru dari contohnya dengan `create-next-app`,
+lihat [Next.js](/frameworks/nextjs#start-a-new-app).
+
+## Berikutnya
+
+<CardGroup cols={2}>
+  <Card title="Panduan cepat" icon="rocket" href="/quickstart">
+    Tambahkan e2e ke aplikasi Anda sendiri.
+  </Card>
+  <Card title="Model" icon="brain" href="/models">
+    Gunakan provider lain, langganan, atau model lokal.
+  </Card>
+</CardGroup>

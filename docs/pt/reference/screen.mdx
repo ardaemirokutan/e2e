@@ -9,6 +9,14 @@ A fixture `screen` cria localizadores. Um `Locator` guarda uma consulta e a
 resolve quando uma ação, uma leitura ou uma asserção roda. Toda consulta
 também roda em um localizador, restrita à subárvore dele.
 
+`screen` é a primeira tela do [`context`](/reference/context) do teste: a
+primeira aba na web, a primeira janela no Electron e no desktop, o app em um
+dispositivo. Ela continua sendo essa mesma tela durante todo o teste. Um popup
+ou uma segunda janela é uma tela própria, obtida com
+[`context.waitForScreen()`](/reference/context#waitforscreen) ou
+[`context.screens()`](/reference/context#screens), com tudo o que esta página
+descreve.
+
 ```ts title="tests/invoices.e2e.ts"
 import { expect, test } from 'e2e';
 
@@ -69,7 +77,16 @@ O nome acessível vem em segundo lugar, uma string ou uma `RegExp`, com as
 outras opções depois do nome. A forma de objeto, `{ name: 'Save' }`, é a
 mesma consulta. As opções são [`RoleOptions`](#types): `pressed` é o estado
 pressionado de um botão de alternância, e `level` é um nível de título, de 1
-a 6.
+a 6, ou o `aria-level` de um item de lista, de uma linha ou de um item de
+árvore.
+`expanded: false` corresponde a um nó recolhido, como um botão de menu
+fechado; um nó sem estado expandido informado, porque não pode expandir ou
+porque a plataforma não o informa (um spinner do Android na engine mobile),
+não corresponde nem a `expanded: true` nem a `expanded: false`, embora
+[`.not.toBeExpanded()`](/reference/expect#tobechecked-tobeselected-and-tobeexpanded)
+passe nesse nó. Um estado `checked`, `disabled`, `selected` ou `pressed`
+ausente conta como `false` (na engine web, o Playwright rejeita `checked`,
+`selected` ou `pressed` em papéis que não os suportam).
 Para conteúdo visível dentro de um item de lista ou de um status sem rótulo,
 filtre por texto, por exemplo `screen.getByRole('listitem').filter({ hasText: 'Invoice 42' })`.
 
@@ -766,6 +783,69 @@ Next: e2e run --step next to resume the test, or e2e run --step stop to end the 
 | `ASSERTION_FAILED` | É chamado dentro de uma leitura de [`expect.poll`](/reference/expect#polling-a-value). A leitura é tentada de novo até o polling esgotar o tempo limite. Chame-o fora da leitura. |
 | `STEP_NOT_AWAITED` | O corpo do teste retorna enquanto um `screen.pause()` que o corpo não aguardou ainda está esperando. O teste falha na linha da pausa. Coloque `await` antes da chamada. |
 | `RUNNER_BUSY` | A execução não tem um terminal, e outra execução no diretório já é controlada com `e2e run --step`. Encerre essa execução com `e2e run --step stop`, ou rode este teste em um terminal. Depois que a outra execução terminar, um teste é pausado no próximo `screen.pause()` desta execução. |
+
+### Teclado
+
+| Método | Retorna |
+| --- | --- |
+| [`screen.keyboard.type`](#screen-keyboard-type) | `Promise<void>` |
+| [`screen.keyboard.press`](#screen-keyboard-press) | `Promise<void>` |
+| [`screen.keyboard.dismiss`](#screen-keyboard-dismiss) | `Promise<void>` |
+
+Disponível a partir do `e2e` 0.27.0.
+
+`screen.keyboard` envia teclas para esta tela, para o que estiver com o foco
+nela. `type` e `press` funcionam em toda engine com teclado, e cada chamada é
+um passo registrado. Prefira [`locator.fill`](#fill) e
+[`locator.press`](#press) quando houver um elemento para nomear. Um
+localizador não tem `keyboard`.
+
+Em uma aba ou em uma janela do Electron em segundo plano, as teclas chegam
+sem tornar essa tela a ativa. No desktop, a janela vem primeiro para a frente, já que
+o sistema operacional envia as teclas para a janela da frente.
+
+#### `screen.keyboard.type`
+
+Digita texto puro como pressionamentos de tecla.
+
+```ts
+await screen.getByRole('textbox', 'Note').focus();
+await screen.keyboard.type('order 7', { timeout: 10_000 }); // default: actionTimeout
+```
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | `text` não é uma string, ou é um `Secret`: preencha um segredo com [`locator.fill`](#fill), que nunca o digita como pressionamentos de tecla. Uma opção diferente de `timeout`. |
+| `UNSUPPORTED_CAPABILITY` | A engine não declara teclado. |
+
+#### `screen.keyboard.press`
+
+Envia uma tecla ou um atalho: `Enter`, `Escape`, `Shift+Tab` ou um caractere.
+
+```ts
+await screen.keyboard.press('Escape');
+```
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | `key` não é uma string ou não nomeia nenhuma tecla, ou uma opção diferente de `timeout`. |
+| `UNSUPPORTED_CAPABILITY` | A engine não declara teclado. |
+
+#### `screen.keyboard.dismiss`
+
+Só no mobile. Esconde o teclado virtual, como
+[`device.dismissKeyboard`](/reference/mobile#dismisskeyboard) faz, e falha nos
+mesmos casos.
+
+```ts
+await screen.keyboard.dismiss({ timeout: 10_000 }); // default: actionTimeout
+```
+
+`screen` tem esse método quando `test` vem de `@e2e-dev/mobile`.
+
+| Lança | Quando |
+| --- | --- |
+| `INVALID_ARGUMENT` | Uma opção diferente de `timeout`. |
 
 ### Ações do localizador
 
@@ -1612,3 +1692,4 @@ export type Momentum = 'none' | 'slow' | 'fast';
 
 [`expect`](/reference/expect) espera pelo estado de um localizador. A fixture
 [`browser`](/reference/web) acrescenta localizadores CSS e frames.
+[`context`](/reference/context) tem as outras telas de um teste.
