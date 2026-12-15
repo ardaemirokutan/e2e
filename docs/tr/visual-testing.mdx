@@ -1,0 +1,191 @@
+---
+title: Görsel karşılaştırma
+description: "toHaveScreenshot ile görsel regresyon testi ekle: ekranı ya da tek bir öğeyi saklanan ekran görüntüsüyle karşılaştırır ve aynı testle web, iOS ve Android'de çalışır."
+"og:image": "https://e2e.com/docs/images/og/visual-testing.png?v=4929216b19"
+"twitter:image": "https://e2e.com/docs/images/og/visual-testing.png?v=4929216b19"
+keywords: [screenshot, visual regression, snapshot]
+---
+
+import { Video } from '../snippets/video.jsx';
+
+`toHaveScreenshot`, uygulamanın gösterdiği görüntüyü test dosyasının yanında
+saklanan bir PNG ile karşılaştırır. Piksel yakalayabilen her motorda çalışır,
+bu yüzden tek bir test tarayıcıyı, iOS simülatörünü ve Android emülatörünü
+kontrol eder.
+
+<Video>
+  <video src="/images/visual-testing.mp4" aria-label="Terminalde başarısız olan bir toHaveScreenshot doğrulaması, ardından beklenen, gerçek ve fark görüntüleri yan yana." muted loop playsInline controls />
+
+  Başarısız bir karşılaştırma ve beklenen, gerçek ve fark görüntüleri.
+</Video>
+
+```ts title="tests/checkout.e2e.ts"
+import { test, expect } from 'e2e';
+
+test('checkout looks right', async ({ screen }) => {
+  await screen.navigate('/checkout');
+  await expect(screen).toHaveScreenshot('checkout.png');
+  await expect(screen.getByRole('button', 'Pay')).toHaveScreenshot('pay-button.png');
+});
+```
+
+`expect(screen)` ekranın tamamını karşılaştırır. `expect(locator)` tek
+eşleşmesini görünüme kaydırır ve o kutuyu karşılaştırır. `clip` ekranın tek bir
+dikdörtgenini karşılaştırır. Web ve Electron'da `{ fullPage: true }` ise
+kaydırılabilir sayfanın tamamını karşılaştırır:
+
+```ts
+await expect(screen).toHaveScreenshot('landing.png', { fullPage: true });
+await expect(screen).toHaveScreenshot('header.png', { clip: { x: 0, y: 0, width: 1280, height: 80 } });
+```
+
+## Saklanan ekran görüntüleri
+
+Ekran görüntülerini testlerle birlikte commit'le. İlk çalıştırmada
+karşılaştırılacak bir şey yoktur, bu yüzden e2e ekran görüntüsünü yazar ve test
+başarısız olur. Görüntüye bak, commit'le ve yeniden çalıştır.
+
+```text
+tests/checkout.e2e.ts
+tests/checkout.e2e.ts-snapshots/checkout-web-linux.png
+tests/checkout.e2e.ts-snapshots/checkout-ios-darwin.png
+tests/checkout.e2e.ts-snapshots/pay-button-web-linux.png
+```
+
+Fontlar ve render farklı olduğu için her target ve işletim sisteminin kendi
+dosyası vardır. Ad vermezsen dosya testin adını alır:
+`checkout-looks-right-1-web-linux.png`.
+
+Dosyaları başka bir yerde tutmak ya da işletim sistemleri arasında tek dosya
+paylaşmak için
+[`snapshotPathTemplate`](/reference/config#snapshotpathtemplate) ayarını yap:
+
+```ts title="e2e.config.ts"
+snapshotPathTemplate: '__screenshots__/{testFilePath}/{arg}-{target}{ext}',
+```
+
+Ekran görüntülerini yükleyen bir workflow, örneğin [CI'da](#in-ci) başlığının
+altındaki, bu klasörü yükler.
+
+Uygulama bilerek değiştiğinde, farklı olan ekran görüntülerini yeniden yaz ve
+eksik olanları yaz. Çalıştırma bundan sonra geçer:
+
+<CodeGroup>
+```bash npm
+npx e2e run --update-snapshots
+```
+
+```bash pnpm
+pnpm exec e2e run --update-snapshots
+```
+
+```bash bun
+bunx e2e run --update-snapshots
+```
+</CodeGroup>
+
+## CI'da
+
+Ekran görüntülerini CI'da onları render eden makinede al: web ve Android için
+Linux runner'ı, iOS için aynı simülatörün bulunduğu bir macOS runner'ı.
+
+`--update-snapshots` olmadan CI, deponun içine hiçbir şey yazmaz. Eksik bir
+snapshot testi başarısız yapar ve yeni görüntüyü `.e2e/results/.../snapshots/`
+altına kaydeder, böylece indirip commit'leyebilirsin. Tüm referans görüntüleri
+tek seferde yeniden üretmek için `--update-snapshots` ile çalışan, elle
+başlatılan bir workflow ekle:
+
+```yaml title=".github/workflows/screenshots.yml"
+name: Update screenshots
+on: workflow_dispatch
+jobs:
+  screenshots:
+    runs-on: ubuntu-latest
+    steps:
+      # the same checkout, setup, and install steps as the test job
+      - run: npx e2e run --update-snapshots
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screenshots
+          path: tests/**/*-snapshots/
+```
+
+Artifact'i projeye indir, görüntüleri kontrol et ve commit'le.
+
+Kendi ekran görüntüsü olmayan bir makine, örneğin CI Linux görüntülerini
+saklarken bir Mac, karşılaştırmaları atlayabilir. O zaman her
+`toHaveScreenshot` geçer. Tek bir çalıştırma için `--ignore-snapshots` ver ya
+da config dosyasında ayarla:
+
+```ts title="e2e.config.ts"
+ignoreSnapshots: process.platform !== 'linux',
+```
+
+Bu makine `--update-snapshots` ile de ekran görüntüsü yazmaz.
+
+## Başarısız olduğunda
+
+Matcher, biri eşleşene ya da doğrulama zaman aşımı
+([`expect.timeout`](/reference/config#expect-timeout), 5 sn) dolana kadar ekran
+görüntüsü alır. Eşleşme olmazsa hata, farklı piksel sayısını verir ve testin
+sonuçlarına üç görüntü yazar: değişen piksellerin kırmızı gösterildiği `-diff`,
+`-actual` ve `-expected`.
+
+```text
+2173 pixels (0.24% of the image) differ from tests/home.e2e.ts-snapshots/screen-web-darwin.png; run with --update-snapshots to keep this run's
+diff: .e2e/results/home-1a2b3c4d5e6f7a8b/attempt-1/screenshots/screen-diff.png
+actual: .e2e/results/home-1a2b3c4d5e6f7a8b/attempt-1/screenshots/screen-actual.png
+expected: .e2e/results/home-1a2b3c4d5e6f7a8b/attempt-1/screenshots/screen-expected.png
+```
+
+Matcher, bir ekran görüntüsü yazmak için art arda iki aynı görüntü bekler.
+Hiç durulmayan bir ekran, son iki ekran görüntüsü ve aralarındaki farkla
+başarısız olur.
+
+## Tolerans ve maskeler
+
+```ts
+await expect(screen).toHaveScreenshot('dashboard.png', {
+  maxDiffPixelRatio: 0.01,
+  mask: [screen.getByTestId('last-updated')],
+});
+```
+
+| Seçenek | Varsayılan | Anlamı |
+| --- | --- | --- |
+| `threshold` | `0.2` | Bir pikselin renginin ne kadar sapabileceği ve yine aynı sayılacağı, 0 ile 1 arası |
+| `maxDiffPixels` | `0` | Kaç pikselin farklı olabileceği |
+| `maxDiffPixelRatio` | `0` | Piksellerin ne kadarının farklı olabileceği, 0 ile 1 arası |
+| `mask` | yok | Karşılaştırmadan önce üzeri boyanan locator'lar, çalıştırmalar arasında değişen içerik için |
+| `maskColor` | `#ff00ff` | Maske kutularının rengi |
+| `timeout` | `expect.timeout` | Milisaniye cinsinden doğrulama süresi |
+
+Her çağrı için bir tolerans belirlemek istersen config dosyasına yaz. Bir çağrının verdiği seçenek config'tekini geçersiz kılar:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  expect: { toHaveScreenshot: { maxDiffPixelRatio: 0.01 } },
+} satisfies E2EConfig;
+```
+
+Web'de e2e animasyonları durdurur ve metin imlecini gizler. iOS ve Android'de
+durum çubuğunu sabit tutar, böylece saat ve pil her çalıştırmada aynı görünür.
+
+e2e, bir gizli bilgi doldurulduktan sonra bile her ekran görüntüsünde güvenli
+alanları maskeler. Motor her güvenli alanın maskelendiğini garanti edemezse
+doğrulama, maskelenmemiş bir görüntü kaydetmek yerine başarısız olur.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Ekran görüntüsü matcher'ları" icon="circle-check" href="/reference/expect#screenshot-matchers">
+    `toHaveScreenshot` ve `.not`, tüm seçenekleriyle.
+  </Card>
+  <Card title="Güvenlik" icon="shield-halved" href="/security">
+    Gizli bilgilerin raporlardan ve modelin metin girdisinden nasıl uzak tutulduğu ve yine de neyin sızabileceği.
+  </Card>
+</CardGroup>

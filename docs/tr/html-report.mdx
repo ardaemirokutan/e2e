@@ -1,0 +1,144 @@
+---
+title: HTML raporu
+description: "e2e HTML reporter'ını ekleyerek her çalıştırma için her testin hatasını, adımlarını, ekran görüntülerini ve videosunu içeren tek bir sayfa al ve onu CI'dan paylaş."
+keywords: [report, html, reporter, artifacts, video]
+---
+
+HTML raporu, bir çalıştırmanın tamamını gösteren tek bir sayfadır: her test
+dosyasına göre gruplanır ve denemeleri, hatası, adımları, ekran görüntüleri ve
+videosuyla yer alır. Sunucu gerektirmeden doğrudan diskten açılır, bu yüzden onu
+CI artifact'i olarak saklayıp sonra açabilirsin.
+
+![Bir e2e HTML raporunun çalıştırma sayfası: dosyalara göre gruplanmış beş test, üçü geçti, biri kararsız ve biri başarısız.](/images/html-report/run.png)
+
+## Reporter'ı ekle
+
+`@e2e-dev/html-reporter` paketini kur:
+
+<CodeGroup>
+```bash npm
+npm install --save-dev @e2e-dev/html-reporter
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/html-reporter
+```
+
+```bash bun
+bun add -d @e2e-dev/html-reporter
+```
+</CodeGroup>
+
+`reporters` içine `list` yanına ekle ve rapor oynatabilsin diye başarısız her
+testin videosunu kaydet:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { htmlReporter } from '@e2e-dev/html-reporter';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  reporters: ['list', htmlReporter()],
+  video: 'retain-on-failure',
+} satisfies E2EConfig;
+```
+
+`video` olmadan ya da kayıt yapamayan bir motorda rapor yine hatayı, adımları ve
+motor alabiliyorsa hata anındaki ekran görüntüsünü gösterir. Diğer kayıt modları
+için [`video`](/reference/config#video) bölümüne bak.
+
+## Raporu aç
+
+Bir çalıştırma raporunu yazdıktan sonra e2e yanına `.e2e/report.html` dosyasını
+yazar ve yolunu özetin altında yazdırır:
+
+```text
+      Tests  1 failed | 3 passed | 1 flaky (5)
+HTML report  .e2e/report.html
+```
+
+Dosyayı bir tarayıcıda aç ya da son raporu açmak için `e2e report` çalıştır:
+
+<CodeGroup>
+```bash npm
+npx e2e report
+```
+
+```bash pnpm
+pnpm exec e2e report
+```
+
+```bash bun
+bunx e2e report
+```
+</CodeGroup>
+
+Çalıştırma sayfası testleri dosyaya göre, en kötü durumdakiler başta olacak
+şekilde listeler. Listeyi daraltmak için durum sekmelerini ve arama kutusunu
+kullan. Arama; test başlıklarında, dosyalarda ve etiketlerde eşleşir. Birden çok
+target'ta yapılan bir çalıştırmada her target için ayrıca bir sekme bulunur.
+
+## Başarısız bir testi oku
+
+Sayfasını açmak için bir test seç.
+
+![e2e HTML raporunda başarısız bir test: beklenen ve alınan metin ile başarısız adımda duraklatılmış video.](/images/html-report/failed-test.png)
+
+- **Attempts.** Yeniden denenen bir testin her deneme için bir sekmesi vardır,
+  böylece kararsız bir test başarısız denemenin kanıtını korur.
+- **Error.** Neyin beklendiği ve uygulamanın ne gösterdiğiyle birlikte hata.
+  **copy prompt** bunu bir kodlama ajanı için kopyalar. Adımları ve iz sayfası,
+  ekran görüntüsü ve videodan hangileri varsa onların yollarını da ekler.
+- **Video.** Her adım, kayıttaki kendi anına bağlanır.
+- **Steps.** Bir adımı genişletince çevresindeki test kodunu görürsün.
+- **At failure.** Başarısız adımın gördüğü ekran görüntüsü ve ekran ağacı.
+
+Varsayılan olarak başarısız ya da kararsız bir test için, bir ajanın okuması üzere
+aynı kanıtları içeren bir Markdown [iz sayfası](/debugging#open-the-trace-page)
+de yazılır.
+
+## CI'dan paylaş
+
+Varsayılan olarak sayfa, ekran görüntülerine ve videolara `.e2e/results/`
+altından bağlanır. Bağlantılar çalışmaya devam etsin diye raporu ve bu dizini tek
+bir artifact olarak yükle:
+
+```yaml title=".github/workflows/e2e.yml"
+- name: Upload HTML report
+  if: ${{ !cancelled() }}
+  uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+  with:
+    name: e2e-html-report
+    path: |
+      .e2e/report.html
+      .e2e/results
+    retention-days: 7
+```
+
+Artifact'i indir, zip'ten çıkar ve `report.html` dosyasını aç.
+
+<Warning>
+Videolar hiçbir şeyi maskelemez, bu yüzden yazılan bir parola açıkça görünür.
+Artifact'i ya da gömülü bir sayfayı paylaşmadan önce videoları kontrol et. Bkz.
+[Yine de neler sızabilir](/security#what-can-still-leak).
+</Warning>
+
+Bunun yerine tek bir dosya paylaşmak için `htmlReporter({ media: 'embed' })`
+ayarla. Sayfa o zaman ekran görüntülerini ve videoları kendi içinde taşır, bu
+yüzden her kayıtla büyür. Barındırılan bir tarayıcı ya da cihaz hizmetinin
+sakladığı video bağlantı olarak kalır. `media: 'none'` bunları dışarıda bırakır
+ve küçük, yalnızca metin içeren bir sayfa verir.
+[`htmlReporter()`](/reference/reporters#htmlreporter) bölümü tüm seçenekleri
+listeler.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Bir çalıştırmada hata ayıklama" icon="bug" href="/debugging">
+    İz sayfaları, headed yeniden çalıştırmalar ve testte adım adım ilerleme.
+  </Card>
+  <Card title="GitHub Actions" icon="/images/integrations/github-actions.svg" href="/ci/github-actions">
+    Testleri çalıştıran ve sonuçları yükleyen eksiksiz workflow.
+  </Card>
+</CardGroup>

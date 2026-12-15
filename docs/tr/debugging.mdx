@@ -1,0 +1,255 @@
+---
+title: Bir çalıştırmada hata ayıklama
+description: "Başarısız bir uçtan uca testin hatasını iz sayfası, hata anındaki ekran görüntüsü ve uygulama logu, headed yeniden çalıştırma, testte adım adım ilerleme ve ajanın model çağrılarıyla ayıkla."
+"og:image": "https://e2e.com/docs/images/og/debugging.png?v=38a51086e1"
+"twitter:image": "https://e2e.com/docs/images/og/debugging.png?v=38a51086e1"
+keywords: [trace, failure, report, artifacts]
+---
+
+Başarısız bir test hatasını ve iz sayfasının yolunu yazdırır. Aşağıdaki adımları
+sırayla izle ve hatayı açıklayan adımda dur.
+
+## Hatayı oku
+
+`list` reporter'ının `Failed Tests` bölümü hatayı, başarısız olan satırı,
+başarısız bir locator için yakındaki eşleşmeleri, uygulamanın logladıklarını ve
+iz sayfasını gösterir:
+
+```text
+ FAIL  |web| tests/todos.e2e.ts > shows the remaining count
+LOCATOR_NOT_FOUND: locator did not become visible: getByRole("heading", name: "Todos")
+ ❯ tests/todos.e2e.ts:31:3
+ ❯ at http://127.0.0.1:4271/nope
+ ❯ app 2 errors, 2 warnings logged
+   × console error: Error occurred prerendering page "/todos"
+   × network error: GET /api/todos 500 Internal Server Error
+ ❯ trace .e2e/results/todos-shows-the-remaining-count-796fac5f12ab34cd/trace.md
+```
+
+Hata kodu nedeni söyler. [Sık görülen hatalar](/reference/errors#common-errors)
+bölümünde her biri için olağan neden ve çözüm vardır.
+[Çıkış kodu](/reference/errors#exit-codes) hatanın türünü ve yeniden denemenin
+işe yarayıp yaramayacağını gösterir.
+
+Tüm çalıştırmanın özeti için `.e2e/summary.md` dosyasını yazan
+[`markdown`](/reference/reporters#markdown) reporter'ını ekle. Bir script aynı
+bilgileri [`report.json`](/reference/reporters#report-json) dosyasından okur.
+
+<a id="traces" />
+
+## İz sayfasını aç
+
+Varsayılan olarak başarısız olan, zaman aşımına uğrayan, yarıda kesilen ya da
+kararsız (flaky) çıkan her test, `.e2e/results/` altındaki kendi dizininde bir iz
+sayfası, `trace.md`, alır. Bağlantılarının çalışması için sayfayı bir
+editörün markdown önizlemesinde aç. Sayfa her adımı ne yaptığıyla listeler, sonra
+uygulama logunu, ajanın son turlarını ve hata anındaki ekranı gösterir.
+
+<Accordion title="Örnek iz sayfası">
+
+````markdown
+# ✗ todos › shows the remaining count
+
+`tests/todos.e2e.ts` · failed · 2.2s
+
+**ASSERTION_FAILED**
+
+```text
+expect.toHaveText failed
+locator: getByRole("status", name: "Remaining")
+expected: text "1 remaining"
+observed: text "0 remaining" (match count 1)
+```
+
+Ran on: browser `chromium 141.0.7390.37` · user agent `Mozilla/5.0 (Macintosh; …) HeadlessChrome/141.0.7390.37 Safari/537.36`
+
+Look at: `tests/todos.e2e.ts:15`
+
+## Steps
+
+1. ✓ `screen.navigate` `/todos` (37ms in beforeEach) - `tests/todos.e2e.ts:4`
+2. ✓ `agent.act` "Add a todo named Milk." (429ms, 2 model calls) — `tests/todos.e2e.ts:12`
+   - cache: no replay: nothing recorded for this step yet; recording saved (`.e2e/cache/1227d5a6….json`)
+   - type "Milk" into textbox "New todo" (17ms)
+   - press "Enter" on the focused field (5ms)
+   - ✗ network error: `POST /api/todos 500 Internal Server Error`
+   - screen: 6 changes since step 1 at `/todos`, 38 nodes
+     - `added listitem "Milk Delete Milk" testid="todo"`
+     - `added checkbox "Milk"`
+     - `changed status "Remaining" text="1 remaining" (was: status "Remaining" text="0 remaining")`
+     - 3 more
+3. ✓ `locator.check` `getByLabel("Milk")` (13ms) — `tests/todos.e2e.ts:14`
+   - check checkbox "Milk" (13ms)
+   - screen: 3 changes since step 2 at `/todos`, 38 nodes
+     - `added checkbox "Milk" [checked]`
+     - `changed status "Remaining" text="0 remaining" (was: status "Remaining" text="1 remaining")`
+     - `removed checkbox "Milk"`
+4. ✗ `expect.toHaveText` `getByRole("status", name: "Remaining")` (1.6s) — **ASSERTION_FAILED** — `tests/todos.e2e.ts:15`
+   - expect gave up after 16 reads in 1.6s: text "0 remaining" (1 match) x16
+
+## App log
+
+What the app logged, oldest first, with the step it happened in.
+
+- step 2 · ✗ network error: `POST /api/todos 500 Internal Server Error`
+
+## Screen at failure
+`http://127.0.0.1:4271/todos` · viewport 1280x720 · 38 nodes
+
+![screenshot at failure](attempt-1/screenshots/001-failure.png)
+
+```text
+#n29 textbox "New todo"
+#n30 button "Add"
+ #n35 listitem "Milk Delete Milk" testid="todo"
+  #n36 checkbox "Milk" [checked]
+#n40 status "Remaining" text="0 remaining"
+```
+````
+
+</Accordion>
+
+`--trace`, geçen testler dahil bir çalıştırmanın her testi için sayfa tutar.
+Modlar için [`trace`](/reference/config#trace), her bölümün içeriği için
+[Bir iz sayfasında neler var](/reference/config#what-a-trace-page-holds)
+bölümüne bak.
+
+## Ekrana ve uygulama loguna bak
+
+**Screen at failure** bölümünde ekran görüntüsü ve testin gördüğü semantik ağaç
+bulunur. Bunları başarısız olan locator ya da beklentiyle karşılaştır.
+
+**App log** bölümünde uygulamanın konsol çıktısı, yakalanmayan istisnalar ve
+başarısız istekler, her biri ait olduğu adımla birlikte yer alır. Bir doğrulama
+boyunca hep aynı yanlış değeri okuduysa bu bölüme bak: başarısız bir istek çoğu
+zaman bunu açıklar. Okumaları değişen bir doğrulama ise uygulamayla yarışmıştır.
+
+<a id="artifacts" /><a id="console-output" />
+
+Ekran görüntüsü, varsa video ve indirmeler testin dizininde birer dosyadır.
+[Bir çalıştırma neleri yakalar](/reference/config#what-a-run-captures)
+bölümü hepsini listeler. Testteki bir `console.log`, çalışırken
+[testin adını taşıyan bir başlığın](/reference/reporters#console-output)
+altında yazdırılır.
+
+## Olanı izle
+
+Testi görünür bir tarayıcıyla yeniden çalıştır. Çalıştırmayı kaydetmek için
+`--video` ekle.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/todos.e2e.ts --headed
+```
+
+```bash pnpm
+pnpm exec e2e run tests/todos.e2e.ts --headed
+```
+
+```bash bun
+bunx e2e run tests/todos.e2e.ts --headed
+```
+</CodeGroup>
+
+Her kayıt, ait olduğu denemenin dizinine yazılır ve hata özeti yolunu yazdırır.
+CI'da config dosyasında `video: 'on-first-retry'` ayarla. İlk seferde geçen test
+hiçbir şey kaydetmez, kararsız bir test ise yeniden denemesinin kaydını bırakır.
+
+[Kayıt](/reference/config#recording) bölümünde tüm modlar, hangi ayarın
+geçerli olduğu ve kayıt yapamayan bir motorda ne olduğu anlatılır.
+
+## Testte adım adım ilerle
+
+`--step` ilk adımı çalıştırır, sonraki her adımı sen bir tuşa basana kadar
+bekletir. Adımlar arasında tarayıcıyı izlemek için `--headed` ekle.
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/checkout.e2e.ts --step --headed
+```
+
+```bash pnpm
+pnpm exec e2e run tests/checkout.e2e.ts --step --headed
+```
+
+```bash bun
+bunx e2e run tests/checkout.e2e.ts --step --headed
+```
+</CodeGroup>
+
+İstemde Enter bekleyen adımı çalıştırır, `s` ekranı gösterir, `l` uygulama
+logunu gösterir ve `q` çalıştırmayı durdurur. Duraklatılan süre adım, test ya da
+çalıştırma zaman aşımlarına sayılmaz. [Adım modu](/reference/cli#step-mode)
+bölümü her tuşu ve duraklamadan nelerin çalıştığını listeler.
+
+<a id="step-through-a-test-without-a-terminal" />
+
+Terminal yoksa, örneğin bir kodlama ajanının shell'inde, `--step` testi arka
+planda çalıştırır ve ilk bekletilen adımda ekranıyla birlikte geri döner. Sonraki
+her adım için `e2e run --step next`, kalanı çalıştırmak için `--step rest`,
+çalıştırmayı bitirmek için `--step stop` ver. Bkz.
+[Adım komutları](/reference/cli#step-commands).
+
+## Testi duraklat
+
+[`screen.pause()`](/reference/screen#screen-pause) ile testi uygulama açıkken
+bir satırda, sen devam ettirene kadar duraklatabilirsin. Satır her
+çalıştığında, örneğin bir döngünün her turunda, test duraklar.
+
+```ts title="tests/checkout.e2e.ts"
+import { test } from '@e2e-dev/web';
+
+test('pays with a card', async ({ screen }) => {
+  await screen.navigate('/checkout');
+  await screen.pause();
+});
+```
+
+Test duraklatılmışken tarayıcıya bakmak için `--headed` ile çalıştır. Devam
+etmek için Enter'a bas. Ekran ve uygulama logu için bir `--step` isteminde
+olduğu gibi `s` ve `l` tuşlarını kullan. Terminal yoksa aynı dizinde başka bir
+shell'den `e2e run --step next` ile devam et. CI'da `screen.pause()` testi hemen
+başarısız yapar, bu yüzden commit'lemeden önce kaldır.
+
+<a id="agent-steps" />
+
+## Modele ne gönderildiğini kontrol et
+
+Bir `agent.act` ya da `agent.assert` adımını canlı yeniden çalıştır ve ajanın
+ne yaptığını kaydet:
+
+<CodeGroup>
+```bash npm
+npx e2e run tests/todos.e2e.ts --no-cache --debug --ai-trace
+```
+
+```bash pnpm
+pnpm exec e2e run tests/todos.e2e.ts --no-cache --debug --ai-trace
+```
+
+```bash bun
+bunx e2e run tests/todos.e2e.ts --no-cache --debug --ai-trace
+```
+</CodeGroup>
+
+`--debug`, her ajan adımı için bir satır içeren bir tablo yazdırır: süre, model
+çağrıları, token'lar, prompt önbelleği payı ve sağlayıcı bildiriyorsa maliyet.
+Bkz. [Debug çıktısı](/reference/cli#debug-output).
+
+`--ai-trace`, her model çağrısıyla `.e2e/ai-trace.json` dosyasını yazar.
+Prompt'ları ve araç çağrılarını görmek için dosyayı, [Çıktı](/reference/cli#output)
+bölümünde gösterildiği gibi unbox-ai ile oku. Yeniden oynatılan bir adım model
+çağrısı yapmaz ve AI izi bırakmaz, bu yüzden `--no-cache` tüm akışı izler ve
+eski bir [kayıt](/cache) ihtimalini eler. Modelin neyi gördüğünü ve neler
+yapabileceğini [Ajan adımları](/agent-steps) sayfası anlatır.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="CLI başvurusu" icon="terminal" href="/reference/cli#e2e-run">
+    `e2e run` komutunun tüm parametreleri.
+  </Card>
+  <Card title="Hatalar" icon="triangle-exclamation" href="/reference/errors">
+    Her hata kodu, yaygın nedenleri ve çözümleriyle.
+  </Card>
+</CardGroup>

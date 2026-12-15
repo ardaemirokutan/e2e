@@ -1,0 +1,280 @@
+---
+title: Test filtreleri
+description: "Bir pull request'in etkileyebileceği testleri --changed-since ile çalıştıran test filtreleriyle CI'ı hızlandır ve değişikliğin en çok etkileyeceği testleri önce başlat."
+"og:image": "https://e2e.com/docs/images/og/filters.png?v=2de53e0ea4"
+"twitter:image": "https://e2e.com/docs/images/og/filters.png?v=2de53e0ea4"
+---
+
+import { Video } from '../snippets/video.jsx';
+
+`--changed-since <ref>` ile bir test filtresi, o ref'ten beri yapılan
+değişikliğin etkileyemeyeceği testleri dışarıda bırakır ve başarısız olma
+ihtimali en yüksek testlerin dosyalarını önce başlatır. Karar filtresi, her test
+için bir [karar modeline](/decision-models) (örneğin Jev) sorar. Parametre
+verilmezse, örneğin `main` dalında ve yerelde, her test çalışır.
+
+<Video>
+  <video src="/images/filters.mp4" aria-label="Yan yana iki çalıştırma. --changed-since ile karar filtresi 27 testten 25'ini dışarıda bırakıyor ve çalıştırma 12 saniyede geçiyor. Tam çalıştırma 30 saniye sonra hâlâ sürüyor." muted loop playsInline controls />
+
+  `--changed-since origin/main` ile karar filtresi 27 testten 25'ini dışarıda bırakıyor.
+</Video>
+
+## Karar filtresini ekle
+
+<CodeGroup>
+```bash npm
+npm install -D @e2e-dev/decision ai
+```
+
+```bash pnpm
+pnpm add -D @e2e-dev/decision ai
+```
+
+```bash bun
+bun add -d @e2e-dev/decision ai
+```
+</CodeGroup>
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  filters: [decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })],
+} satisfies E2EConfig;
+```
+
+CI'da pull request'lerde `--changed-since` ver ve e2e adımına AI Gateway
+anahtarını ilet:
+
+```yaml title=".github/workflows/e2e.yml"
+steps:
+  - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+    with:
+      fetch-depth: 0
+  # ...
+  - run: npx e2e run ${{ github.event_name == 'pull_request' && format('--changed-since origin/{0}', github.base_ref) || '' }}
+    env:
+      AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+```
+
+`--changed-since` parametresini yalnızca `pull_request` olaylarında ver. Böylece
+push'lar, birleştirme kuyrukları ve zamanlanmış çalıştırmalar test paketinin
+tamamını çalıştırmaya devam eder. `pull_request_target` olayında asla kullanma:
+orada güvenilmeyen fork diff'leri gizli bilgilerinle birlikte çalışır.
+`fetch-depth: 0`, git'e merge base'i hesaplamak için gereken temel dal
+geçmişini verir. Bu olmadan çalıştırma başarısız olur.
+
+Karar filtresi dal commit'lerini merge base ile karşılaştırır, diff'i ve test ile
+setup dosyalarını okur (statik gizli bilgiler maskelenir, ancak gizli bilgi
+sağlayıcısının döndürdüğü değerler maskelenmez) ve etkilenme olasılığı yüzde
+20'nin altında olan testleri atlar. Modelin değerlendiremediği her şey (çok
+büyük bir diff, aşırı büyük bir test dosyası ya da fork PR'ında eksik API
+anahtarı gibi başarısız bir çağrı) yine çalışır. Çıktıda bir uyarı görünür ve
+doğrudan düzenlenen testler öncelikli olarak ilk sıraya alınır. `ai` 7.0.134
+ya da üstü gerekir.
+
+`boolean` sorulara cevap veren her [karar modeli](/decision-models) çalışır
+(örneğin `TYPESAFE_AI_API_KEY` ile `@ai-sdk/typesafe-ai` üzerinden doğrudan
+`typeSafeAi.decisionModel('jev-latest')`). Gateway ayarları için, örneğin
+`{ gateway: { zeroDataRetention: true } }`, `providerOptions` ver.
+
+## Yerelde önizle
+
+<CodeGroup>
+```bash npm
+npx e2e list --changed-since origin/main
+```
+
+```bash pnpm
+pnpm exec e2e list --changed-since origin/main
+```
+
+```bash bun
+bunx e2e list --changed-since origin/main
+```
+</CodeGroup>
+
+`e2e list`, bir filtrenin atladığı her testi nedeniyle birlikte yazdırır.
+Uygulamanı başlatmaz ve çalıştırmayla aynı model çağrılarını yapar. Filtrenin
+diff'i okuyabilmesi için önce değişikliklerini commit'le.
+
+## Her zaman çalışanlar
+
+- `--changed-since` verilmediğinde (ya da merge base'ten beri hiçbir şey
+  değişmediğinde) test paketinin tamamı.
+- `--last-failed` ile yeniden çalıştırmalar ve sonraki `--watch` yeniden
+  çalıştırmaları.
+
+Karar filtresi ayrıca şunları da her zaman çalıştırır:
+
+- Test dosyası, setup dosyası ya da saklanan ekran görüntüleri değişen her test.
+- `e2e.config.*` dosyan ya da bir bağımlılık lockfile'ı (`pnpm-lock.yaml`,
+  `Podfile.lock`, `gradle.lockfile`, `Gemfile.lock`, `go.sum`, `Cargo.lock` ya
+  da `libs.versions.toml` gibi) değiştiğinde test paketinin tamamı.
+
+Bir filtre hata fırlatırsa, geçersiz sonuç döndürürse ya da 5 dakika içinde
+cevap vermezse e2e bir uyarı yazar ve o filtre hiçbir şeyi dışarıda bırakmaz
+(zincirdeki sonraki filtreler yine çalışır). Diğer CI hizmetlerinde, PR
+derlemelerinde merge base için yeterli git geçmişiyle
+`--changed-since origin/main` ver ([GitLab](/ci/gitlab#run-only-affected-tests) sayfasına bak).
+`--shard` ile her shard yalnızca kendi dilimini filtreler.
+
+## En olası testleri önce başlat
+
+Karar filtresi, tuttuğu her testi etkilenme olasılığına göre puanlar (doğrudan
+düzenlenen testler, setup'lar ve snapshot'lar için yüzde 100, diğerleri için
+modelin olasılığı) ve en riskli dosyaları önce çalıştırır. Böylece hatalar,
+özellikle `--max-failures` ile ya da CI'ın tek worker varsayılanında, erken
+görünür. Her öncelik bandı içinde, çok worker'lı çalıştırmalar ayrıca
+[süre geçmişine](/ci#cache-the-timings-history) göre sıralar.
+
+Özel filtreler, 0 ile 1 arasında `relevance` puanları döndürerek aynı sıralamayı
+sağlayabilir ([aşağıya bak](#write-your-own)).
+
+## Ne görürsün
+
+- **Terminal**: her filtre için bir satır, örneğin
+  `decision kept 7 of 77 tests, left out 70 (1 call, 17.6k tokens, $0.0007)`.
+  Karar filtresinin notu harcamasıyla biter: model çağrıları, token'lar ve
+  sağlayıcı bildiriyorsa (AI Gateway gibi) maliyet. Puanlar testleri birden çok
+  banda ayırıyorsa ardından `ranked 7 of 7 tests by relevance, likeliest first`
+  gibi bir satır gelir. Özette bir `Left out` satırı da yer alır. Filtreler
+  çalıştırılacak test bırakmazsa çalıştırma geçer ve hiçbir uygulama
+  başlatılmaz.
+- **[Pull request yorumu](/github) ve `summary.md`**:
+  `7 passed, 70 left out by filters` başlığı ve testlerin nedenleriyle birlikte
+  katlanmış bir tablosu.
+- **`junit.xml` ve `report.json`**: dışarıda bırakılan her test atlanmış bir
+  vakadır. Raporda `run.filters` ve `run.changes` yanında `skip.filter` bulunur.
+  Bkz. [Reporter'lar](/reference/reporters#test-filters).
+
+## Karar filtresini ayarla
+
+Neyi değerlendireceğini değiştirmek için karar filtresini sar. Aşağıdaki örnek,
+`infra/` değiştiğinde her testi çalıştırır, bu testlerin ulaşmadığı
+`apps/mobile/` dizinini değişiklikten çıkarır ve `smoke` testlerini her zaman
+çalıştırır:
+
+```ts title="tuned-filter.ts"
+import type { TestFilter } from 'e2e';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+
+const decision = decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') });
+
+export const tuned = {
+  name: 'decision',
+  filter(tests, context) {
+    if (context.changes.files.some((file) => file.startsWith('infra/'))) return { exclude: {}, note: 'infra/ changed' };
+    const judged = tests.filter((test) => !test.tags.includes('smoke'));
+    const files = context.changes.files.filter((file) => !file.startsWith('apps/mobile/'));
+    if (files.length === 0) return { exclude: Object.fromEntries(judged.map((test) => [test.id, 'only apps/mobile/ changed'])) };
+    return decision.filter(judged, { ...context, changes: { ...context.changes, files } });
+  },
+} satisfies TestFilter;
+```
+
+`filters` içinde `decisionFilter(...)` yerine `tuned` koy. Bir pull request'te
+her testi çalıştırmak için `all-tests` etiketi olduğunda `--changed-since`
+parametresini verme. Etiket eklenince bir çalıştırma başlasın diye olaylara
+`labeled` ekle:
+
+```yaml title=".github/workflows/e2e.yml"
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+# ...
+      - run: npx e2e run ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'all-tests') && format('--changed-since origin/{0}', github.base_ref) || '' }}
+```
+
+## Kendi filtreni yaz
+
+Bir filtre `{ name, filter }` biçimindedir: `filter`, testleri ve değişikliği
+alır, dışarıda bırakılacak testleri her biri için bir nedenle döndürür.
+Kalanları `relevance` ile 0 ile 1 arasında puanlayabilir de. Aşağıdaki örnek,
+değişen yolları test etiketlerine eşler ve değişikliğin ulaştığı alanın
+testlerini önce başlatır:
+
+```ts title="areas-filter.ts"
+import type { TestFilter } from 'e2e';
+
+/** The test tags each part of the app reaches, by path from the repository root. */
+const AREAS: Readonly<Record<string, readonly string[]>> = {
+  'src/todos/': ['todos'],
+  'src/auth/': ['auth', 'smoke'],
+  'src/checkout/': ['checkout'],
+};
+/** Every tag an area reaches; a test without one always runs. */
+const AREA_TAGS: ReadonlySet<string> = new Set(Object.values(AREAS).flat());
+
+export const areas = {
+  name: 'areas',
+  filter(tests, { changes }) {
+    const reached = new Set<string>();
+    let unmapped: string | undefined;
+    for (const file of changes.files) {
+      const area = Object.keys(AREAS).find((prefix) => file.startsWith(prefix));
+      if (area === undefined) unmapped = file;
+      else for (const tag of AREAS[area] ?? []) reached.add(tag);
+    }
+    const exclude: Record<string, string> = {};
+    const relevance: Record<string, number> = {};
+    for (const test of tests) {
+      const tags = test.tags.filter((tag) => AREA_TAGS.has(tag));
+      if (tags.some((tag) => reached.has(tag))) relevance[test.id] = 1;
+      else if (tags.length > 0 && unmapped === undefined) exclude[test.id] = 'the change reaches none of its areas';
+    }
+    if (unmapped === undefined) return { exclude, relevance };
+    return { exclude, relevance, note: `${unmapped} is in no area, so areas leaves nothing out` };
+  },
+} satisfies TestFilter;
+```
+
+Modelin yalnızca `areas` filtresinin tuttuğu testleri değerlendirmesi için bunu
+karar filtresinden önce koy:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+import { decisionFilter } from '@e2e-dev/decision';
+import { areas } from './areas-filter.ts';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  filters: [areas, decisionFilter({ model: gateway.decisionModel('typesafe-ai/jev') })],
+} satisfies E2EConfig;
+```
+
+- `exclude` içinde listelemediğin her test çalışır (tutulan bir testle aynı
+  serial grubu paylaşan dışlanmış testler de dahil).
+- `relevance`, test ID'lerini 0 ile 1 arası puanlara eşler (birden çok filtre
+  varsa en yüksek puan geçerli olur). Hata fırlatan bir filtre bile hatasına bir
+  `relevance` eşlemesi ekleyebilir, böylece doğrudan değişen testler yine önce
+  çalışır.
+- Filtreler sırayla zincirlenir, bu yüzden her biri yalnızca önceki filtrenin
+  tuttuğu testleri görür.
+- Her asenkron işe `signal` ver ve prompt'ları bir modele göndermeden önce
+  `redact` üzerinden geçir. `redact`, statik gizli bilgileri ve kimlik bilgisi
+  parolalarını (parolanın 8 ve daha uzun karakterli herhangi bir parçası dahil)
+  maskeler, ancak gizli bilgi sağlayıcısının döndürdüğü değerler maskelenmeden
+  geçer.
+- Filtreleme işini modül kapsamında değil `filter()` içinde yap, çünkü worker
+  süreçleri de config dosyanı içe aktarır.
+
+Tipler için [`TestFilter`](/reference/config#testfilter) bölümüne bak.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Sürekli entegrasyon" icon="rotate" href="/ci">
+    Pull request'leri kapıdan geçir, shard'la ve başarısızlıkları yeniden çalıştır.
+  </Card>
+  <Card title="Reporter'lar" icon="file-lines" href="/reference/reporters">
+    Kendi reporter'ından `run.changes`, `run.filters` ve `skip.filter` değerlerini oku.
+  </Card>
+</CardGroup>
