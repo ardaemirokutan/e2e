@@ -1,0 +1,342 @@
+---
+title: Kimlik doğrulama
+description: "Bir setup testinde bir kez giriş yap, kaydedilen oturumu testler arasında yeniden kullan, parolaları ve diğer gizli bilgileri yapay zekâ modeline göstermeden aktar."
+"og:image": "https://e2e.com/docs/images/og/authentication.png?v=6e061842b8"
+"twitter:image": "https://e2e.com/docs/images/og/authentication.png?v=6e061842b8"
+keywords: [login, sign in, password, secrets, session]
+---
+
+import { Video } from '../snippets/video.jsx';
+
+Bir setup testi bir kez giriş yapar ve adlandırılmış bir oturum kaydeder.
+Diğer testler bu oturumu geri yükler ve zaten giriş yapmış olarak başlar.
+Parolalar ve diğer gizli bilgiler opak handle'lardır: e2e gerçek değeri senin
+yerine yazar, başka her yerde `<secret:name>` gösterir
+([birkaç sınırla](/reference/security#where-redaction-stops)).
+
+<Video>
+  <video src="/images/authentication.mp4" aria-label="Config, admin kimlik bilgilerini tanımlıyor, bir setup testi giriş yapıp admin oturumunu kaydediyor ve headed bir çalıştırma müşteriler sayfasını zaten giriş yapmış hâlde açıyor. 15 test 12 saniyede geçiyor." muted loop playsInline controls />
+
+  Tek bir setup testi giriş yapar. `session: 'admin'` adını veren her test giriş yapmış olarak başlar.
+</Video>
+
+<a id="sign-in-once-in-a-setup-test" />
+
+## Giriş yapılmış oturumları yeniden kullan
+
+Oturumu bir `test.setup` gövdesinde kaydet, `session` seçeneğiyle geri yükle.
+Çalıştırıcı, bir testin ihtiyaç duyduğu setup'ı, sen yalnızca o testi seçsen
+bile çalıştırır:
+
+<Tabs>
+  <Tab title="tests/auth.setup.e2e.ts">
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect, credentials } from 'e2e';
+
+test.setup('authenticate as admin', { sessions: ['admin'] }, async ({ screen, session, context }) => {
+  const admin = credentials.user('admin');
+
+  await screen.navigate('/login');
+  await screen.getByLabel('Username').fill(admin.username);
+  await screen.getByLabel('Password').fill(admin.password);
+  await screen.getByRole('button', 'Sign in').tap();
+
+  await expect(screen).toHaveURL('/dashboard');
+  await expect(screen.getByRole('status', 'Greeting')).toContainText('admin');
+
+  await session.save('admin');
+});
+```
+
+  </Tab>
+  <Tab title="tests/dashboard.e2e.ts">
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('the dashboard opens directly', { session: 'admin' }, async ({ screen, context }) => {
+  await screen.navigate('/dashboard');
+
+  await expect(screen).toHaveURL('/dashboard');
+  await expect(screen.getByRole('status', 'Greeting')).toHaveText(
+    'Welcome back, admin!',
+  );
+});
+```
+
+  </Tab>
+</Tabs>
+
+<Note>
+`session.save()` girişin başarılı olduğunu kontrol etmez. Kaydetmeden önce URL'yi
+ya da giriş yapıldığını gösteren bir öğeyi doğrula.
+</Note>
+
+## Oturum kuralları
+
+| Kural | Çiğnenirse ne olur |
+| --- | --- |
+| Setup testlerini en üst düzeyde tanımla, `describe` içinde asla | Toplama hatası |
+| Bir oturum adını yalnızca tek bir setup bildirebilir | Toplama hatası |
+| Setup gövdesi bildirdiği her adı kaydetmeli | Oturum sözleşmesi hatası |
+| Bildirilmemiş oturum adlarını kaydetme | Oturum sözleşmesi hatası |
+| Hedef motor durumu kaydetmeyi ve geri yüklemeyi desteklemeli | Setup kaydetmeye çalışınca `UNSUPPORTED_CAPABILITY` ile başarısız olur (her denemede yeni açılan bulut tarayıcıları oturum kaydedemez) |
+
+Bir setup başarısız olursa onun oturumuna bağlı testler atlanır, bağımsız
+testler çalışmaya devam eder.
+
+Tarayıcılarda bir oturum cookie'leri, localStorage'ı ve IndexedDB'yi yakalar
+(sunucu ya da veritabanı durumunu değil). Oturumu geri yüklemek bir sayfa
+açmaz, bu yüzden her testin başında yine `screen.navigate()` çağır. Oturumlar
+tek bir çalıştırma boyunca yaşar, diskte yalnızca bellekte tutulan bir anahtarla
+şifrelenir ve temizlik sırasında silinir. Bkz. [Oturumlar](/reference/security#sessions).
+
+## Kimlik bilgileri
+
+Test hesaplarını config dosyanda tanımla ve parolaları ortamdan oku:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  credentials: {
+    admin: {
+      username: 'admin@example.test',
+      password: process.env.ADMIN_PASSWORD ?? '',
+    },
+  },
+} satisfies E2EConfig;
+```
+
+e2e, config'i yüklerken parolaları doğrular: `ADMIN_PASSWORD` yoksa ya da 6
+karakterden kısaysa, bir [env geçersiz kılması](#override-a-value-per-run)
+vermediğin sürece her komut config hatasıyla başarısız olur.
+
+<Accordion title="Değeri ortam değişkenlerinin dışında tut">
+
+Çalıştırıcının başlattığı her süreç `process.env` içindeki bir string'i
+okuyabilir. `password` bir fonksiyon da kabul eder, `username` kabul etmez.
+Çalıştırıcı fonksiyonu yalnızca yetkili bir doldurma için, çalıştırıcı
+sürecinde çağırır. Böylece değer bir vault'tan gelebilir ya da her seferinde
+yeni üretilen tek kullanımlık bir kod olabilir:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { vault } from './support/vault.ts';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  credentials: {
+    admin: {
+      username: 'admin@example.test',
+      password: () => vault.read('e2e/admin-password'),
+    },
+  },
+} satisfies E2EConfig;
+```
+
+Değer, ilk doldurmadan itibaren maskelenir. Uygulama değeri bir test onu
+yazmadan önce gösterebiliyorsa string kullan. Aynısı `secrets` girdileri için
+de geçerlidir.
+
+</Accordion>
+
+## Parola bir handle'dır
+
+`credentials.user(name)` kullanıcı adını düz bir string olarak, parolayı ise
+`<name>.password` adlı bir `Secret` olarak döndürür. `Secret` nesnesinin
+`.value` alanı yoktur. Onu bir `fill` çağrısına ya da bir ajan adımının
+`params` alanına ver:
+
+```ts
+await agent.act('Sign in', {
+  params: { username: admin.username, password: admin.password },
+});
+```
+
+Model yalnızca gizli bilginin adını ve amacını görür. Model bir parola
+doldurduğunda çalıştırıcı bir parola alanı arar ve değeri kendisi yazar. Bkz.
+[gizli bilgi doldurma kuralları](/reference/security#secret-fills). Ajan güvenli
+bir alanı okuyamaz, bu yüzden bunun yerine girişin başarılı olduğunu doğrula.
+
+Ekran görüntüleri parola alanını maskeler. Uygulamanın başka bir yerde
+gösterdiği değer modele ulaşır. Bkz.
+[gizli bilgi doldurduktan sonra alınan ekran görüntüleri](/reference/security#screenshots-after-a-secret-fill).
+
+<Warning>
+Maskeleme string eşleştirmesiyle çalışır. Dönüştürülmüş bir değer, örneğin
+bir anahtarın son dört karakteri, yine de görünebilir. Gizli bilgi girişini
+setup testlerinde tut ve gönderme işleminin sonucunu doğrula. Bkz.
+[maskelemenin durduğu yerler](/reference/security#where-redaction-stops).
+</Warning>
+
+## Parola olmayan gizli bilgiler
+
+API anahtarları, webhook token'ları ve bir testin yazdığı diğer değerler için `secrets` kullan:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://127.0.0.1:3000' } }],
+  secrets: {
+    'stripe-key': process.env.STRIPE_TEST_KEY ?? '',
+    'webhook-token': process.env.WEBHOOK_TOKEN ?? '',
+  },
+} satisfies E2EConfig;
+```
+
+`secrets.get()` bir handle döndürür. Onu parola gibi kullan:
+
+```ts
+import { secrets } from 'e2e';
+
+await screen.getByLabel('Secret key').fill(secrets.get('stripe-key'));
+await agent.act('Connect Stripe with the given key', {
+  params: { apiKey: secrets.get('stripe-key') },
+});
+```
+
+`secrets` girdileri düzenlenebilir her alanı doldurabilir. Yapılandırılmamış
+bir gizli bilgiyi istemek adımı başarısız kılar. Düz alanlar parola alanları
+gibi maskelenmediği için ekran görüntüleri (modele giden görüntüler dahil)
+değer alanda göründüğü sürece onu gösterir. `credentials.admin` ve
+`secrets.admin` ayrı ad alanlarında yaşar.
+
+`secrets.get()` değerini uygulamanın
+[`basicAuth`](/web#protected-previews) ayarına da verebilirsin. Bkz.
+[`app.basicAuth` içindeki gizli bilgiler](/reference/security#secrets-in-app-basicauth).
+
+## Bir değeri tek çalıştırma için geçersiz kıl
+
+Yapılandırılmış herhangi bir kimlik bilgisini ya da gizli bilgiyi tek bir
+çalıştırma için bir ortam değişkeniyle geçersiz kılabilirsin:
+
+| Girdi | Değişken |
+| --- | --- |
+| `credentials.admin.username` | `E2E_USER_ADMIN_USERNAME` |
+| `credentials.admin.password` | `E2E_USER_ADMIN_PASSWORD` |
+| `secrets['stripe-key']` | `E2E_SECRET_STRIPE_KEY` |
+
+Girdi adları büyük harfe çevrilir, harf ve rakam olmayan karakterler `_` olur
+(aynı ortam değişkenine denk gelen iki ad config doğrulamasında başarısız olur).
+
+<CodeGroup>
+```bash npm
+E2E_USER_ADMIN_PASSWORD=... E2E_SECRET_STRIPE_KEY=sk_test_... npx e2e run
+```
+
+```bash pnpm
+E2E_USER_ADMIN_PASSWORD=... E2E_SECRET_STRIPE_KEY=sk_test_... pnpm exec e2e run
+```
+
+```bash bun
+E2E_USER_ADMIN_PASSWORD=... E2E_SECRET_STRIPE_KEY=sk_test_... bunx e2e run
+```
+</CodeGroup>
+
+## Giriş yapmış birden çok kullanıcı
+
+Her kullanıcı için bir oturum kaydet. Sonra aynı testleri her oturum ve
+[ajanla](/agents) çalıştır:
+
+<Tabs>
+  <Tab title="tests/personas.setup.e2e.ts">
+
+```ts
+import { test } from '@e2e-dev/web';
+import { expect, credentials } from 'e2e';
+
+const PERSONAS = ['buyer', 'admin'] as const;
+
+test.setup('sign in each persona', { sessions: [...PERSONAS] }, async ({ screen, session, context }) => {
+  for (const name of PERSONAS) {
+    const user = credentials.user(name);
+    await screen.navigate('/login');
+    await screen.getByLabel('Username').fill(user.username);
+    await screen.getByLabel('Password').fill(user.password);
+    await screen.getByRole('button', 'Sign in').tap();
+    await expect(screen).toHaveURL('/dashboard');
+    await session.save(name);
+    await screen.navigate('/logout');
+  }
+});
+```
+
+  </Tab>
+  <Tab title="tests/checkout.e2e.ts">
+
+```ts
+import { describe, test } from '@e2e-dev/web';
+
+for (const persona of ['buyer', 'admin'] as const) {
+  describe(`checkout as ${persona}`, { agent: persona, session: persona, tags: [persona] }, () => {
+    test('pays for one item', async ({ agent, screen }) => {
+      await screen.navigate('/cart');
+      await agent.act('pay for the item in the cart');
+      await agent.assert('the order confirmation is shown');
+    });
+  });
+}
+```
+
+  </Tab>
+</Tabs>
+
+Her ad bir `agents` girdisine, bir `credentials` girdisine ve kaydedilmiş bir
+oturuma karşılık gelir. Personalar ayrı oturum gerektirmiyorsa bunun yerine
+[bir akışı birden çok ajanla çalıştır](/agents#one-flow-several-personas).
+
+## Tek testte iki kullanıcı
+
+`e2e` 0.27.0 ve `@e2e-dev/web` 0.18.0 sürümünden itibaren kullanılabilir.
+
+`context.create()` bir teste ikinci bir kullanıcı ekler: aynı tarayıcıda, kendi
+cookie'leri, `screen` ve `agent` nesneleri olan ayrı bir tarayıcı bağlamı.
+Başlayacağı kayıtlı oturumun adını ver ve o oturumu testin `sessions`
+seçeneğine yaz, böylece setup testi önce çalışır.
+
+```ts title="tests/review.e2e.ts"
+import { test } from '@e2e-dev/web';
+import { expect } from 'e2e';
+
+test('a reviewer sees the comment', { session: 'author', sessions: ['reviewer'] }, async ({ screen, context }) => {
+  const reviewer = await context.create({ name: 'reviewer', session: 'reviewer' });
+  await screen.navigate('/documents/42');
+  await reviewer.screen.navigate('/documents/42');
+
+  await screen.getByLabel('Comment').fill('Ready for review');
+  await screen.getByRole('button', 'Post').tap();
+
+  await expect(reviewer.screen.getByText('Ready for review')).toBeVisible();
+});
+```
+
+- `session` verilmezse yeni bağlam, tarayıcı ve Electron hedeflerinde çıkış yapmış olarak başlar.
+- Rapor, adımlarını ve videosunu `name` altında listeler. Bağlam testle birlikte
+  kapanır.
+- Web, Electron ve mobil hedeflerde çalışır. Electron ve mobil oturum
+  kaydetmediği için `session` orada uygulanmaz: Electron'un ikinci süreci boş
+  veriyle başlar, mobil ise hedefin havuzundan boştaki başka bir cihazı, o
+  cihazda hangi uygulama verisi varsa onunla alır. Masaüstü hedefleri bunu
+  desteklemez.
+
+Ad kuralları ve hatalar için bkz. [`context.create`](/reference/context#create).
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="test başvurusu" icon="flask" href="/reference/test">
+    `test.setup`, `sessions` ve `session` seçeneği.
+  </Card>
+  <Card title="Config başvurusu" icon="sliders" href="/reference/config#credentials">
+    `credentials` ve `secrets` blokları.
+  </Card>
+</CardGroup>

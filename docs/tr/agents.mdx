@@ -1,0 +1,190 @@
+---
+title: Ajanlar ve personalar
+description: "Tek bir test paketinde her biri kendi modeli, talimatları ve araçlarıyla birkaç adlandırılmış yapay zekâ ajanı yapılandır, testleri bu ajanlara sabitle ve bir akışı farklı personalarla çalıştır."
+"og:image": "https://e2e.com/docs/images/og/agents.png?v=94dc88725f"
+"twitter:image": "https://e2e.com/docs/images/og/agents.png?v=94dc88725f"
+---
+
+import { Video } from '../snippets/video.jsx';
+
+Ajan, `agents` içinde kendi modeli, talimatları ve araçları olan adlandırılmış
+bir girdidir. Başka bir ajan seçmediğin sürece testler `default` ajanını
+kullanır. Modelleri karşılaştırmak ya da bir akışı birkaç persona ile
+çalıştırmak için daha fazla ajan tanımla.
+
+## Adlandırılmış ajanlar tanımla
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'Plans are called tiers. Billing lives under Settings. "Approve" on an order refunds it.';
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    thorough: {
+      model: gateway('anthropic/claude-opus-5'),
+      system: 'Verify every claim on screen before concluding a step.',
+      context: vocabulary,
+    },
+    buyer: { model: gateway('openai/gpt-6-luna-fast'), system: 'You are a first-time buyer.', context: vocabulary },
+    admin: { model: gateway('openai/gpt-6-luna-fast'), system: 'You manage orders and approve refunds.', context: vocabulary },
+  },
+} satisfies E2EConfig;
+```
+
+Bir girdi `model`, isteğe bağlı bir [`judge`](/models#a-judge-of-its-own),
+`system`, `context`, [araçlar](/tools), bütçeler ve `providerOptions` içerir.
+`maxSteps` bir adımın eylemlerini, `maxModelCalls` ise model çağrılarını
+sınırlar: varsayılan 25, en çok 100. Bkz. [config başvurusu](/reference/config#agents).
+
+Girdiler `default` girdisinden miras almaz. Her birine ihtiyaç duyduğu modeli
+ve context'i ver, örneğin yukarıdaki gibi ortak bir sabitten.
+
+[Özel bir executor](/executors) `executor` altına yazılır. Model, judge,
+context ve bütçeler yine geçerlidir. Executor kendi prompt'unu ve araçlarını
+getirdiği için `system` ve `tools` reddedilir.
+
+## Talimatlar ve kelime dağarcığı
+
+| | `system` | `context` |
+|---|---|---|
+| Cevapladığı soru | Eylemi yapan ajan nasıl çalışmalı? | Bu uygulama şeylere ne ad veriyor? |
+| Kim okur | Yalnızca act döngüsü | Her model çağrısı: act turları ile `assert`, `waitFor` ve `extract` arkasındaki hakem modeller |
+| Buraya ne yazılır | Persona, dikkat düzeyi, bitirmeden önce neyin doğrulanacağı, beklenmedik dialog'lara nasıl davranılacağı | Ekran ve menü adları, bir özelliğin nerede olduğu, formu hangi düğmenin gönderdiği, alan terimleri |
+| Nerede ayarlanır | `agents.<name>.system` | `agents.<name>.context`, `maxContextBytes` yükseltmedikçe en çok 16 KiB |
+
+Hakem model `system` alanını hiç görmez, bu yüzden "form kapanınca adım
+tamamdır" gibi bir talimat karar için çıtayı düşüremez. Pratik kural: bu
+uygulamayı test eden herkes için doğru olan `context` alanına, bu testçi için
+her uygulamada doğru olan `system` alanına yazılır.
+
+Bir test ya da grup, `agentContext` ile kendi kelime dağarcığını `context`
+alanına ekler. Yalnızca o testin bildiği bilgiler için kullan, örneğin
+hazırlanmış veri ya da bir etiketi değiştiren feature flag:
+
+```ts title="tests/billing.e2e.ts"
+import { describe, test } from 'e2e';
+
+describe('billing', { agentContext: 'The seeded workspace is called "Acme Trial".' }, () => {
+  test('upgrades the tier', async ({ agent }) => { /* ... */ });
+});
+```
+
+Talimatları `agentContext` dışında tut: hakem modellere de ulaşır.
+
+`e2e run` altında her prompt, testin başlık yolunu da taşır, örneğin
+`Test: billing > upgrades the tier`. Hakem modeller bunu da okur, bu yüzden bir
+testi beklediğin karara göre değil, kapsadığı şeye göre adlandır.
+
+## Çalıştırma başına ajan seç
+
+`--agent`, bir ajana sabitlenmemiş testler için hangi ajanın çalışacağını seçer.
+Virgülle ayrılmış bir liste verirsen her test her ajanla bir kez çalışır:
+
+<CodeGroup>
+```bash npm
+npx e2e run --agent thorough tests/checkout.e2e.ts
+npx e2e run --agent buyer,admin
+```
+
+```bash pnpm
+pnpm exec e2e run --agent thorough tests/checkout.e2e.ts
+pnpm exec e2e run --agent buyer,admin
+```
+
+```bash bun
+bunx e2e run --agent thorough tests/checkout.e2e.ts
+bunx e2e run --agent buyer,admin
+```
+</CodeGroup>
+
+## Test paketinde ajan sabitle
+
+Bir test, bir describe bloğu ya da tek bir çağrı ajan seçebilir. En yakın
+ayar kazanır: önce çağrı, sonra test, sonra çevreleyen gruplar, sonra çalıştırma.
+
+```ts title="tests/checkout.e2e.ts"
+import { describe, test } from 'e2e';
+
+describe('checkout as a first-time buyer', { agent: 'buyer' }, () => {
+  test('pays for one item', async ({ agent }) => { /* ... */ });
+
+  describe('refunds', { agent: 'admin' }, () => {
+    test('refunds the order', async ({ agent }) => { /* ... */ });
+  });
+
+  test('reorders, and the admin approves', async ({ agent, screen }) => {
+    await screen.navigate('/orders');
+    await agent.act('reorder the most recent order');
+    // The admin's act call sees what the earlier steps of this test did.
+    await agent.act('approve the pending reorder', { agent: 'admin' });
+    await agent.assert('the reorder shows as approved');
+  });
+});
+```
+
+`--agent`, bir testte sabitlenmiş ajanı geçersiz kılmaz. Bilinmeyen bir ajan
+adı, test ya da grupta toplama hatasına, çağrıda ise adımın başarısız olmasına
+yol açar. Raporlar her adımı hangi ajanın çalıştırdığını kaydeder.
+
+## Bir akış, birkaç persona
+
+<Video>
+  <video src="/images/personas.mp4" aria-label="Her biri tek bir dili okuyan bir persona olan dört ajan aynı yerelleştirme testlerini çalıştırıyor. Arapça çalıştırma, İngilizce kalmış bir düğmede başarısız oluyor." muted loop playsInline controls />
+
+  Dil başına bir persona olmak üzere dört persona aynı yerelleştirme test paketini çalıştırır.
+</Video>
+
+Aynı testi her persona ile bir kez çalıştırmak için bir ajan dizisi ver:
+
+```ts title="tests/checkout.e2e.ts"
+import { describe, test } from 'e2e';
+
+describe('checkout', { agent: ['buyer', 'admin'] }, () => {
+  test('pays for one item', async ({ agent }) => { /* runs once per persona */ });
+  test('applies a promo code', async ({ agent }) => { /* ... */ });
+});
+```
+
+Her ajanın kendi sonucu ve artifact dizini olur. Terminaldeki ve JUnit'teki
+test adları ajanı içerir, örneğin `[admin]`.
+
+`--agent`, sabitlenmiş ajanlar arasından seçim yapar, hiçbir zaman yenisini
+eklemez. Burada `--agent admin` yalnızca `admin` ajanını çalıştırır.
+`--agent thorough` ikisiyle de eşleşmez, bu yüzden ikisi de çalışmaya devam eder.
+
+Seri bir grup ajan başına tek bir birim olarak çalışır ve üyeleri grubun
+sabitlemesini paylaşır. Bir setup testi en çok bir ajana sabitlenir.
+
+Her ajan kendi [yeniden oynatma önbelleği](/cache) girdilerini kaydeder, anahtar
+olarak adı ve context'i kullanılır. `buyer` hiçbir zaman `admin` ajanının
+adımlarını yeniden oynatmaz, `agentContext` değişirse kayıt yeniden yapılır.
+
+Ajan, giriş yapmış bir kullanıcı değildir. Giriş yapmış personalar için her
+ajanı ayrı bir describe bloğunda bir `session` ile eşle. Bkz.
+[Kimlik doğrulama](/authentication#several-signed-in-users).
+
+## Ajanı kendine göre ayarla
+
+Bir adım başarısız olursa ya da çok fazla çağrı kullanırsa raporunu aç ya da
+döküm için `--debug` ile çalıştır. Önce talimatı düzelt ve ekrandaki etiketleri
+kullan. Sorun birkaç testi etkiliyorsa ajanı düzelt: kelime dağarcığını
+`context` alanına, talimatları `system` alanına yaz ya da test API'si üzerinden
+sepeti hazırlamak gibi bir işlem için bir [araç](/tools) ekle. Modelleri ya da
+`providerOptions` ayarlarını karşılaştırmak için aynı testleri `--agent <name>`
+ile çalıştır.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Proje araçları" icon="wrench" href="/tools">
+    Ajana bir test API'si ya da cihaz araç seti ver.
+  </Card>
+  <Card title="Özel executor'lar" icon="gears" href="/executors">
+    Ajanın eylemleri nasıl seçtiğini ve yaptığını değiştir.
+  </Card>
+</CardGroup>

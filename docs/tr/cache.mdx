@@ -1,0 +1,445 @@
+---
+title: Önbellek
+description: "Doğrulanmış ajan eylemlerini yeniden oynatma önbelleğinden sıfır model çağrısıyla yeniden oynat, arayüz değişince ajanın devralmasına izin ver."
+"og:image": "https://e2e.com/docs/images/og/cache.png?v=d035986b13"
+"twitter:image": "https://e2e.com/docs/images/og/cache.png?v=d035986b13"
+keywords: [replay cache, cost, speed]
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+Yeniden oynatma önbelleği, geçen bir `agent.act()` adımının eylemlerini, sonraki
+bir kontrol sonucu doğruladıktan sonra kaydeder. Sonraki çalıştırmalarda e2e
+bu eylemleri sıfır model çağrısıyla yeniden oynatır. Arayüz değiştiyse ve bir
+öğe ya da beklenen son durum artık eşleşmiyorsa ajan, mevcut ekrandan devralır.
+Bkz. [Kendini onaran testler](/self-healing).
+
+<VideoCard
+  id="FHTMtH0v4SI"
+  title="e2e'de ajan tabanlı önbellek nasıl çalışır?"
+  subtitle="Bu videoda Kacper, e2e'nin bir ajanın eylemlerini model çağrısı olmadan nasıl yeniden oynattığını ve uygulama değişince ne olduğunu gösteriyor."
+/>
+
+`agent.assert`, `agent.waitFor` ve `agent.extract` her zaman canlı çalışır.
+Çalıştırma özeti, `agent.act` adımlarına ne olduğunu döker:
+
+```text
+           AI  4.1k tokens · 2 model calls · openai/gpt-6-luna-fast
+        Cache  4 replayed · 1 handed off · 1 missed · 1 not saved
+```
+
+`not saved`, kayıt yazmadan geçen adımları sayar. Bunun nedeni genellikle adımı
+bir doğrulamanın izlememesi ya da adımın arayüzde görünür bir değişiklik
+yapmamasıdır.
+
+## Kayıt ne zaman yazılır
+
+Testi her zaman bir doğrulamayla bitir. `read-write` modunda e2e, `agent.act`
+kayıtlarını bir testin sonunda yalnızca sonraki bir doğrulama kontrolü
+geçtiyse kaydeder. Sondaki tek bir kontrol, öncesindeki her `agent.act` adımını
+doğrular.
+
+```ts title="tests/cart.e2e.ts"
+import { expect, test } from 'e2e';
+
+test('adds an item', async ({ agent, screen }) => {
+  await screen.navigate('/cart');
+
+  await agent.act('add one item to the cart');
+
+  await expect(screen.getByRole('status')).toHaveText('1 item');
+});
+```
+
+| Doğrulama sayılır | Sayılmaz |
+| --- | --- |
+| `expect(locator).toHaveText(...)` ve diğer locator matcher'ları | Düz bir değer üzerinde `expect(value).toBe(...)` |
+| `expect(screen).toHaveURL(...)` ve diğer motor doğrulamaları | `expect.poll(...)` |
+| `locator.waitFor()`, `screen.waitForURL()` | `locator.textContent()` ve diğer okumalar |
+| `agent.assert(...)`, `agent.waitFor(...)` | `agent.extract(...)`, başka bir `act` ya da yalnızca geçmek |
+
+JSON raporunda `step.cache.write` girdiye ne olduğunu kaydeder:
+
+| `step.cache.write` | Anlamı |
+| --- | --- |
+| `saved` | Sonraki çalıştırmalar için kaydedildi. |
+| `kept` | Mevcut girdiye dokunulmadı. |
+| `unconfirmed` | Adımdan sonra hiçbir doğrulama kontrolü geçmediği için kaydedilmedi. |
+| `evicted` | Yeniden oynatma başarısız olduğu, onarım gerektirdiği ya da bir hatadan önce doğrulanmadığı için silindi. |
+| `no-change` | Görünür bir kontrol ya da route değişmediği için kaydedilmedi (yalnızca bir [cross-origin iframe](/reference/web#framelocator) öğesine dokunan adımlar dahil). Böyle bir adım her çalıştırmada canlı çalışır. |
+| `not-written` | Önbellek deposu reddettiği ya da yazamadığı için kaydedilmedi (örneğin boyut sınırı aşıldığında). |
+
+Bir test yarıda başarısız olursa e2e, daha önce doğrulanmış adımları yine de
+kaydeder ve bozulan yeniden oynatmayı siler. Başarısız bir doğrulamayı ayıklarken
+setup adımlarını korumak için setup'tan sonra hızlı bir `locator.waitFor()`
+koy. Bir çalıştırmayı iptal etmek önbelleğe dokunmaz.
+
+<Accordion title="Modelin cevap veremediği hatalar">
+Bir test yalnızca modele ulaşılamadığı için başarısız olduysa (model
+yapılandırılmamış, API anahtarı reddedilmiş, hız sınırı ya da sağlayıcı kesintisi),
+e2e kayıtlarını silmez. Bu hatalar uygulaman hakkında bir şey söylemez, bu yüzden
+model erişimi olmayan bir `read-write` çalıştırması çalışan önbellek girdilerini
+silmez.
+
+Akış hataları yine her zamanki gibi siler: geçersiz model çıktısı
+(`MODEL_OUTPUT_INVALID`), context taşması (`CONTEXT_OVERFLOW`), ret
+(`MODEL_REFUSED`), `STEP_TIMEOUT` ya da aynı denemedeki başka herhangi bir hata
+(örneğin bir `afterEach` doğrulaması).
+</Accordion>
+
+## Neyin eşleşmesi gerekir
+
+Her önbellek girdisi tek bir teste, target'a, talimata, params kümesine ve
+ajana aittir. Şunları yaparsan önbellek ıskalaması olur:
+
+- testi, `describe` bloğunu ya da target'ı yeniden adlandırırsan ya da test dosyasını taşırsan,
+- talimat metnini ya da normal bir param'ı değiştirirsen,
+- başka bir ajana geçersen ya da ajanın `context` / `agentContext` değerini değiştirirsen,
+- motoru değiştirirsen ya da `projectId` veya `app.identity` değerini değiştirirsen.
+
+Model değiştirmek ya da motoru yükseltmek önbelleğini geçersiz **kılmaz**.
+Yeni bir modelin nasıl performans gösterdiğini denemek istediğinde `--no-cache`
+kullan.
+
+Zaman damgaları ya da üretilmiş e-postalar gibi dinamik değerler her
+çalıştırmada ıskalar. Bunları `unique()` ile sar, böylece e2e yeniden oynatma
+sırasında yeni değeri yerine koyar:
+
+```ts
+import { unique } from 'e2e';
+
+const name = `E2E ${Date.now()} Company`;
+await agent.act('create a company named {name}', { params: { name: unique(name) } });
+await expect(screen.getByRole('heading', { name })).toBeVisible();
+```
+
+`unique()` değerini akışın girdiği ya da gösterdiği veriler için, düz param'ları
+ise akışın dalını değiştiren değerler (örneğin bir plan adı) için kullan.
+Bir `unique()` değerini başka bir param'ın değerinde yeniden kullanma, yoksa e2e
+o adımı kaydetmez. Salt okunur bir proje aracının çıktısında `unique()`
+eşleşmesinin nasıl çalıştığı için bkz. [Önbellekli çalıştırmalar](/tools#cached-runs).
+
+Her deploy'da değişen önizleme URL'leri için
+[`app.identity`](/reference/config#the-app-under-test) ayarını yap, böylece
+kayıtlar önizlemeler arasında geçerli kalır. Mobil cihazlarda yeniden oynatma,
+ekranları [ekran başlığıyla](/reference/mobile#replay-cache-on-a-device) tanır.
+
+## Bir testi düzeltirken yeniden çalıştır
+
+Başarısız bir test üzerinde çalışırken önbelleği `read-write` modunda (yerel
+varsayılan) tut. Daha önce doğrulanmış setup hedefleri model çağrısı olmadan
+yeniden oynatılır:
+
+1. Yalnızca düzelttiğin testi satır numarasıyla çalıştır:
+   `npx e2e run tests/cart.e2e.ts:3`.
+2. Testi yeniden adlandırma ve geçen hedeflerin metnini değiştirme, çünkü bu
+   [ıskalamaya yol açar](#what-must-match).
+3. Yeniden denemeler açıksa `--retries 0` ver (yeniden denemeler yeniden
+   oynatmayı atlar ve her hedefi canlı çalıştırır).
+4. Test geçince bir kez `--no-cache` ile çalıştır. Böylece canlı ajanın kayıt
+   olmadan hedefe yine ulaşabildiğini doğrularsın.
+
+## Yeniden oynatma nasıl çalışır
+
+1. **Başlangıç ekranını kontrol et**: uygulamanın aynı route'ta olduğundan emin ol.
+2. **Kaydedilen her eylemi yeniden oynat**: kontrolleri rol, ad, test ID ve
+   çevresindeki context ile eşleştir. e2e kontrollerin görünmesini bekler,
+   eşleşme belirsizse durur. Bir kontrolün içinde kaydedilmiş bir noktaya
+   yapılan dokunma, hover ya da sürükleme, o nokta ekranda o kontrolün içine
+   düşene kadar bekler. Bir ucu bekleyen sürükleme ise diğer ucun adını taşıyan
+   bir kontrol bu sırada belirirse ya da kaydedilen noktanın ikisi arasında
+   seçim yapması gerekirken kontrol kaybolursa durur. Test ID ile bulduğu bir
+   kontrolü beklerken, o ID'si olmayan aynı adlı bir kontrole asla geçmez.
+   Bırakma noktası belirsiz bir sürükleme ise ekranda olan bir kaynak hâlâ
+   yükleniyorken (gizli, kutusuz ya da görünüm dışında) bile durur; henüz ekranda
+   olmayan bir kaynak ise beklemeye devam eder.
+3. **Son durumu kontrol et** (son route ile görünen, kaybolan ya da durumu
+   değişen kontroller).
+4. **Sıfır model çağrısıyla bitir** ya da o ana kadar çalışanların özetiyle
+   canlı ajana devret.
+
+Yazılan metin olduğu gibi yeniden oynatılır. Gizli bilgi doldurmaları, güncel
+gizli bilgiyi adıyla çözer ve yetkilendirmeyi yeniden çalıştırır.
+
+Yeniden oynatma, kaydedilen arayüz değişiklikleri görünür görünmez biter. Bu,
+sayfanın daha aşağısındaki içerik yüklenmeyi bitirmeden olabilir. Sonraki adım
+asenkron içeriği kontrol ediyorsa `agent.assert` yerine `agent.waitFor` kullan.
+
+<Accordion title="Aynı route sayılan durumlar">
+Bir route origin'i, yolu ve sorgu parametrelerini içerir. Dinamik ID'ler,
+token'lar, zaman damgaları ve fragment'lar yok sayılır. Örneğin
+`/orders/42?t=1727780000` ile `/orders/7?t=1727780999` aynı route olarak
+eşleşir. `?tab=notes` ile `?tab=billing` ya da `/products/a` ile
+`/products/b` ise farklı route sayılır.
+
+Uygulamanın kendi origin'indeki sayfalar yalnızca yola göre karşılaştırılır,
+böylece kayıtlar aynı `app.identity` değerini paylaşan önizleme URL'leri
+arasında çalışır.
+</Accordion>
+
+<Accordion title="Son kontrol ekranı nasıl doğrular">
+- Yeniden oynatma sırasında kaydedilen değişikliklerden en az biri gerçekleşmeli
+  (ya da son eylem başka bir route'a gitmeli). Adımdan önce ekranda zaten olan
+  durum sayılmaz.
+- Kayıt sırasında olmayan beklenmedik bir uyarı (alert) yeniden oynatmayı durdurur.
+- Tarihler, süreler ya da üretilmiş UUID'ler gibi değişken değerler, kararlı bir
+  arayüz değişikliği de olduğu sürece tolere edilir. Aynı ekranda görünen
+  etiketli bir sayı (örneğin `3 records imported`) yeniden oynatmada yine de
+  eşleşmelidir.
+- Adsız kontroller, adlı satırları, liste öğeleri ya da grupları içindeki
+  konumlarına göre eşleştirilir. Bir test ID değişirse, bu eşleşme belirsiz
+  değilse e2e rol ve ada geri döner.
+</Accordion>
+
+## Bir adım neden yeniden oynatılmadı
+
+Her `act` adımı, önbellek ayrıntılarını [iz sayfasında](/debugging#traces) ve
+`result.cache` üzerinde taşır.
+
+| Çalıştırma özeti | `step.cache.mode` | Anlamı |
+| --- | --- | --- |
+| `replayed` | `self-finalized` | Model çağrısı olmadan tamamen yeniden oynatıldı. |
+| `handed off` | `agent-concluded` | Yeniden oynatmaya başladı, sonra ajana devredildi. |
+| `missed` | `missed` | Baştan canlı çalıştı ya da [`--strict-cache`](#fail-on-a-stale-recording) altında başarısız oldu. |
+
+Bir adım ıskaladığında ya da devrettiğinde iz, nedenini ve hangi eylemin
+durduğunu gösterir. `truncated` bir kayıt asla yeniden oynatılmaz. Bu yüzden
+varsayılan reporter bunu adımın satırında da söyler, adım değişene kadar her
+çalıştırmada:
+
+```text
+   ✓ adds a note > agent.act "Add a note to the first row" 9.41s · 3 model calls · not replayed: truncated
+```
+
+| Neden | Ne oldu | Ne yapmalı |
+| --- | --- | --- |
+| `no-entry` | Bu adım ve params ile eşleşen kayıt yok. | Doğrulanmış bir sonraki geçiş kaydedecek. |
+| `retry` | Yeniden denemeler canlı çalışır (`--strict-cache` açık değilse). | Bir şey yapma. |
+| `invalid-entry` | Kayıt okunamıyor, çok büyük ya da uyumsuz bir şemadan. | `npx e2e cache clear` çalıştır. |
+| `truncated` | Kayıt bir boyut ya da eylem sınırına takıldı ([aşağıya bak](#limits-and-gaps)). | Adımı daha küçük hedeflere böl ya da gizli bilgileri `Secret` handle'ları olarak ver. |
+| `wrong-context` | Uygulama, kaydedilenden farklı bir route'ta başladı. | Adımdan önce aynı ekranı aç. |
+| `target-not-found` | Kaydedilen bir kontrol 15 saniye içinde görünmedi. Kaydedilmiş bir noktaya dokunma, hover ya da sürükleme için bu, gizli kalan ya da viewport dışında kalan bir kontrolü de kapsar. | Arayüz değiştiyse sonraki geçen çalıştırma önbelleği günceller. Adsız kontrollere etiket ver ya da adlı kapsayıcılara koy. |
+| `target-ambiguous` | Kayıt tek bir kontrol beklerken birden çok kontrol eşleşti (ya da eşleşen kontrol sayısı değişti). | Tekrarlayan kontrollere ayrı adlar ver ya da benzersiz test verisi kullan. |
+| `gap` | Bir eylem güvenle yeniden oynatılamaz ([aşağıya bak](#limits-and-gaps)). | Ajanın canlı halletmesine izin ver ya da kararlı değerleri `params` ile geçir. |
+| `action-failed` | Uygulama yeniden oynatılan bir eylemi reddetti. | Uygulamayı kontrol et. |
+| `action-uncertain` | Yeniden oynatılan bir eylem başarısız oldu ama etkisi gerçekleşmiş olabilir. Ajan, harekete geçmeden önce ekrana bakar. | Uygulamayı kontrol et. |
+| `viewport-changed` | Koordinatlı bir dokunma/hover/sürükleme farklı bir viewport boyutunda kaydedildi. | Viewport boyutunu tutarlı tut. |
+| `end-mismatch` | Her eylem çalıştı ama beklenen arayüz değişiklikleri eşleşmedi. | Artık veri, kararsız banner ya da gerçek bir gerileme olup olmadığına bak. |
+
+Bir hatayı ayıklarken önbelleği devre dışı bırakmak için bir kez `--no-cache` ile çalıştır:
+
+<CodeGroup>
+```bash npm
+npx e2e run --no-cache
+```
+
+```bash pnpm
+pnpm exec e2e run --no-cache
+```
+
+```bash bun
+bunx e2e run --no-cache
+```
+</CodeGroup>
+
+### Sınırlar ve boşluklar
+
+Bir adım 50'den fazla eylem yaptıysa, 4.096 karakterden uzun bir string yazdıysa
+(ya da kayıtlı bir gizli bilgiyi doğrudan yazdıysa), kullanılabilir bir açıklaması
+olmayan bir kontrolle etkileşime girdiyse ya da adı, yeniden oynatmanın
+karşılaştırdığı 80 karakter içinde, çalıştırmanın ekranı okuduktan sonra
+öğrendiği bir gizli bilgiyi barındıran bir kapsayıcının içinde işlem yaptıysa kayıt
+`truncated` olarak işaretlenir.
+
+Bazı eylemler güvenle yeniden oynatılamaz ve `gap` olarak işaretlenir. Kayıt ilk
+boşlukta durur. e2e ondan sonrasını saklamaz ve yeniden oynatma adımı orada canlı
+ajana devreder. Boşluk şunlardır:
+
+- durumu değiştiren bir [proje aracı](/tools), çağrısı yeniden oynatılamayan salt
+  okunur bir proje aracı ([Önbellekli çalıştırmalar](/tools#cached-runs),
+  `e2e` 0.27.0 sürümünden itibaren) ya da `e2e` 0.27.0 sürümünden itibaren bir
+  [özel bir executor](/executors#replay-cache) kendi aracını getiriyorsa o araç,
+- ajanın ekrandan okuduğu (yeni üretilmiş tek kullanımlık bir kod ya da token
+  gibi), güncel tarihten hesapladığı ya da bir ekran görüntüsünden okuduğu bir
+  değeri yazmak.
+
+`--strict-cache` altında bu boşlukların her biri `REPLAY_MISSING` ile başarısız olur.
+
+`e2e` 0.27.0 öncesinde yapılan kayıtlar salt okunur araçları atlar ve onlardan
+yazılan metni aracı çağırmadan yeniden oynatır. Bir adımı yeniden kaydetmek için
+[önbellek dizinindeki](/reference/config#cache) dosyasını sil, özel bir
+`cache.store` içindeki girdisini kaldır ya da `e2e cache clear` çalıştır. `e2e` aracının
+daha eski bir sürümü, araç çağrısı içeren bir kaydı geçersiz girdi sayar
+(`--strict-cache` altında `REPLAY_STALE`).
+
+Talimatta ya da `params` içinde verilen değerler normal şekilde yeniden oynatılır,
+ajanın oluşturduğu değerler de öyle. Tek kullanımlık kod alanında ya da böyle bir
+alan gösteren adımdaki odaklı alanda, yalnızca talimatta ya da `params` içinde
+açıkça yazılmış, iki veya daha fazla karakterli bütün bir değer yeniden oynatılır.
+Ayrı rakam kutularına yazılan kodlar ilk karakterden itibaren boşluktur.
+
+## Kayıt neleri içerir
+
+Her girdi `.e2e/cache/` altında bir JSON dosyasıdır ve kaydedilen eylemleri,
+target açıklamalarını, yazılan metni, kısa bir özeti ve beklenen son durum
+kontrollerini içerir. Salt okunur bir [proje aracı](/tools#cached-runs) çağrısı
+için aracın adını, girdisini ve çıktısının bir hash'ini saklar (çıktının
+kendisini değil). Kayıtlar prompt'ları, dökümleri, ekran görüntülerini, DOM
+ağaçlarını ya da gizli bilgi değerlerini asla saklamaz (gizli bilgi doldurmaları
+yalnızca gizli bilginin adını saklar).
+
+<Warning>
+Gizli olmayan yazılan değerler olduğu gibi saklanır. Önbellek diff'lerini
+commit'lemeden ya da paylaşmadan önce gözden geçir. Bkz.
+[önbellek güveni](/reference/security#cache-trust).
+</Warning>
+
+## Modlar
+
+| Mod | Yeniden oynatır | Kaydeder | Varsayılan |
+| --- | --- | --- | --- |
+| `'read-write'` | evet | evet | yerelde |
+| `'read-only'` | evet | hayır | `cache` ayarlanmamışsa CI'da |
+| `'off'` | hayır | hayır | tek çalıştırma için `--no-cache` |
+
+```ts title="e2e.config.ts fragment"
+cache: 'off',
+// or
+cache: { mode: 'read-write', dir: '.e2e/cache' },
+```
+
+`--no-cache` tek bir çalıştırma için config'i geçersiz kılar. `read-only`
+modunda eski girdilere, bir `read-write` çalıştırması onları değiştirene kadar
+dokunulmaz. Özel bir `cache.store` dosya deposunun yerini alır ve CI'da
+varsayılan olarak `read-only` olmaz. Etkileşimli `e2e explore` ve `e2e mcp`
+oturumları önbelleği kullanmaz (MCP, bir testi
+[`open_session {test}`](/reference/mcp#running-a-test) ile çalıştırdığında hariç).
+
+## Önbelleği checkout'lar arasında paylaş
+
+Birden çok checkout'u ya da worktree'yi `E2E_CACHE_DIR` veya `--cache-dir` ile
+ortak bir klasöre yönlendir. Girdilerin yollar arasında eşleşmesi için her
+checkout'a aynı `projectId` (ya da `package.json` `name`) değerini ver.
+
+- Yazmalar atomiktir, bu yüzden paralel çalıştırmalar dizini paylaşabilir.
+  Checkout'lar girdileri paylaşır. Bu yüzden herhangi bir checkout'taki başarısız
+  bir çalıştırma ortak girdiyi siler ve aynı uygulama kimliğine sahip farklı
+  dallar birbirinin üzerine yazar.
+- Geçersiz kılma ayarlıyken `cache.dir` içine commit'lenmiş önbellek okunmaz.
+- `--strict-cache` başka bir depodan girdilerle karışmasın diye proje başına bir
+  dizin kullan.
+
+```bash
+E2E_CACHE_DIR=~/.cache/my-app/e2e npx e2e run
+```
+
+## Yeniden oynatma önbelleğini commit'le
+
+<span id="commit-your-traces" />
+
+`e2e init`, `.e2e/cache/` dizinini `.gitignore` dosyasına ekler. Kayıtları
+ekibinle ve CI ile paylaşmak için bu satırı sil ve `.e2e/cache/` dizinini
+commit'le. CI varsayılan olarak `read-only` çalışır, bu yüzden commit'lenmiş
+girdileri değiştirmeden yeniden oynatır.
+
+Yerel çalıştırmalar git diff'ini temiz tutar: e2e bir önbellek dosyasını yalnızca
+bir adım ilk kez kaydedildiğinde, arayüz ya da araç çıktısı değişikliğinden sonra
+kendini onardığında, silindiğinde ya da bir `e2e` yükseltmesi önbellek anahtarı
+biçimini değiştirdiğinde yeniden yazar.
+
+## Eski kayıtta başarısız ol
+
+Varsayılan olarak, commit'lenmiş bir kayıt uygulamayla eşleşmeyi bırakırsa ya da
+bir adımın kaydı yoksa canlı ajan devralır ve biri önbelleği güncelleyene kadar
+CI her çalıştırmada model çağrıları için ödeme yapar. `--strict-cache` ver (ya da
+`cache: { strict: true }` ayarla), `agent.act` hiçbir zaman model çağırmaz.
+Kaydı yeniden oynatır ya da başarısız olur:
+
+<CodeGroup>
+```bash npm
+CI=1 npx e2e run --strict-cache
+```
+
+```bash pnpm
+CI=1 pnpm exec e2e run --strict-cache
+```
+
+```bash bun
+CI=1 bunx e2e run --strict-cache
+```
+</CodeGroup>
+
+| Adımın kaydı | Sonuç |
+| --- | --- |
+| Bütün olarak yeniden oynatılır | Geçer, model çağrısı yok. |
+| Uygulamayla eşleşmeyi bıraktı ya da önbellek anahtarı değişti | `REPLAY_STALE` ile başarısız olur. |
+| Yok ya da depo okunamıyor | `REPLAY_MISSING` ile başarısız olur. |
+| Bir `gap` içeriyor ya da `truncated` ([Sınırlar ve boşluklar](#limits-and-gaps)) | `REPLAY_MISSING` ile başarısız olur. |
+| Hata fırlatan, çıktısı değişen ya da önbelleğe alınamayan çıktı döndüren salt okunur bir [proje aracında](/tools#cached-runs) durur | `REPLAY_MISSING` ile başarısız olur. |
+
+Her iki hata da yeniden denemeden 2 çıkış koduyla biter ve katı mod önbellek
+dosyalarını asla yazmaz ya da silmez. Değişen bir önbellek anahtarını yalnızca
+yerleşik dosya deposu ayırt edebilir: özel bir `cache.store` ile o adım eksik
+olarak başarısız olur. Önbellek kapalıyken `--strict-cache` kullanmak bir config
+hatasıdır. `REPLAY_MISSING`, `e2e` 0.27.0 sürümünden itibaren kullanılabilir: daha
+eski sürümler yeniden oynatılabilir kaydı olmayan bir adımı canlı çalıştırır.
+
+Eksik bir adımı kaydetmek ya da eski bir kaydı yenilemek için:
+
+1. Testi yerelde `read-write` modunda, `--strict-cache` olmadan çalıştır
+   (config'inde ayarlıysa `cache.strict` değerini kapat).
+2. Yeni ya da güncellenmiş önbellek dosyasını commit'le.
+
+`gap` içeren ya da `truncated` kaydı olan bir adım, ne kadar sık kaydedersen
+kaydet katı modda çalışamaz. Yazdığı değeri `params` ile geçir, adımı daha küçük
+hedeflere böl ya da o kısmı `screen` çağrılarıyla yönet.
+
+Bir adım salt okunur bir araçta durduğunda hata, aracı ve nedeni (çıktı değişti,
+hata fırlattı ya da önbelleğe alınamayan çıktı) çıktıyı ya da hata mesajını
+yazdırmadan belirtir. Aracın her çalıştırmada aynı veriyi döndürmesini sağla,
+değişiklik kalıcıysa adımı yeniden kaydet ya da testi katı çalıştırmadan çıkar.
+
+<Note>
+`agent.assert`, `agent.waitFor` ve `agent.extract` asla kaydedilmez, bu yüzden
+katı modda da modellerini çağırır. Yalnızca `agent.act` ve `expect` kullanan bir
+çalıştırma CI'da model anahtarı gerektirmez.
+</Note>
+
+## Önbelleği incele
+
+<CodeGroup>
+```bash npm
+npx e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+npx e2e cache stats   # entry count and size
+npx e2e cache clear   # delete every entry
+```
+
+```bash pnpm
+pnpm exec e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+pnpm exec e2e cache stats   # entry count and size
+pnpm exec e2e cache clear   # delete every entry
+```
+
+```bash bun
+bunx e2e cache ls      # one row per entry: test, target, instruction digest, age, actions
+bunx e2e cache stats   # entry count and size
+bunx e2e cache clear   # delete every entry
+```
+</CodeGroup>
+
+<Note>
+Yapay zekâ kullanımındaki `cached` yüzdesi, sağlayıcının prompt önbelleğidir.
+Bir model çağrısının maliyetini düşürür. Yeniden oynatma önbelleği ise çağrıyı
+tamamen atlar.
+</Note>
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Config başvurusu" icon="sliders" href="/reference/config#cache">
+    `mode`, `store`, `dir`.
+  </Card>
+  <Card title="CLI başvurusu" icon="terminal" href="/reference/cli#e2e-cache">
+    `e2e cache ls`, `stats`, `clear`.
+  </Card>
+</CardGroup>
