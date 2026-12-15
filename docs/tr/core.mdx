@@ -1,0 +1,511 @@
+---
+title: Tarayıcı ve cihaz otomasyonu
+sidebarTitle: Otomasyon scriptleri
+description: "e2e motorlarını, screen'i ve isteğe bağlı bir yapay zekâ ajanını kullanarak, test çalıştırıcısı olmadan kendi script'inden @e2e-dev/core ile bir tarayıcıyı, iOS ya da Android uygulamasını veya bir Mac uygulamasını otomatikleştir."
+---
+
+import { VideoCard } from '../snippets/video-card.jsx';
+
+`@e2e-dev/core`, bir tarayıcıyı, iOS ya da Android uygulamasını veya bir Mac
+uygulamasını sade kodla kontrol eder. e2e motorlarını, `screen`'i ve ajanı
+test çalıştırıcısı olmadan kullanır: config dosyası, rapor ve `expect` yoktur.
+
+<VideoCard
+  id="2YTREHZxrr4"
+  title="e2e core ile ajan tabanlı tarayıcı ve mobil otomasyon"
+  subtitle="Bir yapay zekâ ajanını klasik, deterministik otomasyonla tek bir script'te birleştir: tarayıcı, iOS, Android ve macOS için tek API. Kendi modelini getir ya da zaten ödediğin bir abonelikten yararlan."
+/>
+
+## Ne zaman kullanılır
+
+| Şunu yapmak istiyorsun | Kullan |
+| --- | --- |
+| Test yazıp yerelde ve CI'da raporlarla çalıştırmak | `e2e`. Bkz. [hızlı başlangıç](/quickstart). |
+| Bir kodlama ajanına uygulaman üzerinde canlı oturum vermek | [MCP sunucusu](/coding-agents#let-the-agent-use-the-app) |
+| Bir uygulamayı kendi programından kontrol etmek: script, scraper, bot, test verisi hazırlama | `@e2e-dev/core` |
+| e2e motorlarını ve ajanını Playwright Test, Vitest ya da başka bir test çalıştırıcısı içinde kullanmak | `@e2e-dev/core`. Bkz. [Başka bir test çalıştırıcısında kullan](#use-in-another-test-runner). |
+| İkinci bir kullanıcının adımlarını ve videosunu bir `e2e` test raporuna eklemek | [`launch` fixture'ı](/reference/context#launch). Test context'i otomatik kapatır. |
+
+`launch()`, bir `e2e` testinin içinde bile bağımsız çalışır. Adımları ve
+videoları test raporuna girmez. Her context'i `await using` ile ya da
+`await context.dispose()` ile kapat.
+
+## Kurulum
+
+<CodeGroup>
+
+```bash npm
+npm install @e2e-dev/core @e2e-dev/web
+```
+
+```bash pnpm
+pnpm add @e2e-dev/core @e2e-dev/web
+```
+
+```bash bun
+bun add @e2e-dev/core @e2e-dev/web
+```
+
+</CodeGroup>
+
+Mobil cihazları kontrol etmek için `@e2e-dev/web` yerine (ya da yanına)
+`@e2e-dev/mobile`, Mac ve Windows uygulamalarını kontrol etmek için
+`@e2e-dev/desktop` kur. `@e2e-dev/core`, `e2e` test çalıştırıcısının kurulu
+olmasını gerektirmez ve Node.js 22.22.3+ ya da 24.8+ üzerinde çalışır.
+
+<Note>
+Motorları her zaman `/engine` alt yolundan içe aktar (örneğin
+`@e2e-dev/web/engine`). Kök giriş noktası, tam `e2e` paketini gerektiren bir
+`test` fixture'ı dışa aktarır.
+</Note>
+
+## Tarayıcıyı kontrol et
+
+Her `launch()` bir context açar. Web'de bu, kendi çerezleri ve local storage'ı
+olan bir tarayıcı oturumu demektir. Gezinmek, sayfayı okumak ve sayfayla
+etkileşime girmek için [`screen`](/reference/screen) kullan.
+
+```ts title="prices.ts"
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+await using context = await launch(web(), { app: { url: 'https://shop.example.com' } });
+
+for (const sku of ['A-1001', 'B-2040']) {
+  await context.screen.navigate(`/products/${sku}`);
+  const soldOut = context.screen.getByText('Sold out', { exact: false, visible: true });
+  if (await soldOut.isVisible()) continue;
+  const price = await context.screen.getByTestId('sale-price').textContent();
+  console.log(sku, price);
+}
+```
+
+`node prices.ts` ile çalıştır. Node.js, `.ts` dosyasını derleme adımı olmadan
+çalıştırır.
+
+Node.js 24 ya da Bun'da `await using`, context'i bloğun sonunda kapatır.
+Node.js 22'de `dispose()` metodunu bir `finally` bloğunda çağır.
+
+```ts
+const context = await launch(web(), { app: { url: 'https://shop.example.com' } });
+try {
+  await context.screen.navigate('/products/A-1001');
+} finally {
+  await context.dispose();
+}
+```
+
+| Kural | Davranış |
+| --- | --- |
+| Cihazlar | Doğrudan yapılan her `launch(mobile(...))` kendi cihaz oturumunu alır. Bkz. [Cihazlarda birden çok launch](#several-launches-on-devices). |
+| Uygulama başlatma | `context.app.open()` ya da `screen.navigate()` çağrılana kadar hiçbir şey açılmaz. Bundan önce bir `screen` okuması ya da eylemi `APP_NOT_OPEN` ile başarısız olur. |
+| Zaman aşımları | Eylemler, beklemeler ve okumalar varsayılan olarak 30 sn sürer. `screen.navigate()` ve `app.open()` varsayılan olarak 120 sn sürer. İkisini de değiştirmek için `launch()` çağrısına `timeout` ver. |
+| İptal | O context'in işlemlerini iptal etmek için `launch()` çağrısına `signal` ver. |
+| Ctrl-C | `launch` hiçbir sinyal işleyicisi kurmaz. İşi iptal etmek için signal'i kendi `SIGINT` işleyicinden abort et. Her context'i `await using` ile ya da `finally` içinde kapat. |
+| Dosyalar | Motoru kapatmak geçici ekran görüntülerini ve indirmeleri siler. Saklamak için `artifactsDir` ver. |
+
+Ctrl-C'de yarıda kalan çağrı `CANCELLED` fırlatır ve script bloktan çıkarken
+`await using` context'i kapatır.
+
+```ts
+const stop = new AbortController();
+process.once('SIGINT', () => stop.abort());
+process.once('SIGTERM', () => stop.abort());
+await using context = await launch(web(), { app: { url: 'https://shop.example.com' }, signal: stop.signal });
+await context.app.open();
+```
+
+### Tarayıcıyı paylaş
+
+İki kullanıcıyı aynı tarayıcıda kontrol etmek için paylaşılan uygulamayı bir
+kez `prepare(web(), { app })` çağrısına ver. İlk `launch()` Chromium'u başlatır.
+İkincisi, kendi storage'ına sahip ayrı bir tarayıcı context'i açar. Her kullanıcı
+için farklı bir viewport da ayarlayabilirsin.
+
+```ts
+import { launch, prepare } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+
+const app = { url: 'https://shop.example.com' };
+await using browser = prepare(web(), { app });
+await using alice = await launch(browser, { name: 'alice' });
+await using bob = await launch(browser, {
+  name: 'bob',
+  overrides: { viewport: { width: 390, height: 844 } },
+});
+await alice.screen.navigate('/products/A-1001');
+await bob.screen.navigate('/products/A-1001');
+```
+
+Alice'in context'ini kapatmak Bob'unkini açık bırakır. Tarayıcıyı ve kalan tüm
+context'leri kapatmak için `await browser.dispose()` çağır ya da `await using`
+kullan. [Hazırlanmış bir motordaki launch'lar](/reference/core#prepare) arasında
+yalnızca `name`, `storage`, `signal` ve `overrides` farklı olabilir.
+
+<a id="several-hosts-on-devices" />
+
+### Cihazlarda birden çok launch
+
+`session` seçeneği olmadan, doğrudan yapılan her `launch(mobile(...))`, launch'ın
+kendi çalıştırma kimliğinden adlandırılan (`e2e-h<host>-p<pid>-<run id>-t<target>-0`)
+kendi agent-device oturumunu kullanır. Bir launch, başka bir oturumun tuttuğu
+cihazı asla devralmaz. O oturum başka bir launch da olabilir, `e2e run`
+worker'ı da.
+
+- Her launch için boşta bir cihaz başlat. Bir testin içinde önce çalıştırmanın
+  worker'ları cihazlarını tutar: yerel bir çalıştırma varsayılan olarak worker
+  ve test dosyası sayısı kadar başlatılmış cihazı kullanır. Birini boş bırakmak
+  için `--workers` ver ya da çalıştırmanın cihazlarını target'ın `device`
+  seçeneğinde adıyla belirt.
+- `device` seçeneği yoksa aynı anda açılan iki launch, başlatılmış aynı cihazı
+  boşta diye okuyabilir. Kaybeden, sıradaki boş cihaza geçer. Hiç boş cihaz
+  kalmadıysa launch'ı başarısız olur. `appPath` kullanan bir target yine de
+  çakışabilir: sonraki maddeye bak.
+- Bir launch cihazını, uygulaması açıldığı andan itibaren tutar. Yalnızca
+  `appPath` veren bir uygulama `context.app.open()` ile açılır, bu yüzden ondan
+  önceki ikinci bir launch aynı cihazı seçebilir. Sonraki launch'tan önce her
+  context'te `context.app.install()` ve `context.app.open()` çağır ya da her
+  launch'ın cihazını `device` seçeneğinde adıyla ver.
+- Bir program sonlandırılırsa sonraki çalıştırma, sahibinin pid'i artık olmayan
+  yetim yerel oturumları otomatik kapatır. Hâlâ çalışan bir süreçte, `dispose()`
+  metodu oturumunu kapatamayan bir context, o oturumun adını veren bir hata
+  fırlatır. Sonraki çalıştırmalar, o süreç çıkana ya da oturumu elle kapatana
+  kadar o cihazı atlar. `SESSION` yerine o adı yaz:
+
+<CodeGroup>
+```bash npm
+npx agent-device close --session "SESSION"
+```
+
+```bash pnpm
+pnpm dlx agent-device close --session "SESSION"
+```
+
+```bash bun
+bunx agent-device close --session "SESSION"
+```
+</CodeGroup>
+
+
+## Cihazdaki uygulamayı kontrol et
+
+`mobile()` ve uygulamayı ver. Aynı `screen` kodu hem tarayıcıda hem cihazda
+çalışır.
+
+```ts
+import { launch } from '@e2e-dev/core';
+import { mobile } from '@e2e-dev/mobile/engine';
+
+await using context = await launch(mobile({ platform: 'ios' }), {
+  app: { bundleId: 'com.example.shop', linkBase: 'https://shop.example.com' },
+});
+await context.screen.navigate('/products/A-1001');
+```
+
+`app.linkBase`, `screen.navigate(path)` çağrısının uygulamada bir bağlantı
+açmasını sağlar: burada `https://shop.example.com/products/A-1001` universal
+link olarak, `linkBase: 'shopapp://'` ile ise `shopapp://products/A-1001` olarak
+açılır. `linkBase` yoksa `screen.navigate()`, herhangi bir uygulama şemasından
+tam bir URL alır. Ana ekranda başlayan bir program bunun yerine
+`context.app.open()` çağırır. `linkBase`, `e2e.config.ts` içindeki bir target'ta
+da çalışır: bkz. [config](/reference/config#linkbase).
+
+iOS simülatörü, özel şemalı bir bağlantıyı "Open in ...?" isteminde
+durdurabilir. İstem göründüğünde `Open` düğmesine dokun:
+`context.screen.getByRole('button', 'Open')`.
+
+## Masaüstü uygulamasını kontrol et
+
+`desktop()` ve bir Mac ya da Windows uygulaması ver: derlenmiş bir `.app`
+paketi ya da `.exe` için `appPath`, kurulu bir uygulama için `bundleId`.
+Uygulamayı `context.app.open()` ile aç, `context.app.close()` ile kapat.
+
+```ts title="sign-in.ts"
+import { launch } from '@e2e-dev/core';
+import { desktop } from '@e2e-dev/desktop/engine';
+
+await using context = await launch(desktop(), { app: { appPath: 'build/MyApp.app' } });
+await context.app.open();
+await context.screen.getByRole('textbox', 'Username').fill('ada');
+await context.screen.getByRole('button', 'Sign in').tap();
+await context.app.close();
+```
+
+<Note>
+Masaüstü motoru [deneysel](/desktop) aşamadadır ve macOS 13 ya da üstünde ile
+Windows 10 ya da üstünde (x64) çalışır. macOS'ta script'ini başlatan programın
+Erişilebilirlik ve Ekran Kaydı izinlerine ihtiyacı vardır: bkz.
+[Masaüstü](/desktop#set-up). Core, `e2e` paketini gerektirmez. O sayfadaki
+yalnızca `e2e doctor` kontrolü bu paketi kullanır.
+</Note>
+
+`context.app.open()`, `launch`'a `headed: true` vermedikçe uygulamayı arka
+planda başlatır. Arka planda pencere açmayan bir uygulama, örneğin belge tabanlı
+bir uygulama, `headed: true` ya da `desktop({ physicalInput: true })`
+gerektirir. Pencereleri [`context`](/desktop#control-the-app), klavye girdisini
+ise `screen.keyboard` kapsar.
+
+## Giriş yapılmış durumu koru
+
+`context.storage.get()`, bir tarayıcı context'inin çerezlerini ve local
+storage'ını tek bir `Blob` olarak okur. Giriş yapılmış hâlde başlamak için bunu
+`launch()` çağrısına ver. `storage.set(blob)` açık bir context'in storage'ını
+değiştirir, `storage.clear()` boşaltır. `mobile()` gibi, okunacak storage'ı
+olmayan bir motor `UNSUPPORTED_CAPABILITY` fırlatır.
+
+```ts
+const storage = await context.storage.get();
+await using next = await launch(web(), { app: { url: 'https://shop.example.com' }, storage });
+```
+
+Blob kimlik bilgilerini düz metin olarak taşır: onu loglardan ve sürüm
+kontrolünden uzak tut, diske yazıyorsan kendin şifrele. Yalnızca aynı motorun ve
+uygulamanın context'inde geri yüklenir.
+
+Aynı süreçte aktarılan blob, onu okuyan context'in gizli bilgi değerlerini de
+taşır: geri yükleyen context, kendi `secrets` ayarında olmasalar bile bunları
+maskeler. Blob ayrıca onu okuyan motoru, motorun sürümünü ve uygulamayı, bir de
+storage'ın ne zaman sona erdiğini taşır. Başka bir motora, motor sürümüne ya da
+uygulamaya geri yüklemek `SESSION_MISMATCH`, süresi dolduktan sonra geri
+yüklemek `SESSION_EXPIRED` fırlatır. Bu üçünü yalnızca aynı `Blob` nesnesi
+taşır: bir kopya (`blob.slice()`, `new Blob([blob])`) ya da diskten yüklenmiş bir
+blob hiçbirini taşımaz, bu yüzden uygulamanın gösterebileceği gizli bilgileri
+geri yükleyen context'e ver.
+
+## Gizli bilgileri aktar
+
+Gizli bilgi değerlerini `launch`'a ver, sonra `secrets.get()` ile adlarıyla
+doldur.
+
+```ts
+import { launch, secrets } from '@e2e-dev/core';
+
+await using context = await launch(web(), {
+  app: { url: 'https://shop.example.com' },
+  secrets: { SHOP_PASSWORD: process.env.SHOP_PASSWORD! },
+});
+await context.screen.navigate('/login');
+await context.screen.getByLabel('Password').fill(secrets.get('SHOP_PASSWORD'));
+```
+
+Değerler, bir context'in fırlattığı hatalarda, `screen.tree()` çıktısında ya da
+ajanın okuduklarında asla görünmez. Kodunun istediği bir okuma, örneğin
+`textContent()`, sayfanın metnini olduğu gibi döndürür.
+
+Programdaki her context, kendisinde açık olan her launch'ın değerlerini maskeler.
+
+Bir ajan gizli bilgiyi parametreleri aracılığıyla, yalnızca adıyla alır:
+`context.agent.act('Sign in with {password}', { params: { password: secrets.get('SHOP_PASSWORD') } })`.
+
+## Hataları yönet
+
+Her hata, bir `code` taşıyan bir hatadır. Bunu `instanceof` ile değil
+`isE2EError` ile kontrol et.
+
+```ts
+import { isE2EError } from '@e2e-dev/core';
+
+try {
+  await context.screen.getByRole('button', 'Add to cart').tap();
+} catch (error) {
+  if (isE2EError(error) && error.code === 'LOCATOR_NOT_FOUND') console.log('not on sale');
+  else throw error;
+}
+```
+
+| Kod | Ne zaman |
+| --- | --- |
+| `LOCATOR_NOT_FOUND` | Zaman aşımından önce hiçbir şey eşleşmedi. Süresi dolan bir bekleme de bu kodu taşır. |
+| `LOCATOR_AMBIGUOUS` | Locator birden fazla düğümle eşleşti. |
+| `ACTION_FAILED` | Eylem bitmedi. Uygulamaya yine de ulaşmış olabilir, bu yüzden bir ödemeyi tekrarlama. |
+| `APP_UNREACHABLE` | Uygulamanın URL'sinde hiçbir şey cevap vermedi. |
+| `CANCELLED` | Bir `signal` işlemi abort etti ya da context kapatıldı. |
+| `ENGINE_FAILURE` | Bir launch, context'i açarken zaman aşımına uğradı ya da temizlik başarısız oldu. Hazırlanmış motoru kapat ve başka bir tane hazırla. |
+
+[Hatalar](/reference/errors) sayfası her kodu listeler.
+
+## Ajanın harekete geçmesine izin ver
+
+`context.agent`, `launch`'a verdiğin `agents` ile context üzerinde eylem yapar.
+Bunları bir `e2e.config.ts` dosyasında tanımladığın gibi verirsin. `act`,
+`assert`, `waitFor` ve `extract` bir [testteki](/reference/agent) gibi çalışır.
+Ajan, ilk çağrıda yüklenen AI SDK'ya ihtiyaç duyar. Örnek ayrıca tipli bir
+sonucu `zod` ile okur: `ai` ve `zod` paketlerini motorun yanına kur.
+
+```ts title="checkout.ts"
+import { launch } from '@e2e-dev/core';
+import { web } from '@e2e-dev/web/engine';
+import { gateway } from 'ai';
+import { z } from 'zod';
+
+await using context = await launch(web(), {
+  name: 'best-coupon',
+  app: { url: 'https://shop.example.com' },
+  agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+  // An explicit mode records in CI too, where a defaulted one only replays.
+  cache: { dir: '.shop-bot/cache', mode: 'read-write' },
+});
+await context.screen.navigate('/products/A-1001');
+
+await context.agent.act('Add the item to the cart and apply the coupon with the largest discount');
+// A check after the step lets the cache keep its recording.
+await context.screen.getByRole('button', /pay now/i).waitFor();
+
+const order = await context.agent.extract('the order total', { schema: z.object({ total: z.number() }) });
+if (order.total <= 39_000) {
+  try {
+    await context.screen.getByRole('button', /pay now/i).tap();
+  } catch (error) {
+    // A failed tap may still have reached the server:
+    // check the order list, never retry the payment.
+    console.error('check /my/orders');
+    throw error;
+  }
+} else {
+  console.log(`the total, ${order.total}, is over the limit: the order stays unpaid`);
+}
+```
+
+Varsayılan model yoktur, bu yüzden her zaman bir model ver. `agent.act`
+varsayılan olarak 120 sn zaman aşımına sahiptir (çağrı başına `timeout` ile
+değiştirilebilir).
+
+Başka bir model ya da araç kümesi kullanmak için [`agents`](/reference/config#agents)
+altına adlandırılmış bir girdi ekle ve çağrıda `{ agent: 'reviewer' }` ile seç.
+`defineTool` ile oluşturduğun araçları doğrudan ver. Araç factory'leri için
+servisleri yalnızca test çalıştırıcısı başlatır.
+
+### Kaydedilen adımları yeniden oynat
+
+Geçen `agent.act` adımlarını kaydetmek ve sonraki çalıştırmalarda model çağrısı
+olmadan yeniden oynatmak için `launch`'ta `cache` ayarla. Her akış için
+`launch()` çağrısına sabit bir `name` ver. Adsız context'ler varsayılan adı
+paylaşır. Önbellek ayrıca uygulamayı, geçerli motor ayarlarını, ajan adını,
+talimatı, parametreleri ve context içindeki sıra numarasını da kullanır.
+
+Kayıtlar, adımdan sonra `locator.waitFor()`, `agent.assert()` ya da
+`agent.waitFor()` gibi bir kontrol geçtiği sürece context kapatılırken
+kaydedilir. Başarısız bir ajan adımı doğrulanmamış kayıtları siler. Kendi
+locator kodundaki bir hata (zaman aşımına uğrayan bir `waitFor` gibi) ise hiçbir
+şeyi silmez. Yeniden oynatmanın ve kendini onarmanın nasıl çalıştığı için bkz.
+[Önbellek](/cache).
+
+| Seçenek | Varsayılan | Anlamı |
+| --- | --- | --- |
+| `dir` | `E2E_CACHE_DIR`, yoksa `.e2e/cache` | Önbellek dizini (`launch`'ın `cwd` değerine göre). |
+| `mode` | `read-write`, `CI` ayarlıysa `read-only` | Yazmadan yeniden oynatmak için `read-only`, kapatmak için `off` ver. Modu `cache: 'read-write'` gibi tek başına string olarak da verebilirsin. |
+| `strict` | `false` | Eski ya da eksik kayıtlarda modeli çağırmak yerine başarısız ol. |
+| `store` | - | Yerel dosyalar yerine özel bir [`CacheStore`](/cache). |
+
+## Başka bir test çalıştırıcısında kullan
+
+Toplama, doğrulamalar, yeniden denemeler ve raporları çalıştırıcın yönetsin.
+Her worker ya da test dosyası için bir motor hazırla ve her test için yeni bir
+context başlat.
+
+<Tabs>
+  <Tab title="Playwright Test">
+    Kayıtları birbirinden ayırmak için Playwright'ın test ID'sini kullan.
+    Context'i kapatmadan önce hata anının ekran görüntüsünü ekle.
+
+    ```ts title="tests/fixtures.ts"
+    import { test as base } from '@playwright/test';
+    import { launch, prepare, type Context, type PreparedEngine } from '@e2e-dev/core';
+    import { web, type WebEngine } from '@e2e-dev/web/engine';
+    import { gateway } from 'ai';
+
+    const settings = {
+      app: { url: 'http://127.0.0.1:3000' },
+      agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+      cache: { dir: '.e2e/cache' },
+    };
+
+    type Shop = Context<WebEngine>;
+
+    export const test = base.extend<{ shop: Shop }, { engine: PreparedEngine<WebEngine> }>({
+      engine: [async ({}, use) => {
+        await using engine = prepare(web(), settings);
+        await use(engine);
+      }, { scope: 'worker' }],
+
+      shop: async ({ engine }, use, testInfo) => {
+        await using shop = await launch(engine, { name: testInfo.testId });
+        await shop.app.open();
+        await use(shop);
+        if (testInfo.status !== testInfo.expectedStatus) {
+          const shot = await shop.screen.screenshot('failure');
+          await testInfo.attach('e2e screenshot', { path: shot, contentType: 'image/png' });
+        }
+      },
+    });
+    ```
+
+    ```ts title="tests/settings.spec.ts"
+    import { test } from './fixtures.ts';
+
+    test('turns on dark mode', async ({ shop }) => {
+      await shop.agent.act('open settings and turn on dark mode');
+      await shop.screen.getByRole('switch', 'Dark mode', { checked: true }).waitFor();
+    });
+    ```
+  </Tab>
+  <Tab title="Vitest">
+    Test zaman aşımına uğradığında çalışan eylemleri iptal etmek için Vitest'in
+    `signal` değerini ver. Boşluk içeren başlıklar için [ad kurallarına](/reference/core#launch)
+    uyan sabit bir ID kullan.
+
+    ```ts title="tests/checkout.test.ts"
+    import { expect, test as base } from 'vitest';
+    import { launch, prepare, type PreparedEngine } from '@e2e-dev/core';
+    import { web, type WebEngine } from '@e2e-dev/web/engine';
+    import { gateway } from 'ai';
+
+    const settings = {
+      app: { url: 'http://127.0.0.1:3000' },
+      agents: { default: { model: gateway('anthropic/claude-sonnet-5-5') } },
+      cache: { dir: '.e2e/cache' },
+    };
+
+    const test = base.extend<{ engine: PreparedEngine<WebEngine> }>({
+      engine: [async ({}, use) => {
+        await using engine = prepare(web(), settings);
+        await use(engine);
+      }, { scope: 'file' }],
+    });
+
+    test('applies-a-coupon', async ({ engine, signal, task }) => {
+      await using context = await launch(engine, { name: task.name, signal });
+      await context.screen.navigate('/products/A-1001');
+      await context.agent.act('add the item to the cart and apply SAVE10');
+      await context.screen.getByRole('button', /pay now/i).waitFor();
+      const total = await context.screen.getByTestId('order-total').textContent();
+      expect(total).toContain('$90');
+    });
+    ```
+  </Tab>
+</Tabs>
+
+| Kural | Neden |
+| --- | --- |
+| Ortak ayarlar | `app`, ajanlar ve önbelleği `prepare()` içinde bir kez ayarla. Her test, `launch()` çağrısına kendi `name`, `overrides`, `storage` ve `signal` değerlerini verebilir. |
+| Sinyaller | `launch` hiçbir sinyal işleyicisi kurmaz, bu yüzden çalıştırıcının `SIGINT` ve `SIGTERM` yönetimi ile fixture teardown'ı kontrolde kalır. |
+| İptal ve zaman aşımları | Çalıştırıcının `AbortSignal` değerini (Vitest'in `signal` değeri gibi) `launch()` çağrısına ver. Playwright Test'te `signal` verme, böylece fixture teardown'ı hata anı ekran görüntülerini almak için kendi süresine sahip kalır. İşlem başına varsayılan süre için `prepare()` içinde `timeout` ayarla. |
+| Önbellekteki adımları doğrula | Her teste sabit bir context adı ver. `dispose()` kaydı saklasın diye `agent.act()` çağrısının ardına `locator.waitFor()` gibi bir kontrol ekle. |
+| Artifact'leri sakla | Ekran görüntülerini ve kayıtları `dispose()` sonrasında saklamak için `prepare()` çağrısına `artifactsDir` ver ya da context hâlâ açıkken test teardown'ında ekle. |
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="@e2e-dev/core başvurusu" href="/reference/core">
+    `launch`, `prepare`, context'ler, ajanlar ve yeniden oynatma seçenekleri.
+  </Card>
+  <Card title="screen" href="/reference/screen">
+    Bir context'in screen'inin sahip olduğu tüm sorgular ve eylemler.
+  </Card>
+  <Card title="Ajan" href="/reference/agent">
+    `act`, `assert`, `waitFor` ve `extract` neleri alır ve döndürür.
+  </Card>
+  <Card title="Modeller" href="/models">
+    Ajanın çağırdığı modeli seç ve yapılandır.
+  </Card>
+</CardGroup>
