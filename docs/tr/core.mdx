@@ -99,7 +99,7 @@ try {
 | --- | --- |
 | Cihazlar | Doğrudan yapılan her `launch(mobile(...))` kendi cihaz oturumunu alır. Bkz. [Cihazlarda birden çok launch](#several-launches-on-devices). |
 | Uygulama başlatma | `context.app.open()` ya da `screen.navigate()` çağrılana kadar hiçbir şey açılmaz. Bundan önce bir `screen` okuması ya da eylemi `APP_NOT_OPEN` ile başarısız olur. |
-| Zaman aşımları | Eylemler, beklemeler ve okumalar varsayılan olarak 30 sn sürer. `screen.navigate()` ve `app.open()` varsayılan olarak 120 sn sürer. İkisini de değiştirmek için `launch()` çağrısına `timeout` ver. |
+| Zaman aşımları | Eylemler, beklemeler ve okumalar için varsayılan zaman aşımı 30 sn'dir. `screen.navigate()` ve `app.open()` için varsayılan zaman aşımı 120 sn'dir. İkisini de değiştirmek için `launch()` çağrısına `timeout` ver. |
 | İptal | O context'in işlemlerini iptal etmek için `launch()` çağrısına `signal` ver. |
 | Ctrl-C | `launch` hiçbir sinyal işleyicisi kurmaz. İşi iptal etmek için signal'i kendi `SIGINT` işleyicinden abort et. Her context'i `await using` ile ya da `finally` içinde kapat. |
 | Dosyalar | Motoru kapatmak geçici ekran görüntülerini ve indirmeleri siler. Saklamak için `artifactsDir` ver. |
@@ -292,7 +292,7 @@ Değerler, bir context'in fırlattığı hatalarda, `screen.tree()` çıktısın
 ajanın okuduklarında asla görünmez. Kodunun istediği bir okuma, örneğin
 `textContent()`, sayfanın metnini olduğu gibi döndürür.
 
-Programdaki her context, kendisinde açık olan her launch'ın değerlerini maskeler.
+Programdaki her context, programda açık olan her launch'ın değerlerini maskeler.
 
 Bir ajan gizli bilgiyi parametreleri aracılığıyla, yalnızca adıyla alır:
 `context.agent.act('Sign in with {password}', { params: { password: secrets.get('SHOP_PASSWORD') } })`.
