@@ -1,0 +1,373 @@
+---
+title: Keşif ve bug bash'ler
+sidebarTitle: Keşif ve bug bash
+description: "e2e explore ile keşif testi yap: yapay zekâ ajanına bir test dosyası değil, bir hedef ver. Ya da bulduğu her hatayı başarısız bir testle kanıtlayan bir bug bash çalıştır."
+"og:image": "https://e2e.com/docs/images/og/explore.png?v=8969611dd1"
+"twitter:image": "https://e2e.com/docs/images/og/explore.png?v=8969611dd1"
+---
+
+import { ShowMore } from '../snippets/show-more.jsx';
+import { Video } from '../snippets/video.jsx';
+
+`e2e explore`, ajanı bir test dosyasıyla değil bir hedefle uygulamanın üzerinde
+çalıştırır. Ajan bir adım planlar, onu yapar ve hedef kapsanana ya da bütçe
+bitene kadar bulgularını kaydeder, sonra bir değerlendirme yazar. `agent.act()`
+ile aynı modeli, araçları ve eylem kurallarını kullanır. Bir uygulamanın ya da
+dalın tamamını kapsamak için birçok keşfi aynı anda bir [bug bash](#bug-bashes)
+olarak çalıştır.
+
+<Video>
+  <video src="/images/explore.mp4" aria-label="e2e explore, headed bir tarayıcıda uygulamayı yönetiyor ve bulguları terminalde raporluyor." muted loop playsInline controls />
+
+  `e2e explore --headed` uygulamayı yönetir ve bulguları ilerledikçe raporlar.
+</Video>
+
+## Keşif başlat
+
+Akışı ve kullanıcı hedefini yaz, gerekirse sınırlar ekle:
+
+<CodeGroup>
+```bash npm
+npx e2e explore 'Explore the checkout flow like a first-time buyer and report anything off'
+```
+
+```bash pnpm
+pnpm exec e2e explore 'Explore the checkout flow like a first-time buyer and report anything off'
+```
+
+```bash bun
+bunx e2e explore 'Explore the checkout flow like a first-time buyer and report anything off'
+```
+</CodeGroup>
+
+Sınırları doğrudan prompt'a yazabilirsin (örneğin "siparişi vermeden önce dur").
+Prompt vermezsen `e2e explore` varsayılan olarak `"Explore the app and find
+bugs"` kullanır. Başarısız tek tek adımlar keşfi iptal etmez.
+
+Henüz bir `e2e.config.ts` dosyan yoksa `explore` önce
+[`e2e init`](/reference/cli#e2e-init) sihirbazını çalıştırır ve kurulum
+bitince hemen keşfe başlar. CI gibi etkileşimsiz ortamlarda bunun yerine
+eksik config hatasıyla çıkar.
+
+## Sonuçları oku
+
+Terminal her bulguyu ve biten her adımı olduğu anda gösterir:
+
+```text
+ ❯  web  Exploring  Explore this bookshop like a careful first-time buyer: browse the catalog, ...
+   ⚑ medium issue  Home greeting exposes an unresolved userName template (/)
+   ⚑ high issue  Neuromancer shows an impossible negative stock availability (/catalog)
+   ✓ 1  Catalog browsing 31.46s · 7 actions · 4 findings
+   ⚑ high issue  Cart total does not update when Hyperion quantity increases (/cart)
+   ⚑ trivial warning  Checkout newsletter label misspells Receive (/checkout)
+   ✓ 2  Cart quantities and removal 19.47s · 4 actions · 3 findings
+   ended: the agent covered the goal
+```
+
+Bir `issue`, çalıştırmayı 1 çıkış koduyla başarısız yapar. Bir `warning` yapmaz.
+Son rapor en ciddi sorunları en üste koyar. Her bulgunun yeniden üretme
+adımları ve mümkünse bir ekran görüntüsü vardır. Harekete geçmeden önce her
+bulguyu kanıtıyla karşılaştır. Diğer çıkış kodları, JSON raporu ve artifact
+yolları için [CLI başvurusuna](/reference/cli#e2e-explore) bak.
+
+## Diğer ekran boyutlarını kontrol et
+
+Hedefin motoru viewport'u yeniden boyutlandırabiliyorsa (web motoru
+yapabilir) bir hedef, başka genişliklerdeki yerleşimleri de isteyebilir:
+
+<CodeGroup>
+```bash npm
+npx e2e explore 'Check the pricing page at desktop, tablet, and phone widths for broken layouts'
+```
+
+```bash pnpm
+pnpm exec e2e explore 'Check the pricing page at desktop, tablet, and phone widths for broken layouts'
+```
+
+```bash bun
+bunx e2e explore 'Check the pricing page at desktop, tablet, and phone widths for broken layouts'
+```
+</CodeGroup>
+
+## Giriş yapmış olarak başla
+
+Bir [setup testinin](/authentication) kaydettiği oturumun adı olan
+`--session <name>` ekle:
+
+<CodeGroup>
+```bash npm
+npx e2e explore --session admin 'Explore the admin settings and find bugs'
+```
+
+```bash pnpm
+pnpm exec e2e explore --session admin 'Explore the admin settings and find bugs'
+```
+
+```bash bun
+bunx e2e explore --session admin 'Explore the admin settings and find bugs'
+```
+</CodeGroup>
+
+Explore yalnızca o setup testini çalıştırır ve oturumu geri yükler. Kaşif,
+uygulamanın giriş yapmış olarak başladığını bilir ve giriş adımı planlamaz.
+
+Ekran görüntüleri parola alanını maskeler. Uygulamanın başka bir yerde
+gösterdiği bir değer ise modele ulaşır. Bkz.
+[gizli bilgi doldurmasından sonraki ekran görüntüleri](/reference/security#screenshots-after-a-secret-fill).
+
+## Bir pull request'in değişikliğini keşfet
+
+Dalın neyi değiştirdiğini keşfetmek için `--changed-since <ref>` ekle.
+Planlayıcı, ref ile merge base'den bu yana commit mesajlarını ve commit'lenmiş
+diff'i okur. Adımlarını değişikliğin etkileyebileceği ekranlara harcar.
+
+<CodeGroup>
+```bash npm
+npx e2e explore --changed-since origin/main
+```
+
+```bash pnpm
+pnpm exec e2e explore --changed-since origin/main
+```
+
+```bash bun
+bunx e2e explore --changed-since origin/main
+```
+</CodeGroup>
+
+Yalnızca değişikliğin neden olmuş olabileceği kusurlar `issue` sayılır. Uygulamanın
+başka yerlerindeki ilgisiz sorunlar `warning` olarak raporlanır ve çalıştırmayı
+başarısız yapmaz.
+
+Açık bir prompt vermezsen `explore`, diff'inin değiştirdiği şeye odaklanır.
+Çalışma ağacı temizse ve diff'in tamamı sığıyorsa kullanıcıların göremeyeceği
+değişiklikleri (yalnızca dokümantasyon ya da yalnızca test içeren PR'lar gibi)
+atlayabilir. Atlanan bir çalıştırma geçer. Dalın kendi commit mesajları, PR
+metni ve kodu bu kararı etkileyebilir (atlamayı temiz bir keşiften ayırt etmek
+için `run.explore.ended` değerine bak). Modele nelerin gönderildiğini
+[Güvenlik](/reference/security#mcp-and-explore) sayfasında bulabilirsin.
+
+GitHub Actions'ta `explore` komutunu kendi `pull_request` job'ında çalıştır.
+[GitHub reporter](/github) ile bulgular doğrudan bir PR yorumuna yazılır (fork
+PR'ları yazmaz; bkz. [hiçbir şey yazılmadığında](/github#when-nothing-is-posted)).
+
+```yaml title=".github/workflows/explore.yml"
+on: pull_request
+
+jobs:
+  explore:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    # An issue exits 1. Keep the findings as a review aid, not a merge gate.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      # ...install, browsers
+      - run: npx e2e explore --changed-since origin/${{ github.base_ref }} --max-steps 4
+        env:
+          AI_GATEWAY_API_KEY: ${{ secrets.AI_GATEWAY_API_KEY }}
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+`fetch-depth: 0`, git'e dalını diff'lemek için gereken ana dal geçmişini verir.
+Bu olmadan çalıştırma başarısız olur. GitHub pull request'lerinde ve GitLab
+merge request'lerinde planlayıcı PR başlığını ve açıklamasını da okur, bu
+yüzden görünür şekilde neyin değişmesi gerektiğini yaz.
+
+Yalnızca dokümantasyon içeren PR'ların yine atlanabilmesi için kurulum ve
+build'den sonra çalışma ağacını temiz tut (`pnpm` kilit dosyana dokunuyorsa
+`pnpm exec` yerine `npx` çalıştır).
+
+<Warning>
+Bunu asla `pull_request_target` üzerinde çalıştırma. O çalıştırma gizli
+bilgilerini taşır ve model, bir fork'un yazdığı diff'i, commit mesajlarını ve
+pull request açıklamasını okur.
+</Warning>
+
+## Çalıştırma çok erken durursa
+
+Bir çalıştırma 8 adım ya da 10 dakika sonra durur. Akışın daha derinine ulaşmak
+için `--max-steps <n>` (100'e kadar) ya da `--timeout <ms>` (`7200000`'e
+kadar, yani 2 saat) değerini yükselt.
+
+Ana akışlardan sonra zamanı kalan bir çalıştırma, uç durum girdileri, birleşik
+filtreler, yeniden yüklemeler ve birden fazla hesap yapılandırılmışsa ve
+`--session` verilmemişse başka bir hesapla bu akışlara geri döner. Yalnızca
+ulaşılabilir yeni bir şey kalmadığında erken biter.
+
+## Target'ı ve ajanı seç
+
+Explore, `e2e.config.ts` içindeki target'ları, uygulama komutunu, modelleri ve
+ajanları kullanır. Bunları `--target <name>` ve `--agent <name>` ile seç.
+`--target` verilmezse explore ilk target'ı kullanır.
+
+[Kendi kodlama ajanın](/subscriptions#use-your-coding-agent) üzerinde çalışan
+bir ajan keşfi o ajan üzerinde yapar ve model gerektirmez.
+
+## Zaten gözden geçirdiğin bulguları dışarıda bırak
+
+Bir çalıştırma, önceki bir çalıştırmanın hangi bulguları raporladığını bilmez.
+Ekibinin reddettiklerini bir ajanın [`context`](/reference/config#context)
+değerinde listele ve `--agent explorer` ile o ajan olarak keşfet:
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { web } from '@e2e-dev/web';
+import { gateway } from 'ai';
+
+const vocabulary = 'The catalog lists books. A backorder is a book sold before it is in stock.';
+
+const reviewed = `
+Already reviewed by the team. Do not report these again unless the app now
+behaves clearly differently or worse, and then say what changed:
+- /catalog: a book shows a negative stock count (intended: backorders)
+- /checkout: "Recieve" is misspelled on the newsletter label (already filed)
+`;
+
+export default {
+  targets: [{ engine: web(), app: { url: 'http://localhost:3000' } }],
+  agents: {
+    default: { model: gateway('openai/gpt-6-luna-fast'), context: vocabulary },
+    explorer: { model: gateway('openai/gpt-6-luna-fast'), context: `${vocabulary}\n${reviewed}` },
+  },
+} satisfies E2EConfig;
+```
+
+- Ajanlar `default` ajanından miras almaz, bu yüzden `explorer` listeden önce
+  ortak sözlüğü yineler.
+- Ekranı ve nedeni yaz. Çok geniş bir girdi gerçek hataları gizler.
+- Liste modele yol gösterir, hiçbir şeyi filtrelemez. Bu yüzden bir bulgu yine
+  de geri gelebilir.
+- Uzun bir liste için [`maxContextBytes`](/reference/config#maxcontextbytes) ve
+  [`maxInputTokens`](/reference/config#maxinputtokens) değerlerini birlikte
+  yükselt.
+
+## Koddan keşfet
+
+Bir keşfi kendi kodundan başlatmak için (config değeri, iptal ve ilerleme
+olaylarıyla) [`e2e/runner` içindeki `explore`](/reference/runner#explore)
+fonksiyonunu çağır.
+
+## Bug bash'ler
+
+Bir bug bash, her biri uygulamanın bir alanına odaklanan birçok `e2e explore`
+oturumunu aynı anda çalıştırır. Ardından bir kodlama ajanı her bulgu için bir
+test yazar ve yalnızca test başarısız olursa bulguyu hata olarak raporlar.
+
+<Video>
+  <video src="/images/bug-bash.mp4" aria-label="Bir kodlama ajanı, headed tarayıcılarda bir bug bash çalıştırıyor." muted loop playsInline controls />
+
+  Her tarayıcı bir explore oturumudur.
+</Video>
+
+### Başlamadan önce
+
+- Uygulamanın aynı anda birkaç kaşife hizmet verebildiğinden emin ol. Uygulamayı
+  `app.command` üzerinde `reuseExisting: true` ile bir kez başlat ya da URL'de
+  `0` portunu kullan, böylece her çalıştırma kendi kopyasını alır. (CI'da e2e
+  `reuseExisting` ayarını yok sayar, bu yüzden `0` portunu kullan.) Bkz.
+  [Uygulamanı başlatma](/web#starting-your-app).
+- Mobilde, her kaşifin kendi cihazı olsun diye her simülatör ya da emülatör
+  için bir target yapılandır.
+- Her explore oturumu model çağrısı yapar ve bittiğinde token kullanımını,
+  maliyetini ve süresini yazdırır.
+- Paylaşılan ya da production sitede veriyi değiştirme.
+
+Kurulumun geri kalanını (tohumlanmış hesaplar ve giriş gibi) ajan, `e2e` skill'i
+ve paketle gelen `node_modules/e2e/docs/explore.mdx` dosyasıyla halleder.
+
+### Skill'i kur
+
+Kodlama ajanının bug bash akışını izlemesi için
+[`e2e` skill'ini](/coding-agents) kur (`e2e init` bunu otomatik kurar).
+`init` olmadan kurmak için:
+
+<CodeGroup>
+```bash npm
+npx skills add e2e-inc/e2e
+```
+
+```bash pnpm
+pnpm dlx skills add e2e-inc/e2e
+```
+
+```bash bun
+bunx skills add e2e-inc/e2e
+```
+</CodeGroup>
+
+### Bug bash başlat
+
+Kodlama ajanına bir prompt ver:
+
+```text
+Bug bash the checkout and account settings on this branch.
+```
+
+### Ajan ne yapar
+
+<ShowMore id="bug-bash-steps">
+
+1. Uygulamanın route'larını okur. Bir daldaysa diff'i de okur.
+2. 5 ila 10 charter yazar. Charter, tek bir alan için tek cümlelik bir hedeftir
+   ve tek bir duruşu vardır: ilk kez kullanan kullanıcı, sayılar ve metinler,
+   uç durum girdisi, yeniden yüklemeden sonraki durum ya da hata yolları.
+3. Her charter için bir `e2e explore` çalıştırır, aynı anda 4 tane, her biri
+   kendi personasıyla (`--agent`) ve kendi çıktı dizinleriyle (`--output`).
+4. Bütün charter'ların bulgularını birleştirir.
+5. Bilinen bir nedeni olan bulguları reddeder. Neden, kaşifin bir sınırı
+   (örneğin yeni sekmede açılan bir bağlantı), yerel ortam, amaçlanan tasarım
+   ya da tohum verisi olabilir.
+6. Kalan her bulgu için bir repro testi yazar: bulgunun adımları `agent.act`
+   çağrıları olarak, beklenen davranışı ise kapanıştaki `agent.assert` olarak.
+   Her alan için bir alt ajan başlatabilir.
+7. Repro testlerini çalıştırır. Bir bulgu, ancak repro testi raporlanan kusurda
+   gerçekten başarısız olursa hata olarak onaylanır.
+8. Şu sırayla raporlar: onaylanan hatalar, yerelde doğrulayamadığı production
+   riskleri, nedenine göre reddedilen bulgular ve uyarılar.
+
+</ShowMore>
+
+Onaylanan her hatanın repro testi ve adımları vardır. Motor kaydediyorsa
+kaşifin ekran görüntüsü ve videosu da vardır.
+
+<Warning>
+Video maskelenmez. Kaşif bir parola yazdıysa videoyu paylaşmadan önce kontrol et.
+</Warning>
+
+### Repro testleri
+
+Bir repro testi, hata düzelene kadar başarısız olur. Ajan her birine `bugbash`
+etiketini verir. Bunları birleştirmeleri denetleyen çalıştırmanın dışında tut:
+
+<CodeGroup>
+```bash npm
+npx e2e run --exclude-tag bugbash
+```
+
+```bash pnpm
+pnpm exec e2e run --exclude-tag bugbash
+```
+
+```bash bun
+bunx e2e run --exclude-tag bugbash
+```
+</CodeGroup>
+
+Düzeltmeden sonra test geçer. Etiketi kaldır ve testi bir regresyon testi
+olarak tut.
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Ajanlar ve personalar" icon="users" href="/agents">
+    Explore'un çalışabileceği ajanlar.
+  </Card>
+  <Card title="MCP sunucusu" icon="plug" href="/coding-agents#let-the-agent-use-the-app">
+    Kodlama ajanları için canlı oturumlar, birkaçı aynı anda.
+  </Card>
+</CardGroup>

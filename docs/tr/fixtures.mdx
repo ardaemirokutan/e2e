@@ -1,0 +1,249 @@
+---
+title: Fixture yazma
+description: "test.extend ile test fixture'ları yaz: her testten önce test verisi ve başka kaynaklar oluştur, test başarısız olsa bile sonrasında temizle."
+"og:image": "https://e2e.com/docs/images/og/fixtures.png?v=a85d0155da"
+"twitter:image": "https://e2e.com/docs/images/og/fixtures.png?v=a85d0155da"
+---
+
+Fixture, bir testin aldığı bir değerdir. Testten önce kurulur ve test başarısız
+olsa bile testten sonra sökülür. Test verisi oluşturmak için kullan. Giriş
+yapmak için bunun yerine [kaydedilmiş bir oturum](/authentication) kullan.
+
+## Fixture'ları tek dosyada tanımla
+
+Motorunun `test` değerini genişlet ve dışa aktar. Bir fixture `agent` kullanabilir,
+böylece verisini uygulama üzerinden [hedeflerle](/core-concepts#goals) oluşturabilir:
+
+```ts title="tests/fixtures.ts" expandable
+import { test as base } from '@e2e-dev/web';
+import { expect, unique } from 'e2e';
+
+export const test = base.extend<{ project: string; task: string }>({
+  /** A fresh project, created and deleted through the app. */
+  project: async ({ agent, screen }, use) => {
+    const name = `Launch plan ${Date.now()}`;
+    await screen.navigate('/projects');
+    await agent.act('create a project named {name}', { params: { name: unique(name) } });
+    await expect(screen.getByRole('heading', name)).toBeVisible();
+    await use(name);
+    await screen.navigate('/projects');
+    await agent.act('delete the project {name}', { params: { name: unique(name) } });
+    await expect(screen.getByRole('link', name)).toBeHidden();
+  },
+  /** One task in that project. Deleting the project deletes it too. */
+  task: async ({ project, agent, screen }, use) => {
+    const title = 'Write the announcement';
+    await agent.act('add a task {title} to the project {project}', { params: { title, project } });
+    await expect(screen.getByRole('checkbox', title)).toBeVisible();
+    await use(title);
+  },
+});
+```
+
+`await use(value)` öncesindeki kod kurulumdur (setup), sonrasındaki kod ise
+sökümdür (teardown). Genişletilmiş `test` değerini test dosyalarına aktar:
+
+```ts title="tests/tasks.e2e.ts"
+import { expect } from 'e2e';
+import { test } from './fixtures.ts';
+
+test('completes a task', { session: 'admin' }, async ({ screen, task }) => {
+  await screen.getByRole('checkbox', task).check();
+  await expect(screen.getByRole('checkbox', task)).toBeChecked();
+});
+```
+
+Kaydedilmiş oturum, fixture'lar çalışmadan önce geri yüklenir.
+
+<Note>
+Bir fixture içindeki ajan adımları, onu kullanan her test için çalışır. Uygulamanın
+bir test API'si varsa `fetch` çağrısı daha hızlıdır.
+</Note>
+
+## Bir fixture'ı başka bir fixture üzerine kur
+
+Bir fixture, ihtiyaç duyduğu fixture'ları ilk parametresinde adlandırır ve e2e
+önce onları kurar. `task`, `project` adını verir, bu yüzden `task` adını veren
+bir test bir de proje alır. Söküm ters sırayla çalışır.
+
+Bir fixture, genişlettiği `test` değerinin fixture'larını ve yanında
+tanımlananları, herhangi bir sırayla adlandırabilir. Hiçbirine ihtiyaç
+duymayan `({}, use)` alır.
+
+## Yalnızca bir testin adlandırdığını kur
+
+e2e bir fixture'ı yalnızca onu adlandıran test için kurar: test gövdesinde, bir
+`beforeEach` ya da `afterEach` hook'unda ya da testin kullandığı başka bir
+fixture'da. Hiçbir fixture adlandırmayan bir test hiçbirini kurmaz, bu yüzden
+tek bir `test`, paketin bütün fixture'larını barındırabilir.
+
+Fixture'ları ilk parametreyi destructure ederek adlandır. e2e adları buradan
+okur, bu yüzden `async (fixtures) => {}` ve bir rest özelliği
+(`{ screen, ...rest }`) dosya toplanırken başarısız olur.
+
+## Bir fixture'ı her test için çalıştır
+
+Testlerin ihtiyaç duyduğu ama adlandırmadığı bir fixture'a (örneğin veriyi
+sıfırlayanlara) `auto: true` ver:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend<{ cleanData: void }>({
+  cleanData: [async ({ app }, use) => {
+    await fetch(`${app.baseUrl}/api/test/reset`, { method: 'POST' });
+    await use();
+  }, { auto: true }],
+});
+```
+
+`{ scope: 'worker', auto: true }` ile worker başına bir kez çalışır.
+
+## Yerleşik bir fixture'ı genişlet
+
+Etrafında kod çalıştırmak için bir fixture'a `screen` ya da `agent` gibi
+yerleşik bir fixture'ın adını ver. Fonksiyonun içinde bu ad yerleşik olandır.
+Onu adlandıran testler ve hook'lar, `use` değerine verdiğin değeri alır:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend({
+  screen: async ({ screen }, use) => {
+    await screen.navigate('/dashboard');
+    await use(screen);
+  },
+});
+```
+
+Bu geçersiz kılma bir test fixture'ıdır, bu yüzden `screen` kullanan her test
+için çalışır. Bkz. [Bir fixture'ı genişletme](/reference/test#extending-a-fixture).
+
+## Bir testi web ve mobilde çalıştır
+
+Aynı testi, motorları farklı fixture'lara sahip target'larda çalıştırabilirsin.
+Örneğin web ve iOS target'ları olan bir config'te `context.clearKeychain`
+web'de `undefined` olur.
+
+```ts title="e2e.config.ts"
+import type { E2EConfig } from 'e2e';
+import { mobile } from '@e2e-dev/mobile';
+import { web } from '@e2e-dev/web';
+
+export default {
+  targets: [
+    { engine: web(), app: { url: 'http://localhost:3000' } },
+    { engine: mobile({ platform: 'ios' }), app: { bundleId: 'com.example.app' } },
+  ],
+} as const satisfies E2EConfig;
+```
+
+Config'in çıkarsanan tipini korumak için `as const satisfies E2EConfig` ya da
+[`defineConfig`](/reference/config#defineconfig) kullan. `const config:
+E2EConfig` gibi bir tip belirtmesiyle `typeof config` düz `E2EConfig` olur,
+bu yüzden target tipleri çıkarsanmaz. Bu tipi `test.extend<{}, {}, typeof
+config>()` içine verirsen tip hatası alırsın.
+
+`typeof config` değerini `test.extend` fonksiyonunun üçüncü tip argümanı olarak
+ver. `context` değerini cihaz metotlarıyla iOS target'ınınkine daraltmak için
+`platform === 'ios'` kontrol et:
+
+```ts title="tests/fixtures.ts"
+import { test as base } from 'e2e';
+import type config from '../e2e.config.ts';
+
+export const test = base.extend<{ signedOut: void }, {}, typeof config>({
+  /** Signs the app out. On iOS, the keychain is cleared first, since `context.storage.clear()` doesn't clear it. */
+  signedOut: async ({ platform, context }, use) => {
+    if (platform === 'ios') {
+      await context.clearKeychain();
+    }
+
+    await context.storage.clear();
+    await use();
+  },
+});
+```
+
+Bir testte `platforms` kullanırsan fixture'ları, onu çalıştıran target'lar için
+tiplenir:
+
+```ts title="tests/sign-out.e2e.ts"
+import { test } from './fixtures.ts';
+
+test('signs out', { platforms: ['web'] }, async ({ context }) => {
+  await context.clearCookies();
+});
+```
+
+## Bir fixture'ı worker boyunca paylaş
+
+Worker fixture'ı, worker ve target başına bir kez kurulur (onu kullanan ilk
+test ya da paket hook'unda) ve worker çıkınca sökülür. Birçok testin paylaştığı
+bir veritabanı, sunucu ya da API istemcisi için kullan. `{ scope: 'worker' }` ile
+tanımla ve ikinci tip argümanında tiple:
+
+```ts title="tests/fixtures.ts"
+export const test = base.extend<{}, { database: Database }>({
+  database: [async ({}, use) => {
+    const database = await startDatabase();
+    await use(database);
+    await database.stop();
+  }, { scope: 'worker' }],
+});
+```
+
+Worker fixture'ı her testten uzun yaşar, bu yüzden yalnızca worker
+fixture'larını görür: kendi türünü ve kapsamı target'ta worker olan
+[yerleşik fixture'ları](/reference/test#fixtures).
+
+Paylaşılan worker fixture'larını test dosyalarının içe aktardığı bir modülde
+tanımla. Runner, başarısız bir testten sonra ve her seri grup ile setup testi
+için bir test dosyasını yeniden yükler. Node.js'te ayrıca hook'larını kaydetmek
+için bir modülü yeniden yükler. Her çalışma zamanı bu yeniden yüklemeleri farklı
+ele alır:
+
+- Node.js'te fixture kaydını eşzamanlı tut. Fixture modülünde ya da
+  bağımlılıklarından birinde üst düzey `await`, önceki örnek hâlâ etkinken
+  yeniden yüklemede başka bir kurulumun çalışmasına yol açabilir. Asenkron
+  kurulumu fixture fonksiyonunun içinde `await` et. Yeniden yükleme fixture'ın
+  değerini korur, modülün değişkenlerini korumaz. Bu yüzden paylaşılan durumu
+  testlere fixture değeri üzerinden ver.
+- Node.js'te farklı URL sorgularına ya da fragment'lara sahip ES modül
+  içe aktarmalarının her biri kendi fixture örneğini alır.
+- Node.js'te bir modülün URL'sini bir yüklemeden diğerine farklı değiştiren
+  başka bir modül `resolve` hook'u, önceki örnek hâlâ etkinken fixture'ı
+  yeniden kurdurabilir. Kaçınılacak durum için bkz.
+  [Worker fixture'ları](/reference/test#worker-fixtures).
+- Bun'da bir test dosyasında tanımlanan worker fixture'ı, Bun dosyayı her
+  yeniden yüklediğinde yeni bir örnek alır. Eski örnek, worker bitene kadar
+  kurulu kalır.
+
+## Hook'larda fixture'ları oku
+
+Fixture tiplerini almak için hook'u genişletilmiş `test` üzerinde kaydet. Bir
+hook fixture'larını bir test gibi adlandırır:
+
+```ts
+test.beforeEach(async ({ screen, project }) => {
+  await expect(screen.getByRole('heading', project)).toBeVisible();
+});
+```
+
+`beforeAll` ve `afterAll` yalnızca worker fixture'larını alır, `app`, `screen`
+ya da `context` değerlerini asla almaz, bu yüzden arayüz kurulumunu
+`beforeEach` içine koy. Her [yerleşik fixture'ın](/reference/test#fixtures)
+kapsamına bak.
+
+## Bir fixture başarısız olduğunda
+
+Kurulumdaki bir hata testi `beforeEach` içinde başarısız yapar ve başarısız
+fixture'ı adlandıran bir `afterEach` hook'u atlanır. Söküm sırasındaki bir hata
+`afterEach` içinde raporlanır. Bkz. [hataların tam listesi](/reference/test#your-own-fixtures).
+
+## Sıradaki adımlar
+
+<CardGroup cols={2}>
+  <Card title="Test başvurusu" icon="code" href="/reference/test#your-own-fixtures">
+    Fixture sözleşmesi, tipler ve her hata.
+  </Card>
+  <Card title="Kimlik doğrulama" icon="key" href="/authentication">
+    Bir oturumu bir kez kaydet ve her testte geri yükle.
+  </Card>
+</CardGroup>
